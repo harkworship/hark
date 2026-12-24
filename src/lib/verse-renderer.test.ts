@@ -367,3 +367,205 @@ describe("part of a long verse", () => {
     expect(computeVerseLayoutMetrics(measuringContext(), theme, short).verseOverflow).toBe(false)
   })
 })
+
+describe("where words and lines land", () => {
+  interface Words {
+    text: string
+    left: number
+    right: number
+    top: number
+    size: number
+    alpha: number
+  }
+
+  /** A canvas that notes where each piece of text and each line went. A character is half its size wide. */
+  function sheet() {
+    const words: Words[] = []
+    const rules: { from: number; to: number; y: number }[] = []
+    let at = { font: "10px serif", textAlign: "left", globalAlpha: 1 }
+    const kept: (typeof at)[] = []
+    let start = { x: 0, y: 0 }
+    const size = () => parseFloat(/([\d.]+)px/.exec(at.font)![1])
+    const widthOf = (text: string) => text.length * 0.5 * size()
+    const tools: Record<string | symbol, unknown> = {
+      measureText: (text: string) => ({ width: widthOf(text) }),
+      save: () => kept.push({ ...at }),
+      restore: () => (at = kept.pop() ?? at),
+      moveTo: (x: number, y: number) => (start = { x, y }),
+      lineTo: (x: number, y: number) => rules.push({ from: start.x, to: x, y }),
+      createLinearGradient: () => ({ addColorStop: () => {} }),
+      createRadialGradient: () => ({ addColorStop: () => {} }),
+      fillText: (text: string, x: number, top: number) => {
+        const width = widthOf(text)
+        const share = at.textAlign === "center" ? 0.5 : at.textAlign === "right" ? 1 : 0
+        const left = x - width * share
+        words.push({ text, left, right: left + width, top, size: size(), alpha: at.globalAlpha })
+      },
+    }
+    const ctx = new Proxy(tools, {
+      get: (_, key) => (key in at ? at[key as keyof typeof at] : (tools[key] ?? (() => {}))),
+      set: (_, key, value) => {
+        if (key in at) at = { ...at, [key]: value }
+        return true
+      },
+    })
+    return { ctx: ctx as unknown as CanvasRenderingContext2D, words, rules }
+  }
+
+  type Align = "left" | "center" | "right" | "justify"
+  const base = BUILTIN_THEMES[0]
+  const themed = (
+    horizontalAlign: Align,
+    textDecoration: "none" | "underline" | "line-through" = "none",
+  ) => ({
+    ...base,
+    verseText: { ...base.verseText, horizontalAlign, textDecoration },
+    reference: { ...base.reference, horizontalAlign, textDecoration },
+  })
+  const long = "For God so loved the world that he gave his only begotten Son"
+  const passage = { reference: "John 3:16", segments: [{ text: long }] }
+  const box = computeVerseLayoutMetrics(sheet().ctx, base, passage).textRect
+
+  it.each(["left", "center", "right"] as const)(
+    "underlines each line of a verse aligned %s, and its reference, from end to end",
+    (align) => {
+      const { ctx, words, rules } = sheet()
+      renderVerse(ctx, themed(align, "underline"), passage)
+      expect(words.length).toBeGreaterThan(2)
+      expect(rules).toHaveLength(words.length)
+      rules.forEach((rule, i) => {
+        expect(rule.from).toBeCloseTo(words[i].left)
+        expect(rule.to).toBeCloseTo(words[i].right)
+      })
+    },
+  )
+
+  it("strikes a line through its middle and underlines it at its foot", () => {
+    const share = (decoration: "underline" | "line-through") => {
+      const { ctx, words, rules } = sheet()
+      renderVerse(ctx, themed("center", decoration), passage)
+      return rules.map((rule, i) => (rule.y - words[i].top) / words[i].size)
+    }
+    for (const s of share("line-through")) expect(Math.abs(s - 0.5)).toBeLessThan(0.1)
+    for (const s of share("underline")) expect(Math.abs(s - 0.95)).toBeLessThan(0.1)
+  })
+
+  it.each([
+    ["a verse too long for its full size", undefined, undefined],
+    ["both languages of one", { segments: [{ text: "mot ".repeat(200) }] }, undefined],
+    ["a verse at a bigger Word size", undefined, 1.5],
+  ])("keeps the underline under its own line in %s", (_, secondary, textScale) => {
+    const text = textScale ? long : "word ".repeat(200)
+    const verse = { ...passage, segments: [{ text }], secondary, textScale }
+    const { ctx, words, rules } = sheet()
+    renderVerse(ctx, themed("center", "underline"), verse as typeof passage)
+    const drawn = words.find((w) => w.text !== "JOHN 3:16")!.size
+    expect(drawn / base.verseText.fontSize).not.toBeCloseTo(1)
+    expect(rules).toHaveLength(words.length)
+    rules.forEach((rule, i) => {
+      expect(Math.abs((rule.y - words[i].top) / words[i].size - 0.95)).toBeLessThan(0.1)
+    })
+  })
+
+  it.each(["left", "center", "right"] as const)(
+    "says where the words of a slide aligned %s are, for the Studio's boxes",
+    (align) => {
+      const { ctx, words } = sheet()
+      const metrics = renderVerse(ctx, themed(align), passage)!
+      const isReference = (w: Words) => w.text === "JOHN 3:16"
+      for (const [rect, inside] of [
+        [metrics.referenceRect!, words.filter(isReference)],
+        [metrics.verseRect!, words.filter((w) => !isReference(w))],
+      ] as const) {
+        expect(rect.x).toBeCloseTo(Math.min(...inside.map((w) => w.left)))
+        expect(rect.x + rect.width).toBeCloseTo(Math.max(...inside.map((w) => w.right)))
+        expect(rect.y).toBeCloseTo(Math.min(...inside.map((w) => w.top)))
+        expect(rect.y + rect.height).toBeGreaterThan(Math.max(...inside.map((w) => w.top + w.size)))
+      }
+    },
+  )
+
+  it("spreads a justified verse from edge to edge, all but its last line", () => {
+    const { ctx, words } = sheet()
+    renderVerse(ctx, themed("justify"), passage)
+    const verse = words.filter((w) => w.text !== "JOHN 3:16")
+    // Every word is there, in order.
+    expect(verse.map((w) => w.text).join(" ")).toBe(long)
+    const tops = [...new Set(verse.map((w) => w.top))]
+    expect(tops.length).toBeGreaterThan(1)
+    for (const top of tops) {
+      const line = verse.filter((w) => w.top === top)
+      expect(line[0].left).toBeCloseTo(box.x)
+      const end = line.at(-1)!.right
+      if (top === tops.at(-1)) expect(end).toBeLessThan(box.x + box.width - 1)
+      else expect(end).toBeCloseTo(box.x + box.width)
+      // The gaps between the words of a line are all the same.
+      const gaps = line.slice(1).map((w, i) => w.left - line[i].right)
+      for (const gap of gaps) expect(gap).toBeCloseTo(gaps[0])
+    }
+  })
+
+  it("brings a verse in line by line, and its reference after it's half way", () => {
+    const at = (progress: number) => {
+      const { ctx, words } = sheet()
+      renderVerse(ctx, themed("center"), passage, { reveal: { progress } })
+      const shown = words.filter((w) => w.alpha > 0)
+      return {
+        lines: shown.filter((w) => w.text !== "JOHN 3:16").length,
+        reference: shown.some((w) => w.text === "JOHN 3:16"),
+      }
+    }
+    const all = at(1).lines
+    expect(all).toBeGreaterThan(1)
+    expect(at(0)).toEqual({ lines: 0, reference: false })
+    expect(at(0.5 / all)).toEqual({ lines: 1, reference: false })
+    expect(at(1)).toEqual({ lines: all, reference: true })
+  })
+
+  const hymn = (kind: string, title: string, number: number | null = 633) => ({
+    reference: "Hymn 633",
+    segments: [{ text: kind === "title" ? "" : "Amazing grace how sweet the sound" }],
+    song: { kind, label: "Verse 1", title, number },
+  })
+
+  it("centres a hymn's number and title as one block on its title slide", () => {
+    for (const title of ["Amazing Grace", "When we all get to heaven what a day of rejoicing"]) {
+      const { ctx, words } = sheet()
+      const m = renderVerse(ctx, base, hymn("title", title))!
+      const [number, ...lines] = words
+      expect(number.text).toBe("HYMN 633")
+      expect(lines.map((l) => l.text).join(" ")).toBe(title.toUpperCase())
+      const { x, y, width, height } = m.textRect
+      for (const w of words) {
+        expect((w.left + w.right) / 2).toBeCloseTo(x + width / 2)
+        expect(w.left).toBeGreaterThanOrEqual(x)
+      }
+      expect(number.top + number.size).toBeLessThan(lines[0].top)
+      const foot = m.referenceRect!.y + m.referenceRect!.height
+      expect(number.top - y).toBeCloseTo(y + height - foot)
+      expect(lines.at(-1)!.top + lines.at(-1)!.size).toBeLessThanOrEqual(foot)
+    }
+  })
+
+  it("says just HYMN over the title of one with no number", () => {
+    const { ctx, words } = sheet()
+    renderVerse(ctx, base, hymn("title", "Amazing Grace", null))
+    expect(words[0].text).toBe("HYMN")
+  })
+
+  it.each([
+    ["a passage", passage],
+    ["a hymn verse", hymn("verse", "Amazing Grace")],
+    ["a hymn's title slide", hymn("title", "Amazing Grace")],
+  ])("leaves the canvas as it found it after %s", (_, verse) => {
+    const { ctx } = sheet()
+    // A fade draws the slide over another, between its own save and restore.
+    ctx.globalAlpha = 0.5
+    ctx.save()
+    ctx.globalAlpha = 0.25
+    renderVerse(ctx, base, verse)
+    expect(ctx.globalAlpha).toBe(0.25)
+    ctx.restore()
+    expect(ctx.globalAlpha).toBe(0.5)
+  })
+})

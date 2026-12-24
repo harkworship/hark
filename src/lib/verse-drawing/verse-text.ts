@@ -34,15 +34,13 @@ export function drawVerseText(
    * alignment, shadow and outline from the theme. Only `fontSize` differs.
    * Wrapping, alignment, justification and decoration are relative to the
    * block's own rect, so a column lays out within its half and center
-   * alignment centers within the half. `decorationFontSize` sizes the
-   * underline and strike offset. The primary passes vt.fontSize. When `reveal`
-   * is undefined the block draws fully.
+   * alignment centers within the half. When `reveal` is undefined the block
+   * draws fully.
    */
   const drawBlock = (
     segments: VerseSegment[],
     fontSize: number,
     blockStartY: number,
-    decorationFontSize: number,
     blockX: number,
     blockWidth: number,
   ): number => {
@@ -134,7 +132,7 @@ export function drawVerseText(
           blockX,
           currentY,
           blockWidth,
-          decorationFontSize,
+          fontSize,
           blockX,
         )
       } else {
@@ -148,7 +146,7 @@ export function drawVerseText(
           x,
           currentY,
           lineWidth,
-          decorationFontSize,
+          fontSize,
           blockX,
         )
       }
@@ -166,15 +164,7 @@ export function drawVerseText(
     // combined block using the taller column's height, so both draw from
     // `startY`.
     const { columnWidth, primaryX, secondaryX } = columnLayout(textRectX, textRectWidth)
-    // Primary column. Decoration uses vt.fontSize, matching the single-language path.
-    const primaryEndY = drawBlock(
-      verse.segments,
-      actualFontSize,
-      startY,
-      vt.fontSize,
-      primaryX,
-      columnWidth,
-    )
+    const primaryEndY = drawBlock(verse.segments, actualFontSize, startY, primaryX, columnWidth)
     // Secondary column, muted so the primary reads first. During a line-by-line
     // reveal it draws only at the end. The reveal steps through the primary
     // stanza alone because mixing two languages mid-build looks cluttered, so
@@ -187,7 +177,6 @@ export function drawVerseText(
         verse.secondary.segments,
         actualFontSize,
         startY,
-        actualFontSize,
         secondaryX,
         columnWidth,
       )
@@ -196,15 +185,7 @@ export function drawVerseText(
     return Math.max(primaryEndY, secondaryEndY) - startY
   }
 
-  // Single-language path. Decoration uses vt.fontSize and the block spans the
-  // full text rect.
-  const endY = drawBlock(
-    verse.segments,
-    actualFontSize,
-    startY,
-    vt.fontSize,
-    textRectX,
-    textRectWidth,
-  )
+  // Single-language path. The block spans the full text rect.
+  const endY = drawBlock(verse.segments, actualFontSize, startY, textRectX, textRectWidth)
   return endY - startY
 }
