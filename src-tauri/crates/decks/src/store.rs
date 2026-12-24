@@ -330,6 +330,7 @@ mod tests {
         write_deck(dir.path(), "c", &deck("c", "c", 2)).unwrap();
         write_deck(dir.path(), "d", &deck("d", "d", 1)).unwrap();
         commit_index(dir.path(), Vec::new(), &[], Some(&["b".to_owned(), "c".to_owned()])).unwrap();
+        assert_eq!(index(dir.path()).into_iter().map(|e| e.id).collect::<Vec<_>>(), ["b", "c", "a", "d"]);
         assert_eq!(ids(&load_all(dir.path()).unwrap()), ["b", "c", "a", "d"]);
         delete_deck(dir.path(), "d").unwrap();
         fs::remove_file(index_path(dir.path())).unwrap();

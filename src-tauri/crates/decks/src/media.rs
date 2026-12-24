@@ -295,7 +295,17 @@ mod tests {
         assert_ne!(a, c);
         let count = fs::read_dir(media_dir(dir.path())).unwrap().count();
         assert_eq!(count, 2);
-        assert!(put_media(dir.path(), b"x", "../etc").is_err());
+        for ext in ["../etc", "", "p g", "picture"] {
+            assert!(put_media(dir.path(), b"x", ext).is_err(), "{ext:?}");
+        }
+    }
+
+    #[test]
+    fn two_writers_of_one_file_never_share_a_temporary_name() {
+        let dest = Path::new("deck-media").join("a.png");
+        let (one, other) = (unique_tmp(&dest), unique_tmp(&dest));
+        assert!(one != other && one != dest && other != dest, "{one:?} and {other:?}");
+        assert_eq!(one.parent(), dest.parent());
     }
 
     #[test]

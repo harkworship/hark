@@ -1021,6 +1021,39 @@ fn a_slide_keeps_the_colour_or_blend_behind_it() {
 }
 
 #[test]
+fn a_picture_behind_a_slide_takes_the_two_colours_it_is_given() {
+    let two = r#"<a:duotone><a:srgbClr val="101820"/><a:srgbClr val="FEE715"/></a:duotone>"#;
+    let one = r#"<a:duotone><a:srgbClr val="101820"/></a:duotone>"#;
+    let [plain, tinted, unclear] = ["", two, one].map(|duotone| {
+        let fill = format!(r#"<a:blipFill><a:blip r:embed="rId9">{duotone}</a:blip></a:blipFill>"#);
+        let behind = format!("<p:cSld><p:bg><p:bgPr>{fill}</p:bgPr></p:bg>");
+        let xml = slide(TITLE, "").replace("<p:cSld>", &behind);
+        let picture = [("ppt/media/a.png", png_of([10, 200, 30]))];
+        let deck = deck_with(&[(xml, vec![("rId9", "image", "../media/a.png")])], &picture, "");
+        let background = run(&deck).unwrap()["slides"][0]["background"].clone();
+        assert_eq!(background["type"], "image", "{background}");
+        background["image"]["src"].as_str().unwrap().to_string()
+    });
+    assert_ne!(tinted, plain);
+    assert_eq!(unclear, plain, "one colour is no pair, so the picture stays as it is");
+}
+
+#[test]
+fn a_missing_font_is_reported_once_on_the_first_slide_that_uses_it() {
+    let own = TITLE.replace("<a:r>", r#"<a:r><a:rPr><a:latin typeface="Hymn Hand"/></a:rPr>"#);
+    let slides = [TITLE, &own, &own].map(|body| (slide(body, ""), vec![]));
+    let deck = run(&deck_with(&slides, &[], "")).unwrap();
+    let missing = |slide: usize| -> Vec<String> {
+        let issues = deck["report"]["slides"][slide]["issues"].as_array().unwrap();
+        let fonts = issues.iter().filter(|issue| issue["code"] == "font-missing");
+        fonts.map(|issue| issue["detail"].as_str().unwrap().split(" isn't").next().unwrap().to_string()).collect()
+    };
+    assert_eq!(missing(0), ["Georgia"]);
+    assert_eq!(missing(1), ["Hymn Hand"]);
+    assert_eq!(missing(2), [""; 0]);
+}
+
+#[test]
 fn a_background_or_shape_that_lost_its_picture_is_reported() {
     for attr in LOST {
         let fill = picture_fill(attr);
@@ -1377,6 +1410,22 @@ fn filled_by(part: &str) -> (String, Vec<(&'static str, String)>) {
                 .replace("</a:themeElements>", &formats);
             (slide(&styled, ""), vec![("ppt/theme/theme1.xml", theme)])
         }
+    }
+}
+
+#[test]
+fn a_box_that_says_nothing_of_its_corners_keeps_the_layouts() {
+    let shape = |adjust: &str| {
+        format!(
+            r#"<a:prstGeom prst="roundRect"><a:avLst>{adjust}</a:avLst></a:prstGeom><a:solidFill><a:srgbClr val="8064A2"/></a:solidFill>"#
+        )
+    };
+    let layout = layout_with(&body_box(&shape(r#"<a:gd name="adj" fmla="val 50000"/>"#)));
+    for (own, radius) in [("", 100), (r#"<a:gd name="adj" fmla="val 10000"/>"#, 20)] {
+        let body = BODY.replace("<p:spPr/>", &format!("<p:spPr>{}</p:spPr>", shape(own)));
+        let bytes = with_own_pictures(&[slide(&body, "")], false, &[("ppt/slideLayouts/slideLayout1.xml", layout.clone())]);
+        let el = run(&bytes).unwrap()["slides"][0]["elements"][0].clone();
+        assert_eq!(el["radius"].as_f64(), Some(f64::from(radius)), "{el}");
     }
 }
 

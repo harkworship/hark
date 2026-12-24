@@ -633,6 +633,9 @@ mod tests {
             v["font"],
             json!({"family": "Georgia", "size": 28.0, "color": "#222222"})
         );
+        // A size of nothing would leave a chart with no words.
+        let v = chart_element(xml.replace("1400", "0").as_bytes(), &colour).unwrap();
+        assert_eq!(v["font"]["size"], DEFAULT_SIZE);
     }
 
     #[test]

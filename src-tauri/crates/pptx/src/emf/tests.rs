@@ -66,6 +66,24 @@ fn rectangle_with_a_brush_and_pen() {
 }
 
 #[test]
+fn a_drawing_can_ask_for_every_brush_and_pen_windows_keeps() {
+    // The black pen first, so an outline is there to take away. The answer is the shape's own part.
+    let drawn = |index: u32| {
+        let svg = convert(&[select(0x8000_0000 | index), rec(43, &ints(&[0, 0, 5, 5]))]).svg;
+        svg.split_once("<path").unwrap().1.to_string()
+    };
+    for (index, colour) in ["#ffffff", "#c0c0c0", "#808080", "#404040", "#000000"].iter().enumerate() {
+        let svg = drawn(index as u32);
+        assert!(svg.contains(&format!("fill=\"{colour}\"")), "brush {index}: {svg}");
+    }
+    assert!(drawn(5).contains("fill=\"none\""), "{}", drawn(5));
+    for (index, line) in [(6, "stroke=\"#ffffff\""), (7, "stroke=\"#000000\"")] {
+        assert!(drawn(index).contains(line), "pen {index}: {}", drawn(index));
+    }
+    assert!(!drawn(8).contains("stroke=\"#"), "{}", drawn(8));
+}
+
+#[test]
 fn polygon16_and_polyline32() {
     let mut body = ints(&[0, 0, 100, 100, 3]);
     for (x, y) in [(0i16, 0i16), (50, 0), (25, 40)] {
@@ -124,6 +142,18 @@ fn ellipse_uses_beziers() {
     let r = convert(&[rec(42, &ints(&[0, 0, 100, 50]))]);
     assert!(r.svg.contains("M100 25C100 38.81"), "{}", r.svg);
     assert_eq!(r.svg.matches('C').count(), 4);
+}
+
+#[test]
+fn a_line_after_a_curve_goes_on_from_the_curves_end() {
+    // Its own start first, then with none, so it starts where the pen is.
+    let own_start = ints(&[0, 0, 100, 100, 4, 1, 2, 10, 0, 20, 0, 30, 9]);
+    let no_start = ints(&[0, 0, 100, 100, 3, 10, 0, 20, 0, 30, 9]);
+    for (ty, curve) in [(2, own_start), (5, no_start)] {
+        let svg = convert(&[rec(ty, &curve), rec(54, &ints(&[60, 60]))]).svg;
+        assert!(svg.contains("C10 0 20 0 30 9\""), "{svg}");
+        assert!(svg.contains("d=\"M30 9L60 60\""), "{svg}");
+    }
 }
 
 #[test]
@@ -218,27 +248,27 @@ fn dibs_become_png_data_uris() {
     let bits = vec![255, 0, 0, 0, 255, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0];
     let fixed = 80;
     let size = |n: usize| i32::try_from(n).unwrap();
-    let mut body = ints(&[0, 0, 10, 10, 5, 6, 0, 0, 2, 2]);
-    body.extend(ints(&[
-        size(fixed),
-        size(bmi.len()),
-        size(fixed + bmi.len()),
-        size(bits.len()),
-        0,
-        0x00cc_0020,
-        20,
-        10,
-    ]));
-    body.extend(&bmi);
-    body.extend(&bits);
-    let r = convert(&[rec(81, &body)]);
-    assert!(r.complete, "{}", r.svg);
-    assert!(r.svg.contains("href=\"data:image/png;base64,"), "{}", r.svg);
-    assert!(
-        r.svg.contains("x=\"5\" y=\"6\" width=\"20\" height=\"10\""),
-        "{}",
-        r.svg
-    );
+    // A picture drawn from its far corner still fills the same place.
+    for (x, y, w, h) in [(5, 6, 20, 10), (25, 6, -20, 10), (5, 16, 20, -10)] {
+        let mut body = ints(&[0, 0, 10, 10, x, y, 0, 0, 2, 2]);
+        body.extend(ints(&[
+            size(fixed),
+            size(bmi.len()),
+            size(fixed + bmi.len()),
+            size(bits.len()),
+            0,
+            0x00cc_0020,
+            w,
+            h,
+        ]));
+        body.extend(&bmi);
+        body.extend(&bits);
+        let r = convert(&[rec(81, &body)]);
+        assert!(r.complete, "{}", r.svg);
+        assert!(r.svg.contains("href=\"data:image/png;base64,"), "{}", r.svg);
+        let place = "x=\"5\" y=\"6\" width=\"20\" height=\"10\"";
+        assert!(r.svg.contains(place), "{w} by {h}: {}", r.svg);
+    }
 }
 
 /// The picture's pixels, a row at a time from the top.
@@ -420,6 +450,9 @@ fn arcs_pies_and_round_rects_draw() {
         r.svg
     );
     assert!(r.svg.contains("M10 0L90 0C"), "{}", r.svg);
+    // One that ends where it starts goes all the way round.
+    let r = convert(&[rec(45, &ints(&[0, 0, 100, 100, 100, 50, 100, 50]))]);
+    assert!(r.svg.contains("M100 50A50 50 0 0 0 0 50A50 50 0 0 0 100 50"), "{}", r.svg);
 }
 
 // ── WMF ──
@@ -479,11 +512,15 @@ fn wmf_with_window_and_shapes() {
 fn wmf_text_and_placeable_fallback() {
     let r = wmf_to_svg(&wmf(
         true,
-        &[wrec(0x0521, &[2, i16::from_le_bytes(*b"OK"), 30, 20])],
+        &[
+            wrec(0x0209, &[0x0010, 0x0020]),
+            wrec(0x0521, &[2, i16::from_le_bytes(*b"OK"), 30, 20]),
+        ],
     ))
     .unwrap();
     assert!(r.svg.contains("viewBox=\"0 0 400 200\""), "{}", r.svg);
     assert!(r.svg.contains(">OK</text>"), "{}", r.svg);
+    assert!(r.svg.contains("fill=\"#100020\""), "{}", r.svg);
     assert!(r.svg.contains("x=\"20\" y=\"30\""), "{}", r.svg);
 }
 

@@ -126,6 +126,7 @@ mod tests {
         let (transitions, _) = run(&mut vad, &[(120, 0.0051), (740, 0.0), (20, 0.05), (740, 0.0)]);
         assert_eq!(transitions, [SpeechStarted], "a pause shorter than the limit");
         assert_eq!(run(&mut vad, &[(20, 0.0)]).0, [SpeechEnded]);
+        assert_eq!(run(&mut vad, &[(100, 0.05)]).0, [], "a knock straight after speech");
     }
 
     #[test]
