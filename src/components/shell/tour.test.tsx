@@ -587,6 +587,8 @@ describe("placeCard", () => {
     expect(p.side).toBe("below")
     expect(p.top).toBe(768 - 16 - 345)
     expect(p.top + card.height).toBeLessThanOrEqual(768 - 16)
+    // Under the middle of the part it points at.
+    expect(p.left + card.width / 2).toBe(296 + 774 / 2)
   })
 
   it("keeps Preview and On screen's headings clear on a maximized 1366x768 window", () => {

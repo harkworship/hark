@@ -547,7 +547,10 @@ describe("the summary switches", () => {
     useSettingsStore.setState({ autoSaveSummaries: true, summaryFolder: "/mnt/church/Sermons" })
     rust.folderThere = false
     await signedIn(freeAccount())
-    expect(text()).toContain("this folder isn't there now")
+    const why = [...document.querySelectorAll('[role="status"]')].find((p) =>
+      p.textContent!.includes("this folder isn't there now"),
+    )
+    expect(why?.className).toContain("text-warning")
     expect(text()).toContain("mnt › church › Sermons")
     expect(sw("summaries-autosave").getAttribute("aria-checked")).toBe("false")
     expect(useSettingsStore.getState().autoSaveSummaries).toBe(true)

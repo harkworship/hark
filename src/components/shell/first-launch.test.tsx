@@ -501,6 +501,8 @@ describe("first launch setup", () => {
       act(() => useServiceKeys.setState({ deepgram: { status: "idle", draft: "", request: 0 } }))
     })
 
+    const verdict = () => host.querySelector('[data-slot="setup-verdict"] h3')?.textContent
+
     /** The model isn't on this computer yet. */
     function noModel() {
       model.status = { ...model.status, ready: false }
@@ -605,6 +607,7 @@ describe("first launch setup", () => {
       model.check = { verdict: "too_slow", phraseSeconds: 105 }
       toSpeech()
       await flush()
+      expect(verdict()).toBe("Too slow on this computer")
       expect(host.textContent).toContain(
         "Too slow here. Words would land about 105 seconds behind the preacher.",
       )
@@ -619,7 +622,7 @@ describe("first launch setup", () => {
       model.check = { verdict: "old_processor", phraseSeconds: null }
       toSpeech()
       await flush()
-      expect(host.textContent).toContain("processor is too old")
+      expect(verdict()).toBe("This processor is too old")
       expect(
         [...host.querySelectorAll("button")].some((b) => b.textContent?.includes("Download")),
       ).toBe(false)
@@ -639,6 +642,7 @@ describe("first launch setup", () => {
       model.check = { verdict: "low_memory", phraseSeconds: null }
       toSpeech()
       await flush()
+      expect(verdict()).toBe("Not enough free memory")
       expect(button("Free some memory, or choose Deepgram")!.disabled).toBe(true)
       expect(button("Check again")).toBeDefined()
     })
@@ -2267,6 +2271,8 @@ describe("the tour offer after setup", () => {
     toSpeech()
     await act(async () => void (await transcription.start()))
     expect(useSettingsStore.getState().setupDone).toBe(true)
+    // Nothing is left asking for the mic check, which would open the mic again.
+    expect(useSetup.getState().choosingMic).toBe(false)
     expect(setupCard()).toBeNull()
     expect(offerCard()?.textContent).toContain("Hark is set up")
   })

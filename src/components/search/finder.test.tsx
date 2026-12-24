@@ -250,6 +250,8 @@ describe("Finder", () => {
   describe("ticking a hymn's verses", () => {
     const all = () => document.querySelector<HTMLElement>('[role="checkbox"]')!
     const ticked = () => options().map((o) => o.getAttribute("aria-selected") === "true")
+    /** The boxes with a tick drawn in them, Select all's first. */
+    const drawn = () => [all(), ...options()].map((o) => o.querySelector("svg") !== null)
     const send = () =>
       [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
         /to Preview|Tick a verse/.test(b.textContent!),
@@ -262,12 +264,15 @@ describe("Finder", () => {
 
     it("ticks every verse from Select all, and none from it once all are", async () => {
       expect(all().getAttribute("aria-checked")).toBe("mixed")
+      expect(drawn()).toEqual([false, ...ticked()])
       await act(async () => all().click())
       expect(ticked()).toEqual([true, true, true, true])
+      expect(drawn()).toEqual([true, true, true, true, true])
       expect(all().getAttribute("aria-checked")).toBe("true")
       expect(send().textContent).toContain("Send 4 verses to Preview")
       await act(async () => all().click())
       expect(ticked()).toEqual([false, false, false, false])
+      expect(drawn()).toEqual([false, false, false, false, false])
       expect(all().getAttribute("aria-checked")).toBe("false")
       await press("a", { ctrlKey: true })
       expect(ticked()).toEqual([true, true, true, true])

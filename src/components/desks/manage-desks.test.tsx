@@ -390,16 +390,23 @@ describe("ManageDesksDialog", () => {
         const row = one.closest<HTMLElement>("[data-desk-row]")
         return row ? desks.get().desks.find((d) => d.id === row.dataset.deskRow)!.name : "the end"
       }
+      const dimmed = () =>
+        names().filter((n) =>
+          byLabel(`Move ${n}`).closest("[data-desk-row]")!.querySelector(".opacity-50"),
+        )
       const first = names()[0]
       expect(names().indexOf("Worship")).toBeGreaterThan(0)
+      expect(dimmed()).toEqual([])
       pointer(grip, "pointerdown", TOP + 60)
       pointer(grip, "pointermove", TOP + 1)
       expect(line()).toBe(first)
+      expect(dimmed()).toEqual(["Worship"])
       list.scrollTop = 10 * ROW - BOX
       pointer(grip, "pointermove", TOP + BOX - 1)
       expect(line()).toBe("the end")
       pointer(grip, "pointercancel", TOP + BOX - 1)
       expect(line()).toBeNull()
+      expect(dimmed()).toEqual([])
     })
 
     it("drops where the pointer is in the list as it is scrolled now", () => {

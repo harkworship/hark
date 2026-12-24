@@ -111,6 +111,25 @@ it.each(["audience", "stage"] as const)(
   },
 )
 
+it("reads a feed again when Hark can't tell if it is off, and only once at a time", async () => {
+  let answer: (status: null) => void = () => {}
+  invoke.mockImplementation(() => new Promise((r) => (answer = r)))
+  act(() => root.render(<Screens />))
+  act(() => useNdiFeeds.setState({ audience: { ...NDI_FEED_OFF, unknown: true } }))
+  const again = [...document.querySelectorAll("button")].find(
+    (b) => b.textContent === "Read again",
+  )!
+  invoke.mockClear()
+
+  await act(async () => again.click())
+  expect(invoke.mock.calls.map(([cmd]) => cmd as string)).toEqual(["get_ndi_status"])
+  await act(async () => again.click())
+  expect(invoke).toHaveBeenCalledTimes(1)
+
+  await act(async () => answer(null))
+  expect(document.body.textContent).not.toContain("Hark can't tell if this feed is off.")
+})
+
 it("keeps a feed's settings locked in Screens while a feed whose stop failed is still on", async () => {
   let feedRunning = false
   invoke.mockImplementation((cmd: string) => {

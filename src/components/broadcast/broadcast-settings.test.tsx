@@ -174,6 +174,20 @@ describe("the Screens dialog", () => {
     expect(names.some((n) => n?.includes("Samsung TV"))).toBe(false)
   })
 
+  it("reads the list again when the chosen display changes in the same place", async () => {
+    const projector = display("Epson Projector", 1920)
+    monitors.list = [display("Built-in Display", 0), projector]
+    useOutputStore.setState({ monitorIndex: 1, monitor: projector })
+    await openScreens()
+    expect(roomPicker().textContent).toContain("1920×1080")
+
+    const smaller = { ...projector, size: { width: 1280, height: 720 } }
+    monitors.list = [display("Built-in Display", 0), smaller]
+    await act(async () => useOutputStore.setState({ monitor: smaller }))
+    await act(async () => {})
+    expect(roomPicker().textContent).toContain("1280×720")
+  })
+
   it("shows the display again when it comes back while the dialog is open", async () => {
     const LAPTOP = display("Built-in Display", 0)
     const PROJECTOR = display("Epson Projector", 1920)
@@ -587,7 +601,8 @@ describe("the Set up screens window", () => {
   })
 
   it("says it is looking, with no warning, until the displays are first read", async () => {
-    useOutputStore.setState({ outputOpen: false, monitorIndex: 1 })
+    const monitor = display("Samsung TV", 3840)
+    useOutputStore.setState({ outputOpen: false, monitorIndex: 1, monitor })
     let answer!: (list: never) => void
     vi.mocked(availableMonitors).mockImplementation(
       () => new Promise((resolve) => (answer = resolve)),
