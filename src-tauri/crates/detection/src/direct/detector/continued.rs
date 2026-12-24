@@ -3,7 +3,8 @@
 use super::cues::{song_talk, VERSE_DETERMINERS};
 use super::whole_chapters::SURE_CHAPTER;
 use super::{
-    detection, only_cards, reference, Anchor, Book, DirectDetector, Gap, Line, Phase, GUESS,
+    detection, from_memory, only_cards, reference, Anchor, Book, DirectDetector, Gap, Line, Phase,
+    GUESS,
 };
 use crate::direct::parser::{self, Address, Also, Kind, Token};
 use crate::direct::past_talk::points_back;
@@ -76,6 +77,9 @@ impl DirectDetector {
             }
             if let Some(chapter) = anchor.phase.chapter().filter(|_| asks_verse(tokens, index)) {
                 self.remember(anchor.book, Phase::VerseValue(chapter), line.now);
+                if let Some(asked) = &mut self.anchor {
+                    asked.sent = anchor.sent;
+                }
                 return true;
             }
             marked_address(&anchor, tokens, index)
@@ -111,6 +115,9 @@ impl DirectDetector {
         if bare || anchor.loose || drifted || counted || back {
             only_cards(&mut results[before..]);
         }
+        if anchor.sent && matches!(address, Address::Verse { chapter: None, .. }) {
+            from_memory(&mut results[before..]);
+        }
         accepted
     }
 
@@ -125,7 +132,11 @@ impl DirectDetector {
                 .iter()
                 .any(|phrase| find_ascii_ci_word(line.text, phrase).is_some())
         };
-        let card = |verse| Some(detection(verse, GUESS, line.text.to_owned(), false));
+        let card = |verse| {
+            let mut card = detection(verse, GUESS, line.text.to_owned(), false);
+            card.from_memory = true;
+            Some(card)
+        };
         if says(PREVIOUS_VERSE_PHRASES) {
             return card(read.clone());
         }
@@ -252,6 +263,9 @@ impl DirectDetector {
         if !plain {
             only_cards(&mut results[before..]);
         }
+        if said.is_none() {
+            from_memory(&mut results[before..]);
+        }
         accepted
     }
 
@@ -292,6 +306,7 @@ impl DirectDetector {
         let before = results.len();
         let accepted = self.accept(anchor.book, address, line.heard(), None, results);
         only_cards(&mut results[before..]);
+        from_memory(&mut results[before..]);
         accepted
     }
 
@@ -329,10 +344,12 @@ impl DirectDetector {
         if end <= last.verse_end.unwrap_or(first) || end > limit {
             return false;
         }
+        let before = results.len();
         let verse = reference(book, chapter, first, Some(end));
         self.remember(book, Phase::Confirmed(chapter), line.now);
         self.remember_verse(verse.clone());
         results.push(detection(verse, GUESS, line.text.to_owned(), false));
+        from_memory(&mut results[before..]);
         true
     }
 }

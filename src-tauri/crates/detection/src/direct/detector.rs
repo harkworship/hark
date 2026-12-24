@@ -122,6 +122,8 @@ struct Anchor {
     /// this morning.", so only a fragment that opens on the chapter and gives a verse goes on
     /// from it: "Chapter 18, verse 4."
     strict: bool,
+    /// A verse of the chapter, or the chapter itself, already went out.
+    sent: bool,
 }
 
 impl Anchor {
@@ -434,6 +436,7 @@ impl DirectDetector {
             fixing: false,
             back: false,
             strict: false,
+            sent: matches!(phase, Phase::Confirmed(_)),
         });
     }
 
@@ -591,6 +594,13 @@ fn only_cards(found: &mut [Detection]) {
     }
 }
 
+/// Marks verses read in a chapter these words didn't name.
+fn from_memory(found: &mut [Detection]) {
+    for verse in found {
+        verse.from_memory = true;
+    }
+}
+
 fn reference(book: Book, chapter: i32, verse_start: i32, verse_end: Option<i32>) -> VerseRef {
     VerseRef {
         book_number: book.number,
@@ -619,6 +629,7 @@ fn detection(
         transcript_snippet,
         detected_at: u64::try_from(millis).unwrap_or(u64::MAX),
         is_chapter_only,
+        from_memory: false,
     }
 }
 

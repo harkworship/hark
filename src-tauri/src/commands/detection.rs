@@ -41,6 +41,8 @@ pub struct DetectionResult {
     /// True when the reference named only a chapter. The verse defaults to 1
     /// and may be refined later.
     pub is_chapter_only: bool,
+    /// True when the words named no chapter, so it came from a passage already sent.
+    pub from_memory: bool,
     /// The translation `verse_text` is in. The picker may have moved on by the
     /// time the frontend reads it.
     pub translation_id: i64,
@@ -155,6 +157,7 @@ fn result(
         auto_queued: merged.auto_queued,
         transcript_snippet: merged.detection.transcript_snippet.clone(),
         is_chapter_only: chapter_only,
+        from_memory: merged.detection.from_memory,
         translation_id,
     }
 }
@@ -381,6 +384,7 @@ mod tests {
                 transcript_snippet: String::new(),
                 detected_at: 0,
                 is_chapter_only: false,
+                from_memory: false,
             },
             auto_queued: true,
         }

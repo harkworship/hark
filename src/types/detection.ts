@@ -14,6 +14,11 @@ export interface DetectionResult {
   /** A chapter named without a verse. `verse` is 1 and may be refined later. */
   is_chapter_only: boolean
   /**
+   * The words named no chapter ("verse two"), so it's the one of a passage
+   * already sent. A song put up since may be what they meant.
+   */
+  from_memory?: boolean
+  /**
    * The translation `verse_text` is in, or 0 when there is no text. The
    * picker may have moved on since.
    */

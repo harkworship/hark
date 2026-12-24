@@ -93,6 +93,12 @@ impl DirectDetector {
     /// A sure chapter is the newest reference when nothing came after it, so reading mode
     /// starts from its first verse.
     pub(super) fn send_chapter(&mut self, chapter: Detection, newest: bool) -> Detection {
+        let place = &chapter.verse_ref;
+        if let Some(anchor) = self.anchor.as_mut().filter(|anchor| {
+            anchor.book.number == place.book_number && anchor.phase.chapter() == Some(place.chapter)
+        }) {
+            anchor.sent = true;
+        }
         if newest && chapter.confidence > GUESS {
             self.remember_verse(chapter.verse_ref.clone());
             self.whole_chapter = true;

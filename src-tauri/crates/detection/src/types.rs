@@ -38,4 +38,8 @@ pub struct Detection {
     /// defaults to 1 and may change once the speaker says it.
     #[serde(default)]
     pub is_chapter_only: bool,
+    /// The words named no chapter ("verse two"), so it is the one of a passage already sent.
+    /// The app checks what went on screen since.
+    #[serde(default)]
+    pub from_memory: bool,
 }

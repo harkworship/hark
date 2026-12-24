@@ -4856,3 +4856,49 @@ fn a_date_after_a_list_puts_all_of_it_off() {
         [["John 3:16"]]
     );
 }
+
+#[test]
+fn a_verse_says_when_its_chapter_came_from_a_passage_already_sent() {
+    let t0 = Instant::now();
+    let at = |seconds| t0 + Duration::from_secs(seconds);
+    // What each line sent, and whether it went by memory.
+    let sent = |lines: &[&str]| -> Vec<(String, bool)> {
+        let mut detector = DirectDetector::new();
+        let mut last = Vec::new();
+        for (index, line) in lines.iter().enumerate() {
+            last = detector.detect_at(line, at(index as u64 * 5));
+        }
+        last.iter()
+            .map(|found| {
+                let verse = &found.verse_ref;
+                let place = format!("{}:{}", verse.chapter, verse.verse_start);
+                (place, found.from_memory)
+            })
+            .collect()
+    };
+    let said = |place: &str, memory| vec![(place.to_string(), memory)];
+
+    // The operator may have put a song up in between, and it has a verse two as well.
+    assert_eq!(sent(&["John 14 verse 6", "verse 2"]), said("14:2", true));
+    assert_eq!(sent(&["John 14 verse 6", "verse", "2"]), said("14:2", true));
+    assert_eq!(sent(&["John 14:6", "the next verse"]), said("14:7", true));
+    assert_eq!(sent(&["John 14:6", "sorry, 7"]), said("14:7", true));
+    assert_eq!(sent(&["John 14:6", "through 9"]), said("14:6", true));
+    assert_eq!(sent(&["John 14:6", "and 8"]), said("14:8", true));
+
+    // These name their own place, in one breath or two.
+    assert_eq!(sent(&["John 14:6", "John 14:2"]), said("14:2", false));
+    assert_eq!(sent(&["John 14:6", "John verse 2"]), said("14:2", false));
+    assert_eq!(
+        sent(&["John 14:6", "chapter 15 verse 2"]),
+        said("15:2", false)
+    );
+    assert_eq!(sent(&["John 14", "verse 6"]), said("14:6", false));
+    assert_eq!(sent(&["John 14", "verse", "6"]), said("14:6", false));
+
+    // The chapter's own card went out before the verse was called.
+    let mut detector = DirectDetector::new();
+    detector.detect_at("Turn to John 14.", t0);
+    assert_eq!(detector.release_held(at(3)).len(), 1);
+    assert!(detector.detect_at("verse 2", at(8))[0].from_memory);
+}

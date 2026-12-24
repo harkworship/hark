@@ -167,7 +167,7 @@ function onAirAlready(verses: Place[], chapterOnly: boolean): boolean {
   return !!slide?.segments.some((s) => s.verseNumber === verses[0]?.verse)
 }
 
-/** What On screen held when a passage was last named, until a verse read from it goes on screen. */
+/** What On screen held when a passage was last named, until something else goes on screen. */
 let namedOver: string | undefined
 
 /**
@@ -198,6 +198,8 @@ interface Heard {
   confidence: number
   /** The backend marked a hit of it auto-queueable. */
   autoQueued: boolean
+  /** No hit of it named its chapter, so a song put up since may be what was meant. */
+  fromMemory: boolean
 }
 
 /** The heard card's key: the verses it offers, or the chapter. */
@@ -268,6 +270,7 @@ async function loadHeard(group: DetectionResult[]): Promise<Heard | null | undef
     chapterOnly,
     confidence: Math.min(...group.map((d) => d.confidence)),
     autoQueued: group.some((d) => d.auto_queued),
+    fromMemory: group.every((d) => d.from_memory),
   }
 }
 
@@ -290,8 +293,9 @@ function sayUnread(name: string, where: "Bible" | "song") {
  * Handle a detection batch. Direct hits go to the island's heard card, one
  * card for each chapter heard, where the operator previews or shows them,
  * unless hands-off mode takes a sure verse or passage live. A chapter alone
- * only says where to look, so it always waits on its card. Sure hits are
- * added to the schedule when Settings allows it.
+ * only says where to look, so it always waits on its card, and so does "verse
+ * two" over a song shown since its passage was named. Sure hits are added to
+ * the schedule when Settings allows it.
  */
 export async function handleDetections(detections: DetectionResult[]): Promise<void> {
   // Practice stays in setup and Heard today. It never opens a heard card, which
@@ -300,7 +304,8 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
   if (practicing()) return
   const direct = detections.filter(isStageable)
   const batch = direct.length > 0 ? ++heard : heard
-  if (direct.length > 0) namedOver = useScheduleStore.getState().liveItem?.id
+  // "Verse two" names no passage. It goes on from the one named before it.
+  if (direct.some((d) => !d.from_memory)) namedOver = useScheduleStore.getState().liveItem?.id
   const session = transcription.session()
   const rev = currentProgramRevision()
   const groups = byChapter(direct)
@@ -322,8 +327,9 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
   )
   if (unread && newest) sayUnread(unread[0]!.verse_ref, "Bible")
 
+  const cardOnly = new Set(heardNow.filter((p) => p.fromMemory && songSinceNamed()))
   for (const passage of heardNow) {
-    const sure = isSure(passage.autoQueued, passage.confidence)
+    const sure = isSure(passage.autoQueued, passage.confidence) && !cardOnly.has(passage)
     if (newest && !passage.chapterOnly && autoTakes(sure, rev)) {
       bibleActions.showVerses(passage.verses, passage.title)
     } else {
@@ -334,6 +340,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
   // Add sure detections to the schedule, with their resolved text.
   if (!addsToSchedule()) return
   for (const passage of heardNow) {
+    if (cardOnly.has(passage)) continue
     const { verses, title, chapterOnly, confidence } = passage
     const schedule = useScheduleStore.getState()
     // A chapter added earlier takes the verses heard next in its place.
@@ -611,14 +618,20 @@ export function handleReadingAdvance(advance: ReadingAdvance): void {
   if (!mayTake() || songSinceNamed()) {
     const title = `${advance.book_name} ${advance.chapter}:${advance.verse}`
     offerHeard(
-      { verses: [verse], title, chapterOnly: false, confidence: 1, autoQueued: true },
+      {
+        verses: [verse],
+        title,
+        chapterOnly: false,
+        confidence: 1,
+        autoQueued: true,
+        fromMemory: true,
+      },
       seq,
       false,
     )
     return
   }
   if (autoTakes(true, currentProgramRevision())) {
-    namedOver = undefined
     bibleActions.showVerse(verse)
     return
   }
@@ -631,7 +644,6 @@ export function handleReadingAdvance(advance: ReadingAdvance): void {
       useBibleStore.getState().selectedVerse === verse
     if (!unchanged || !mayTake()) return
     lastAutoTake = Date.now()
-    namedOver = undefined
     scheduleActions.commitLive()
   })
 }
@@ -665,5 +677,8 @@ export function startDetectionEvents(): () => void {
     onDetection<null>("quotes_unread", handleQuotesUnread),
     onDetection<null>("bible_unread", handleBibleUnread),
     onDetection<ReadingAdvance>("reading_mode_verse", handleReadingAdvance),
+    useScheduleStore.subscribe((s, p) => {
+      if (s.liveItem?.id !== p.liveItem?.id) namedOver = undefined
+    }),
   ])
 }

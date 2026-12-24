@@ -250,6 +250,7 @@ pub fn combine_semantic(
             transcript_snippet: query.to_string(),
             detected_at: now_ms,
             is_chapter_only: false,
+            from_memory: false,
         });
     }
 
@@ -371,6 +372,7 @@ mod tests {
             transcript_snippet: String::new(),
             detected_at: 0,
             is_chapter_only: false,
+            from_memory: false,
         }
     }
 

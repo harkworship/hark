@@ -736,6 +736,7 @@ describe("reading mode in hands-off mode", () => {
     })
 
     it("airs a verse of a passage named while the song was still up", async () => {
+      const stop = startDetectionEvents()
       const show = () => {
         scheduleActions.selectItem(useScheduleStore.getState().items[0].id)
         scheduleActions.commitLive()
@@ -757,6 +758,78 @@ describe("reading mode in hands-off mode", () => {
       handleReadingAdvance(advance(19))
       wait(5000)
       expect(onAir()).toBe(song)
+      stop()
+    })
+
+    describe("a verse said with no chapter", () => {
+      let stop = () => {}
+      beforeEach(async () => {
+        wait(5000)
+        stop = startDetectionEvents()
+        await transcription.start()
+        useScheduleStore.getState().addSong(hymn)
+      })
+      afterEach(() => stop())
+
+      const send = (event: string, data: unknown) =>
+        handlers.get(event)!({ payload: { session: transcription.session(), data } })
+
+      /** What Rust sends for a verse: the verse itself, then reading mode moving to it. */
+      async function hear(n: number, more: Partial<DetectionResult> = {}) {
+        send("verse_detections", [{ ...detection(n), ...more }])
+        if (!more.is_chapter_only) send("reading_mode_verse", advance(n))
+        pending.get(n)!(verse(n))
+        await vi.advanceTimersByTimeAsync(0)
+        wait(5000)
+      }
+      const verseTwo = () => hear(2, { from_memory: true })
+      const showSong = () => {
+        scheduleActions.takeItem(useScheduleStore.getState().items[0]!.id)
+        expect(onAir()).toMatch(/^Praise to the Lord/)
+      }
+
+      it("opens a card over a song the operator showed since, and leaves the room alone", async () => {
+        await hear(20)
+        expect(onAir()).toBe("John 3:20")
+        showSong()
+        const rows = useScheduleStore.getState().items
+
+        await verseTwo()
+        expect(onAir()).toMatch(/^Praise to the Lord/)
+        expect(heardTitles()).toContain("John 3:2")
+        expect(useScheduleStore.getState().items).toEqual(rows)
+      })
+
+      it("opens a card over a song put back up after the passage", async () => {
+        showSong()
+        await hear(20)
+        expect(onAir()).toBe("John 3:20")
+        showSong()
+
+        await verseTwo()
+        expect(onAir()).toMatch(/^Praise to the Lord/)
+      })
+
+      it("airs while the passage is still on screen", async () => {
+        await hear(20)
+        await verseTwo()
+        expect(onAir()).toBe("John 3:2")
+      })
+
+      it("airs over a song that was already up when the passage was named", async () => {
+        showSong()
+        await hear(1, { is_chapter_only: true })
+        expect(onAir()).toMatch(/^Praise to the Lord/)
+        await verseTwo()
+        expect(onAir()).toBe("John 3:2")
+      })
+
+      it("airs over any song when the reference is said in full", async () => {
+        await hear(20)
+        showSong()
+        await hear(2)
+        expect(onAir()).toBe("John 3:2")
+      })
     })
 
     it("does not air the held verse over a song the operator showed", () => {

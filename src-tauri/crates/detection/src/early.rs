@@ -162,6 +162,7 @@ pub fn to_detection(hit: &EarlyHit, now_ms: u64) -> Detection {
         transcript_snippet: hit.words.clone(),
         detected_at: now_ms,
         is_chapter_only: false,
+        from_memory: false,
     }
 }
 
