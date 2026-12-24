@@ -27,9 +27,13 @@ fn closed_audio() -> mpsc::Receiver<AudioFrame> {
 
 #[test]
 fn half_a_note_sign_is_not_a_word() {
-    let heard = |bytes| without_halves(&String::from_utf8_lossy(bytes));
-    assert_eq!(heard(b" \xE2\x99").trim(), "");
-    assert_eq!(heard("Amen caf\u{E9} \u{266A}".as_bytes()), "Amen caf\u{E9} \u{266A}");
+    let mut heard = Heard::default();
+    heard.add(&String::from_utf8_lossy(b" \xE2\x99"), 0.0..1.0, 0.5);
+    assert_eq!((heard.text.trim(), heard.words.len()), ("", 0));
+    heard.add(" Amen caf\u{E9} \u{266A}", 1.0..2.5, 0.5);
+    assert_eq!(heard.text.trim(), "Amen caf\u{E9} \u{266A}");
+    let words: Vec<_> = heard.words.iter().map(|word| (word.text.as_str(), word.start, word.end)).collect();
+    assert_eq!(words, [("amen", 1.0, 1.5), ("caf\u{E9}", 1.5, 2.0), ("\u{266A}", 2.0, 2.5)]);
 }
 
 #[test]
@@ -122,6 +126,31 @@ async fn a_gap_in_the_audio_closes_the_words_before_it() {
         drop(audio_tx);
         collect(&mut audio_rx, &mut Chunks::new(), work.clone(), &events, &AtomicBool::new(true)).await;
         assert_eq!(queued_starts(&work), starts, "a gap of {gap} frames");
+    }
+}
+
+#[tokio::test]
+async fn a_gap_in_the_audio_ends_the_speech_before_it() {
+    // Left as if someone still spoke, no sentence after the gap would close.
+    for (gap, speaking) in [(0, true), (50, false)] {
+        let (audio_tx, mut audio_rx) = mpsc::channel(256);
+        let (events, _rx) = mpsc::channel(16);
+        let work = Arc::new(WorkQueue::default());
+        for index in 0..100 {
+            audio_tx.try_send(frame(index, 0.1)).unwrap();
+        }
+        audio_tx.try_send(frame(100 + gap, 0.0)).unwrap();
+        let (mut chunks, ready) = (Chunks::new(), AtomicBool::new(true));
+        let all_read = async {
+            while audio_tx.capacity() < audio_tx.max_capacity() {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::select! {
+            _ = collect(&mut audio_rx, &mut chunks, work.clone(), &events, &ready) => panic!("the sound is still on"),
+            () = all_read => {}
+        }
+        assert_eq!(work.in_speech.load(Ordering::Acquire), speaking, "a gap of {gap} frames");
     }
 }
 

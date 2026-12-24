@@ -234,13 +234,18 @@ pub async fn add_bible<R: Runtime>(
 
     let body = fetch_checked(&app, &key, &abbreviation, &entry.url, entry.bytes, &entry.sha256).await?;
     off_workers(move || {
-        let pack = BiblePack::from_json(&unzip(&body)?).map_err(|e| e.to_string())?;
-        if pack.abbreviation != entry.abbreviation {
-            return Err(format!("{abbreviation} arrived as a different Bible. Try again later."));
-        }
-        db.install_bible(&pack).map_err(|e| e.to_string())
+        db.install_bible(&bible_in(&body, &abbreviation)?).map_err(|e| e.to_string())
     })
     .await
+}
+
+/// The Bible in a downloaded pack, unless it isn't the one asked for.
+fn bible_in(body: &[u8], abbreviation: &str) -> Result<BiblePack, String> {
+    let pack = BiblePack::from_json(&unzip(body)?).map_err(|e| e.to_string())?;
+    if pack.abbreviation != abbreviation {
+        return Err(format!("{abbreviation} arrived as a different Bible. Try again later."));
+    }
+    Ok(pack)
 }
 
 /// Downloads a hymnal pack from the list and adds every hymnal in it that
@@ -475,14 +480,35 @@ mod tests {
         assert!(lasting_db(&state).unwrap_err().contains("gone after a restart"));
     }
 
-    fn bible(abbreviation: &str) -> BiblePack {
+    fn bible_json(abbreviation: &str) -> Vec<u8> {
         let json = serde_json::json!({
             "format": 1, "abbreviation": abbreviation, "title": abbreviation,
             "language": "en", "license": "PD",
             "books": [{"number": 43, "name": "John", "abbreviation": "John", "testament": "NT",
                 "chapters": [{"chapter": 3, "verses": [{"verse": 16, "text": "For God so loved"}]}]}]
         });
-        BiblePack::from_json(json.to_string().as_bytes()).unwrap()
+        json.to_string().into_bytes()
+    }
+
+    fn bible(abbreviation: &str) -> BiblePack {
+        BiblePack::from_json(&bible_json(abbreviation)).unwrap()
+    }
+
+    fn zipped(json: &[u8]) -> Vec<u8> {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file("pack.json", zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut zip, json).unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn a_pack_that_holds_another_bible_is_refused() {
+        let body = zipped(&bible_json("BSB"));
+        assert_eq!(bible_in(&body, "BSB").unwrap().abbreviation, "BSB");
+        assert_eq!(
+            bible_in(&body, "WEB").unwrap_err(),
+            "WEB arrived as a different Bible. Try again later."
+        );
     }
 
     #[test]
@@ -552,14 +578,7 @@ mod tests {
 
     #[test]
     fn a_pack_unzips_to_its_json() {
-        let mut buf = std::io::Cursor::new(Vec::new());
-        {
-            let mut zip = zip::ZipWriter::new(&mut buf);
-            zip.start_file("pack.json", zip::write::SimpleFileOptions::default()).unwrap();
-            std::io::Write::write_all(&mut zip, b"{\"format\":1}").unwrap();
-            zip.finish().unwrap();
-        }
-        assert_eq!(unzip(buf.get_ref()).unwrap(), b"{\"format\":1}");
+        assert_eq!(unzip(&zipped(b"{\"format\":1}")).unwrap(), b"{\"format\":1}");
         assert!(unzip(b"not a zip").is_err());
     }
 }

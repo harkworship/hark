@@ -4,6 +4,7 @@ mod chunks;
 mod queue;
 mod slot;
 
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -44,8 +45,7 @@ fn load_then_connect<T>(
     reason = "sample time and token counts fit comfortably in f64"
 )]
 fn extract_segments(state: &WhisperState, eot: i32, start_ms: u64) -> (String, Vec<Word>, f64) {
-    let mut full_text = String::new();
-    let mut words = Vec::new();
+    let mut heard = Heard::default();
     let (mut probability, mut tokens) = (0.0, 0);
     let offset_sec = start_ms as f64 / 1_000.0;
 
@@ -53,7 +53,6 @@ fn extract_segments(state: &WhisperState, eot: i32, start_ms: u64) -> (String, V
         let Some(segment) = state.get_segment(index) else {
             continue;
         };
-        let text = without_halves(&segment.to_str_lossy().unwrap_or_default());
         let mut segment_count = 0;
         let segment_probability: f64 = (0..segment.n_tokens())
             .filter_map(|token| segment.get_token(token))
@@ -67,30 +66,45 @@ fn extract_segments(state: &WhisperState, eot: i32, start_ms: u64) -> (String, V
         tokens += segment_count;
         let confidence = segment_probability / f64::from(segment_count.max(1));
 
-        let n_words = text.split_whitespace().count();
-        if n_words > 0 {
-            let start = offset_sec + segment.start_timestamp() as f64 / 100.0;
-            let duration = (segment.end_timestamp() - segment.start_timestamp()) as f64 / 100.0;
-            let per_word = duration / n_words as f64;
-            words.extend(text.split_whitespace().enumerate().map(|(index, word)| {
-                let start = start + index as f64 * per_word;
-                Word {
-                    text: word.to_lowercase(),
-                    start,
-                    end: start + per_word,
-                    confidence,
-                    punctuated_word: Some(word.to_string()),
-                }
-            }));
-        }
-        full_text.push_str(&text);
+        let start = offset_sec + segment.start_timestamp() as f64 / 100.0;
+        let end = offset_sec + segment.end_timestamp() as f64 / 100.0;
+        heard.add(&segment.to_str_lossy().unwrap_or_default(), start..end, confidence);
     }
 
     (
-        full_text.trim().to_string(),
-        words,
+        heard.text.trim().to_string(),
+        heard.words,
         probability / f64::from(tokens.max(1)),
     )
+}
+
+/// The words of one chunk so far.
+#[derive(Default)]
+struct Heard {
+    text: String,
+    words: Vec<Word>,
+}
+
+impl Heard {
+    /// Adds what Whisper wrote for the seconds in `during`. It doesn't say when each word
+    /// was, so they share the time evenly.
+    #[expect(clippy::cast_precision_loss, reason = "a few hundred words at most")]
+    fn add(&mut self, written: &str, during: Range<f64>, confidence: f64) {
+        let text = without_halves(written);
+        let n_words = text.split_whitespace().count().max(1);
+        let per_word = (during.end - during.start) / n_words as f64;
+        self.words.extend(text.split_whitespace().enumerate().map(|(index, word)| {
+            let start = during.start + index as f64 * per_word;
+            Word {
+                text: word.to_lowercase(),
+                start,
+                end: start + per_word,
+                confidence,
+                punctuated_word: Some(word.to_string()),
+            }
+        }));
+        self.text.push_str(&text);
+    }
 }
 
 /// Whisper hears music as note signs, and can stop halfway through one. A half reads as "\u{FFFD}".
