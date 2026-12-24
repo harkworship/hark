@@ -5,7 +5,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use hark_bible::BibleError;
 use hark_detection::{ChapterChange, ReadingAdvance, ReadingMode};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 
 use super::session::{bible_read_failed, emit_if_live, Live};
 use crate::state::{lock_or_recover, AppState};
@@ -83,7 +83,12 @@ fn read_chapter(
 }
 
 /// [`read_chapter`], empty too when the read failed, which the operator is told.
-fn load_chapter(app: &AppHandle, live: &Live, book_number: i32, chapter: i32) -> (i64, Chapter) {
+fn load_chapter<R: Runtime>(
+    app: &AppHandle<R>,
+    live: &Live,
+    book_number: i32,
+    chapter: i32,
+) -> (i64, Chapter) {
     let t_db = std::time::Instant::now();
     let app_managed: State<'_, Mutex<AppState>> = app.state();
     let (translation_id, verses) = read_chapter(&app_managed, book_number, chapter);
@@ -99,8 +104,8 @@ fn load_chapter(app: &AppHandle, live: &Live, book_number: i32, chapter: i32) ->
 /// expected verse. If direct detection just found a new verse, start or
 /// restart reading mode. Returns `true` when reading mode handled the
 /// transcript, which skips semantic handling.
-pub(super) fn check_reading_mode(
-    app: &AppHandle,
+pub(super) fn check_reading_mode<R: Runtime>(
+    app: &AppHandle<R>,
     live: &Live,
     transcript: &str,
     direct_found: bool,
@@ -213,7 +218,7 @@ pub(super) fn check_reading_mode(
 
 /// "The next verse" steps on from the verse reading mode moved to, not the
 /// last one said aloud.
-fn follow_reading(app: &AppHandle, advance: &ReadingAdvance) {
+fn follow_reading<R: Runtime>(app: &AppHandle<R>, advance: &ReadingAdvance) {
     let detector_state: State<'_, Mutex<hark_detection::DirectDetector>> = app.state();
     lock_or_recover(&detector_state).follow_reading(
         advance.book_number,

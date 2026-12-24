@@ -298,50 +298,158 @@ impl Walker<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::tests::with_walker;
+    use crate::color::ColorCx;
+    use crate::text::tests::{with_colours, with_walker};
+    use crate::theme::Theme;
     use crate::xml::parse_xml;
+
+    fn node(xml: &str) -> XmlNode {
+        parse_xml(xml.as_bytes()).unwrap()
+    }
+
+    fn colours(theme: Theme) -> ColorCx {
+        ColorCx {
+            theme: std::sync::Arc::new(theme),
+            map: std::collections::HashMap::default(),
+        }
+    }
+
+    /// A paint in one word: its colour, or what kind it is.
+    fn word(paint: &Paint) -> String {
+        match paint {
+            Paint::None => "none".into(),
+            Paint::Solid(c) => c.hex(),
+            Paint::Grad { .. } => "gradient".into(),
+            Paint::Blip { .. } => "picture".into(),
+        }
+    }
 
     #[test]
     fn style_refs_use_the_theme_and_phclr() {
-        let mut theme = crate::theme::Theme::for_tests(&[("accent1", "4472C4")]);
+        let mut theme = Theme::for_tests(&[("accent1", "4472C4")]);
         theme.fills =
             vec![parse_xml(br#"<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>"#).unwrap()];
         theme.lines = vec![parse_xml(
             br#"<a:ln w="19050"><a:solidFill><a:schemeClr val="phClr"><a:shade val="50000"/></a:schemeClr></a:solidFill><a:prstDash val="sysDash"/></a:ln>"#,
         )
         .unwrap()];
-        let color = crate::color::ColorCx {
-            theme: std::sync::Arc::new(theme),
-            map: std::collections::HashMap::default(),
-        };
         let style = parse_xml(
             br#"<p:style><a:lnRef idx="1"><a:schemeClr val="accent1"/></a:lnRef>
             <a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef></p:style>"#,
         )
         .unwrap();
-        let zip = crate::tests::tiny_zip();
-        let pkg = crate::pkg::Package::open(&zip).unwrap();
-        let deck = crate::ctx::DeckCx {
-            pkg: &pkg,
-            media: crate::media::MediaTable::default(),
-            k: 1.0 / 6350.0,
-            w: 1920.0,
-            h: 1080.0,
-            default_text: None,
-            tables: crate::table::TableStyles::default(),
-            slide_paths: vec![],
-            id_prefix: String::new(),
+        with_colours(&colours(theme), |w| {
+            assert_eq!(word(&w.find_paint(&[], Some(&style))), "#4472c4");
+            let l = w.find_line(&[], Some(&style));
+            assert_eq!(l.width, 3.0);
+            assert_eq!(l.dash, Some("dash"));
+            assert!(l.color.unwrap().r < f64::from(0x44));
+        });
+    }
+
+    #[test]
+    fn a_style_names_a_fill_a_background_or_nothing() {
+        let mut theme = Theme::for_tests(&[("accent1", "4472C4")]);
+        let solid = |hex: &str| node(&format!(r#"<a:solidFill><a:srgbClr val="{hex}"/></a:solidFill>"#));
+        theme.fills = vec![solid("111111"), solid("222222")];
+        theme.bg_fills = vec![solid("333333"), solid("444444")];
+        with_colours(&colours(theme), |w| {
+            for (idx, want) in [
+                (0, "none"),
+                (1, "#111111"),
+                (2, "#222222"),
+                // The theme has no third fill, so the style's own colour is used.
+                (3, "#4472c4"),
+                (1000, "none"),
+                (1001, "#333333"),
+                (1002, "#444444"),
+                (1003, "none"),
+            ] {
+                let style = node(&format!(
+                    r#"<p:style><a:fillRef idx="{idx}"><a:schemeClr val="accent1"/></a:fillRef></p:style>"#
+                ));
+                assert_eq!(word(&w.find_paint(&[], Some(&style))), want, "{idx}");
+            }
+        });
+    }
+
+    #[test]
+    fn a_shape_casts_its_styles_shadow_unless_it_says_otherwise() {
+        let mut theme = Theme::for_tests(&[("accent1", "4472C4")]);
+        theme.effects = vec![node(
+            r#"<a:effectStyle><a:effectLst><a:outerShdw blurRad="127000" dist="63500" dir="5400000"><a:schemeClr val="phClr"/></a:outerShdw></a:effectLst></a:effectStyle>"#,
+        )];
+        let style = |idx: u8| {
+            node(&format!(
+                r#"<p:style><a:effectRef idx="{idx}"><a:schemeClr val="accent1"/></a:effectRef></p:style>"#
+            ))
         };
-        let rels = crate::pkg::Rels::default();
-        let w = Walker::new(&deck, &color, &rels, 1, 1);
-        match w.find_paint(&[], Some(&style)) {
-            Paint::Solid(c) => assert_eq!(c.hex(), "#4472c4"),
-            _ => panic!("expected a solid fill"),
-        }
-        let l = w.find_line(&[], Some(&style));
-        assert_eq!(l.width, 3.0);
-        assert_eq!(l.dash, Some("dash"));
-        assert!(l.color.unwrap().r < f64::from(0x44));
+        let off = node("<p:spPr><a:effectLst/></p:spPr>");
+        let own = node(
+            r#"<p:spPr><a:effectLst><a:outerShdw dist="63500"><a:srgbClr val="FF0000"/></a:outerShdw></a:effectLst></p:spPr>"#,
+        );
+        with_colours(&colours(theme), |w| {
+            assert_eq!(
+                w.shadow(&[], Some(&style(1))).unwrap(),
+                json!({"color": "#4472c4", "blur": 20, "x": 0, "y": 10})
+            );
+            assert!(w.shadow(&[], Some(&style(0))).is_none());
+            assert!(w.shadow(&[&off], Some(&style(1))).is_none());
+            assert_eq!(
+                w.shadow(&[&own], Some(&style(1))).unwrap(),
+                json!({"color": "#ff0000", "blur": 0, "x": 10, "y": 0})
+            );
+        });
+    }
+
+    #[test]
+    fn a_line_keeps_its_dashes_its_ends_and_its_arrows() {
+        with_walker(|w| {
+            let line = |attrs: &str, inside: &str| {
+                let sp = node(&format!("<p:spPr><a:ln {attrs}>{inside}</a:ln></p:spPr>"));
+                w.find_line(&[&sp], None)
+            };
+            for (names, dash) in [
+                ("dash sysDash", Some("dash")),
+                ("dot sysDot", Some("dot")),
+                ("dashDot sysDashDot sysDashDotDot", Some("dashDot")),
+                ("lgDash lgDashDot lgDashDotDot", Some("longDash")),
+                ("solid", None),
+            ] {
+                for name in names.split(' ') {
+                    assert_eq!(line("", &format!(r#"<a:prstDash val="{name}"/>"#)).dash, dash, "{name}");
+                }
+            }
+            for (name, cap) in [("rnd", "round"), ("sq", "square"), ("flat", "butt")] {
+                assert_eq!(line(&format!(r#"cap="{name}""#), "").cap, Some(cap), "{name}");
+            }
+            for kind in ["triangle", "stealth", "diamond", "oval", "arrow"] {
+                let ends = line("", &format!(r#"<a:headEnd type="{kind}" w="sm"/><a:tailEnd type="{kind}" len="lg"/>"#));
+                assert_eq!(ends.head, Some(json!({"type": kind, "w": "sm", "len": "med"})));
+                assert_eq!(ends.tail, Some(json!({"type": kind, "w": "med", "len": "lg"})));
+            }
+            assert!(line("", r#"<a:headEnd type="none"/>"#).head.is_none());
+            // A line with a colour and no width is as thin as PowerPoint draws it.
+            let red = r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#;
+            assert!((line("", red).width - 1.5).abs() < 1e-9);
+            assert!(line("", "").width.abs() < 1e-9);
+        });
+    }
+
+    #[test]
+    fn a_pattern_or_a_gradient_of_one_colour_is_painted_plain() {
+        let red = r#"<a:srgbClr val="FF0000"/>"#;
+        with_walker(|w| {
+            for (xml, want) in [
+                (format!(r#"<a:pattFill prst="pct5"><a:bgClr><a:srgbClr val="00FF00"/></a:bgClr><a:fgClr>{red}</a:fgClr></a:pattFill>"#), "#ff0000"),
+                (format!(r#"<a:gradFill><a:gsLst><a:gs pos="0">{red}</a:gs></a:gsLst></a:gradFill>"#), "#ff0000"),
+                (format!(r#"<a:gradFill><a:gsLst><a:gs pos="0">{red}</a:gs><a:gs pos="100000">{red}</a:gs></a:gsLst></a:gradFill>"#), "gradient"),
+                ("<a:gradFill/>".into(), "none"),
+                ("<a:solidFill/>".into(), "none"),
+            ] {
+                assert_eq!(word(&w.paint_from(&node(&xml), None, w.rels())), want, "{xml}");
+            }
+        });
     }
 
     #[test]
@@ -364,6 +472,26 @@ mod tests {
             assert_eq!(first.hex(), "#ffffff");
             assert_eq!(v["angle"], 180);
             assert_eq!(v["stops"][0]["position"], 0);
+        });
+    }
+
+    #[test]
+    fn a_round_gradient_starts_where_the_file_puts_its_middle() {
+        let stops = r#"<a:gsLst><a:gs pos="0"><a:srgbClr val="000000"/></a:gs><a:gs pos="100000"><a:srgbClr val="FFFFFF"/></a:gs></a:gsLst>"#;
+        with_walker(|w| {
+            let middle = |path: &str| {
+                let v = w.gradient(&node(&format!("<a:gradFill>{stops}{path}</a:gradFill>")), None).unwrap().0;
+                (v["type"].clone(), v["shape"].clone(), v["cx"].clone(), v["cy"].clone())
+            };
+            let corner = r#"<a:path path="circle"><a:fillToRect l="100000" b="100000"/></a:path>"#;
+            assert_eq!(
+                middle(&corner.replace(r#"b="100000""#, r#"t="0" r="0" b="100000""#)),
+                (json!("radial"), json!("circle"), json!(100), json!(0))
+            );
+            assert_eq!(
+                middle(r#"<a:path path="rect"/>"#),
+                (json!("radial"), json!("ellipse"), json!(50), json!(50))
+            );
         });
     }
 }

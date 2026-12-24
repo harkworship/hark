@@ -12,7 +12,7 @@ use crate::state::off_main;
 /// All unique font-family names installed on the system, sorted. Reading them
 /// opens every font file on the computer, so it runs off the main thread.
 #[tauri::command]
-pub async fn list_system_fonts(app: tauri::AppHandle) -> Result<Vec<String>, String> {
+pub async fn list_system_fonts<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Result<Vec<String>, String> {
     let root = super::decks::root(&app).ok();
     off_main("Hark couldn't read this computer's fonts.", move || Ok(families(root))).await
 }

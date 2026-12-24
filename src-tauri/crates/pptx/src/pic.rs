@@ -390,4 +390,56 @@ mod tests {
         assert_eq!(adj["brightness"], 20);
         assert_eq!(adj["contrast"], -10);
     }
+
+    #[test]
+    fn every_picture_effect_becomes_the_nearest_one_hark_has() {
+        let filter = |inside: &str| {
+            let b = parse_xml(format!("<a:blip>{inside}</a:blip>").as_bytes()).unwrap();
+            blip_effects(&b).1
+        };
+        assert_eq!(filter(r#"<a:biLevel thresh="50000"/>"#), Some(json!({"type": "mono", "strength": 100})));
+        assert_eq!(filter("<a:duotone/>"), Some(json!({"type": "dusk", "strength": 70})));
+        assert_eq!(filter("<a:clrChange/>"), None);
+        // PowerPoint 2010 and later keep brightness somewhere else.
+        let newer = parse_xml(
+            br#"<a:blip><a:extLst><a:ext><a14:imgProps><a14:imgLayer><a14:imgEffect>
+            <a14:brightnessContrast bright="-30000" contrast="25000"/>
+            </a14:imgEffect></a14:imgLayer></a14:imgProps></a:ext></a:extLst></a:blip>"#,
+        )
+        .unwrap();
+        let adjust = blip_effects(&newer).2.unwrap();
+        assert_eq!((&adjust["brightness"], &adjust["contrast"]), (&json!(-30), &json!(25)));
+    }
+
+    #[test]
+    fn a_picture_is_framed_when_hark_can_and_cut_out_when_it_cannot() {
+        for (outline, framed, cut) in [
+            (r#"<a:prstGeom prst="rect"/>"#, None, false),
+            (r#"<a:prstGeom prst="ellipse"/>"#, Some("circle"), false),
+            (r#"<a:prstGeom prst="roundRect"/>"#, Some("rounded"), false),
+            (r#"<a:prstGeom prst="round2SameRect"/>"#, Some("rounded"), false),
+            (r#"<a:prstGeom prst="round1Rect"/>"#, Some("rounded"), false),
+            (r#"<a:prstGeom prst="star5"/>"#, None, true),
+            ("<a:custGeom/>", None, true),
+            ("", None, false),
+        ] {
+            let p = parse_xml(format!("<p:pic><p:spPr>{outline}</p:spPr></p:pic>").as_bytes()).unwrap();
+            assert_eq!(cut_of(&p), framed, "{outline}");
+            assert_eq!(cut_to_outline(p.child("p:spPr").unwrap()), cut, "{outline}");
+        }
+    }
+
+    #[test]
+    fn a_turned_or_upturned_picture_keeps_its_visible_part_in_place() {
+        let shrunk = |rotation: f64, flip_y: bool| {
+            let mut f = Frame { x: 100.0, y: 50.0, w: 200.0, h: 100.0, rotation, flip_x: false, flip_y };
+            // Only the top left quarter shows.
+            fill_frame(&mut f, [0.0, 0.0, 0.5, 0.5]);
+            [f.x, f.y, f.w, f.h].map(f64::round)
+        };
+        assert_eq!(shrunk(0.0, false), [100.0, 50.0, 100.0, 50.0]);
+        assert_eq!(shrunk(0.0, true), [100.0, 100.0, 100.0, 50.0]);
+        // A quarter turn to the right takes the top left corner to the top right.
+        assert_eq!(shrunk(90.0, false), [175.0, 25.0, 100.0, 50.0]);
+    }
 }

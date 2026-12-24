@@ -3,7 +3,7 @@
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 
 use super::meaning::truncate_safe;
 use super::session::{emit_if_live, Live};
@@ -14,7 +14,7 @@ use crate::state::{lock_or_recover, AppState};
 /// `DirectDetector` and `DetectionMerger` have their own mutexes, so this never
 /// waits on the semantic worker, and cooldown state carries across calls.
 /// Returns true if any result had confidence of 0.90 or more.
-pub(super) fn run_direct_detection(app: &AppHandle, live: &Live, transcript: &str) -> bool {
+pub(super) fn run_direct_detection<R: Runtime>(app: &AppHandle<R>, live: &Live, transcript: &str) -> bool {
     use hark_detection::DirectDetector;
 
     let t0 = std::time::Instant::now();
@@ -37,8 +37,8 @@ pub(super) fn run_direct_detection(app: &AppHandle, live: &Live, transcript: &st
     clippy::similar_names,
     reason = "merger and merged are naturally named"
 )]
-pub(super) fn emit_direct(
-    app: &AppHandle,
+pub(super) fn emit_direct<R: Runtime>(
+    app: &AppHandle<R>,
     live: &Live,
     direct_results: Vec<hark_detection::Detection>,
     transcript: &str,

@@ -766,6 +766,25 @@ mod frame_tests {
     }
 
     #[test]
+    fn every_size_and_background_has_the_name_and_pixels_the_window_uses() {
+        for (size, name, pixels) in [
+            (NdiResolution::R720p, "r720p", (1280, 720)),
+            (NdiResolution::R1080p, "r1080p", (1920, 1080)),
+            (NdiResolution::R4k, "r4k", (3840, 2160)),
+        ] {
+            assert_eq!(serde_json::json!(size), name);
+            assert_eq!(size.dimensions(), pixels, "{name}");
+        }
+        for (mode, name) in [
+            (NdiAlphaMode::NoneOpaque, "noneOpaque"),
+            (NdiAlphaMode::StraightAlpha, "straightAlpha"),
+            (NdiAlphaMode::PremultipliedAlpha, "premultipliedAlpha"),
+        ] {
+            assert_eq!(serde_json::json!(mode), name);
+        }
+    }
+
+    #[test]
     fn opaque_feed_is_bgrx_with_full_x() {
         assert_eq!(fourcc_for(NdiAlphaMode::NoneOpaque), u32::from_le_bytes(*b"BGRX"));
         let mut out = [0u8; 4];
@@ -783,6 +802,7 @@ mod frame_tests {
 
     #[test]
     fn premultiplied_feed_scales_colour_by_alpha() {
+        assert_eq!(fourcc_for(NdiAlphaMode::PremultipliedAlpha), u32::from_le_bytes(*b"BGRA"));
         let mut out = [0u8; 8];
         rgba_to_ndi(
             &[255, 200, 100, 128, 9, 9, 9, 0],

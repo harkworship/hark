@@ -250,6 +250,10 @@ mod tests {
             read_callback("/callback?code=&state=s1", "s1"),
             Callback::Denied
         );
+        assert_eq!(
+            read_callback("/callback?code=abc&error=access_denied&state=s1", "s1"),
+            Callback::Denied
+        );
     }
 
     #[test]

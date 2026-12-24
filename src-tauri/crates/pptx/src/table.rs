@@ -488,12 +488,18 @@ impl Walker<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::tests::with_walker;
+    use crate::color::ColorCx;
+    use crate::text::tests::{with_colours, with_walker};
+    use crate::theme::Theme;
 
     fn table_xml(extra_pr: &str, rows: &str) -> XmlNode {
+        table_styled(DEFAULT_STYLE, extra_pr, rows)
+    }
+
+    fn table_styled(style: &str, extra_pr: &str, rows: &str) -> XmlNode {
         parse_xml(
             format!(
-                r#"<p:graphicFrame><a:graphic><a:graphicData><a:tbl><a:tblPr {extra_pr}><a:tableStyleId>{DEFAULT_STYLE}</a:tableStyleId></a:tblPr>
+                r#"<p:graphicFrame><a:graphic><a:graphicData><a:tbl><a:tblPr {extra_pr}><a:tableStyleId>{style}</a:tableStyleId></a:tblPr>
                 <a:tblGrid><a:gridCol w="6350000"/><a:gridCol w="6350000"/></a:tblGrid>{rows}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>"#
             )
             .as_bytes(),
@@ -525,6 +531,118 @@ mod tests {
             assert_ne!(cell(2, 0)["fill"], cell(1, 0)["fill"]);
             assert_eq!(cell(1, 0)["borders"]["l"]["color"], "#ffffff");
             assert_eq!(t["style"]["firstRow"], true);
+        });
+    }
+
+    #[test]
+    fn each_of_powerpoints_own_styles_brings_its_colour_and_its_lines() {
+        let theme = Theme::for_tests(&[
+            ("accent1", "111111"),
+            ("accent2", "222222"),
+            ("accent3", "333333"),
+            ("accent4", "444444"),
+            ("accent5", "555555"),
+            ("accent6", "666666"),
+            ("dk1", "777777"),
+            ("lt1", "FFFFFF"),
+        ]);
+        let color = ColorCx {
+            theme: std::sync::Arc::new(theme),
+            map: HashMap::from([("tx1".to_string(), "dk1".to_string())]),
+        };
+        let first_cell = |style: &str| {
+            let gf = table_styled(style, r#"firstRow="1""#, &row("a", "b"));
+            with_colours(&color, |w| w.table(&gf).unwrap().0["cells"][0][0].clone())
+        };
+        for (style, fill) in [
+            ("{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}", "#111111"),
+            ("{21E4AEA4-8DFA-4A89-87EB-49C32662AFE0}", "#222222"),
+            ("{F5AB1C69-6EDB-4FF4-983F-18BD219EF322}", "#333333"),
+            ("{00A15C55-8517-42AA-B614-E9B94910E393}", "#444444"),
+            ("{7DF18680-E054-41AD-8BC1-D1AEF772440D}", "#555555"),
+            ("{93296810-A885-4BE3-A3E7-6D5BEEA58F35}", "#666666"),
+            ("{073A0DAA-6AF3-43AB-8588-CEC1D06C72B9}", "#777777"),
+            // One Hark doesn't know looks like the style PowerPoint starts with.
+            ("{00000000-0000-0000-0000-000000000000}", "#111111"),
+        ] {
+            assert_eq!(first_cell(style)["fill"], fill, "{style}");
+        }
+        let grid = first_cell("{5940675A-B579-460E-94D1-54222C63F5DA}");
+        let bare = first_cell("{2D5ABB26-0587-4C30-8999-92F81FD0307C}");
+        for side in ["l", "r", "t", "b"] {
+            assert_eq!(grid["borders"][side]["color"], "#777777", "{side}");
+        }
+        assert!(bare.get("borders").is_none());
+        assert!(grid.get("fill").is_none() && bare.get("fill").is_none());
+    }
+
+    #[test]
+    fn a_cell_takes_the_outer_line_only_at_the_edge_of_the_table() {
+        let grid = Grid::of(None, 3, 3);
+        let lines = |row, col| grid.sides(Spot { row, col }).map(|(side, _, from)| (side, from));
+        let mid = [("l", "a:insideV"), ("r", "a:insideV"), ("t", "a:insideH"), ("b", "a:insideH")];
+        assert_eq!(lines(1, 1), mid);
+        assert_eq!(lines(0, 0), [("l", "a:left"), mid[1], ("t", "a:top"), mid[3]]);
+        assert_eq!(lines(2, 2), [mid[0], ("r", "a:right"), mid[2], ("b", "a:bottom")]);
+    }
+
+    #[test]
+    fn a_line_in_a_table_keeps_its_dashes_and_none_is_none() {
+        with_walker(|w| {
+            let line = |inside: &str| {
+                let xml = format!(r#"<a:lnL w="12700">{inside}</a:lnL>"#);
+                w.line_json(Some(&parse_xml(xml.as_bytes()).unwrap()))
+            };
+            let red = r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#;
+            for (names, dash) in [
+                ("dash sysDash", json!("dash")),
+                ("dot sysDot", json!("dot")),
+                ("dashDot sysDashDot", json!("dashDot")),
+                ("lgDash", json!("longDash")),
+            ] {
+                for name in names.split(' ') {
+                    let got = line(&format!(r#"{red}<a:prstDash val="{name}"/>"#)).unwrap();
+                    assert_eq!(got, json!({"color": "#ff0000", "width": 2, "dash": dash}), "{name}");
+                }
+            }
+            let plain = json!({"color": "#ff0000", "width": 2});
+            assert_eq!(line(&format!(r#"{red}<a:prstDash val="solid"/>"#)), Some(plain));
+            assert!(line("<a:noFill/>").is_none());
+            assert!(line("").is_none());
+        });
+    }
+
+    #[test]
+    fn a_cells_words_keep_their_margins_and_their_place() {
+        let cell = |settings: &str| {
+            format!("<a:tc><a:txBody><a:bodyPr/><a:p/></a:txBody><a:tcPr {settings}/></a:tc>")
+        };
+        let set = cell(r#"marL="6350" marR="12700" marT="19050" marB="25400" anchor="b""#);
+        let rows = format!(r#"<a:tr h="635000">{set}{}</a:tr>"#, cell(r#"anchor="ctr""#));
+        with_walker(|w| {
+            let (t, _, _) = w.table(&table_xml("", &rows)).unwrap();
+            let words = |col: usize| &t["cells"][0][col]["text"];
+            assert_eq!(words(0)["inset"], json!({"l": 1, "r": 2, "t": 3, "b": 4}));
+            assert_eq!(words(0)["vAlign"], "bottom");
+            assert_eq!(words(1)["vAlign"], "middle");
+        });
+    }
+
+    #[test]
+    fn a_cell_another_was_merged_over_downwards_is_left_empty() {
+        let cell = |merged: &str| format!("<a:tc {merged}><a:txBody><a:bodyPr/><a:p/></a:txBody></a:tc>");
+        let rows = format!(
+            r#"<a:tr h="635000">{}{}</a:tr><a:tr h="635000">{}{}</a:tr>"#,
+            cell(r#"rowSpan="2""#),
+            cell(""),
+            cell(r#"vMerge="1""#),
+            cell("")
+        );
+        with_walker(|w| {
+            let (t, _, _) = w.table(&table_xml("", &rows)).unwrap();
+            assert_eq!(t["cells"][0][0]["span"], json!({"rows": 2}));
+            assert!(t["cells"][1][0].is_null());
+            assert!(t["cells"][1][1].is_object());
         });
     }
 

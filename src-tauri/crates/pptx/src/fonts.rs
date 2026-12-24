@@ -271,6 +271,16 @@ mod tests {
             Some("serif")
         );
         assert_eq!(declared_generic(None, Some("34")), Some("sans-serif"));
+        assert_eq!(declared_generic(None, Some("49")), Some("monospace"));
+        assert_eq!(declared_generic(None, Some("2")), None);
+        // The last serif shape, the first and last without, and one past them.
+        let shape = |digits: &str| declared_generic(Some(&format!("02{digits}0604020202020204")), None);
+        assert_eq!(["0A", "0B", "0F", "10"].map(shape), [
+            Some("serif"),
+            Some("sans-serif"),
+            Some("sans-serif"),
+            None
+        ]);
         // A script face, and nothing at all.
         assert_eq!(declared_generic(Some("03000000000000000000"), None), None);
         assert_eq!(declared_generic(None, None), None);
@@ -304,6 +314,30 @@ mod tests {
         );
         assert_eq!(e[0]["name"], "Perpetua", "only font fields change");
         assert_eq!(e[1]["font"]["family"], r#""Perpetua", serif"#);
+    }
+
+    #[test]
+    fn fonts_the_deck_lacks_are_named_with_what_stands_in_for_them() {
+        let zip = crate::tests::tiny_zip();
+        let pkg = Package::open(&zip).unwrap();
+        let pres = crate::xml::parse_xml(b"<p:presentation/>").unwrap();
+        for (family, stand_in) in [
+            ("Calibri", Some("Carlito")),
+            ("Cambria", Some("Caladea")),
+            ("Arial", Some("Liberation Sans")),
+            ("Times New Roman", Some("Liberation Serif")),
+            ("Courier New", Some("Liberation Mono")),
+            ("Gotham", None),
+        ] {
+            let used = BTreeSet::from([UsedFont { family: family.into(), bold: false, italic: false }]);
+            let out = look_up(&pkg, &pres, &Rels::default(), &used);
+            let said = match stand_in {
+                Some(font) => json!({"family": family, "result": "substituted", "as": font}),
+                None => json!({"family": family, "result": "installed"}),
+            };
+            assert_eq!(out.report, [said]);
+            assert_eq!(out.missing, [family], "the computer may still have it");
+        }
     }
 
     #[test]

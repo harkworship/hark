@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hark_api::{Hub, PictureUpdate};
-use tauri::AppHandle;
+use tauri::{AppHandle, Runtime};
 use tokio::sync::watch;
 use tokio::time::{interval, timeout, MissedTickBehavior};
 
@@ -101,7 +101,7 @@ impl Stage for Hub {
 }
 
 /// The capturer for this system's webview.
-pub fn screen_capturer(app: AppHandle) -> Arc<dyn Capturer> {
+pub fn screen_capturer<R: Runtime>(app: AppHandle<R>) -> Arc<dyn Capturer> {
     Arc::new(platform::Screen::new(app))
 }
 
@@ -485,6 +485,18 @@ mod tests {
         tokio::time::advance(SETTLE).await;
         settle().await;
         assert_eq!(stage.seen(), vec![frame_update(7), frame_at(7, 2)], "sent again after Blank, as the new screen");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_new_slide_that_looks_like_the_last_is_still_sent_as_the_new_screen() {
+        let fake = Fake::new(vec![frame(7)]);
+        let (tx, stage, _task) = start(&fake);
+        tx.send(1).unwrap();
+        settle().await;
+        stage.set_screen(false, 1);
+        seconds(3).await;
+        // Phones drop a picture of a screen that has gone.
+        assert_eq!(stage.seen(), vec![frame_update(7), frame_at(7, 1)]);
     }
 
     #[tokio::test(start_paused = true)]

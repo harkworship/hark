@@ -219,13 +219,20 @@ pub(crate) mod tests {
         let a = TokenStore::new(&dir.0).install_id().unwrap();
         let b = TokenStore::new(&dir.0).install_id().unwrap();
         assert_eq!(a, b);
+
+        fs::write(dir.0.join(INSTALL_FILE), "damaged").unwrap();
+        let made_again = TokenStore::new(&dir.0).install_id().unwrap();
+        assert_ne!(made_again, a);
+        assert_eq!(TokenStore::new(&dir.0).install_id().unwrap(), made_again);
     }
 
     #[test]
     fn a_damaged_file_counts_as_signed_out() {
         let dir = TempDir::new();
-        fs::write(dir.0.join(SESSION_FILE), "{not json").unwrap();
-        assert!(TokenStore::new(&dir.0).load().is_none());
+        for text in ["{not json", "", "{}", r#"{"access_token":"a1"}"#] {
+            fs::write(dir.0.join(SESSION_FILE), text).unwrap();
+            assert!(TokenStore::new(&dir.0).load().is_none(), "{text}");
+        }
     }
 
     #[test]

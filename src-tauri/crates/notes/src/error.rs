@@ -173,6 +173,16 @@ mod tests {
         for (name, kind) in pairs {
             let body = format!(r#"{{"kind":"{name}","message":"m"}}"#);
             assert_eq!(CloudError::from_response(500, &body).kind, kind, "{name}");
+            // The window tells them apart by the server's own names.
+            let shown = if kind == Kind::Other { "other" } else { name };
+            assert_eq!(serde_json::json!(kind), shown);
+        }
+        for (kind, name) in [
+            (Kind::Offline, "offline"),
+            (Kind::Cancelled, "cancelled"),
+            (Kind::TimedOut, "timed_out"),
+        ] {
+            assert_eq!(serde_json::json!(kind), name);
         }
     }
 

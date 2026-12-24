@@ -1,7 +1,7 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex};
 
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Runtime, State};
 
 use crate::commands::picture;
 use crate::state::lock_or_recover;
@@ -45,13 +45,13 @@ pub struct RemoteStart {
 
 /// Emits remote commands as Tauri events, tagged with the server run they
 /// came through.
-struct TauriSink {
-    app: AppHandle,
+struct TauriSink<R: Runtime> {
+    app: AppHandle<R>,
     transport: Transport,
     generation: u64,
 }
 
-impl CommandSink for TauriSink {
+impl<R: Runtime> CommandSink for TauriSink<R> {
     fn emit(&self, event: &str, payload: &str, source: Source) -> Result<(), CommandError> {
         let tagged = RemoteEvent {
             transport: self.transport,
@@ -94,8 +94,8 @@ impl Default for OscRuntime {
 /// Start the OSC listener on the given port, or on a free port the OS picks
 /// when that one is taken. Returns the port it listens on and the run's number.
 #[tauri::command]
-pub async fn start_osc(
-    app: AppHandle,
+pub async fn start_osc<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, Mutex<OscRuntime>>,
     port: Option<u16>,
 ) -> Result<RemoteStart, String> {
@@ -238,8 +238,8 @@ impl Default for HttpRuntime {
 /// picks when that one is taken. Each start makes a new key, which the phone
 /// link carries. Returns the port it listens on and the run's number.
 #[tauri::command]
-pub async fn start_http(
-    app: AppHandle,
+pub async fn start_http<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, Mutex<HttpRuntime>>,
     port: Option<u16>,
 ) -> Result<RemoteStart, String> {
@@ -893,3 +893,6 @@ mod address_tests {
         assert!(svg.contains("#000000"));
     }
 }
+
+#[cfg(test)]
+mod tests;

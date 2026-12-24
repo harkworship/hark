@@ -446,7 +446,33 @@ mod tests {
         assert!(none.get("outcomes").is_none());
     }
 
-        #[test]
+    /// The phone page compares these words, so a renamed one shows as nothing there.
+    #[test]
+    fn every_kind_and_state_has_the_word_the_phone_reads() {
+        fn both_ways<T>(words: &[(T, &str)])
+        where
+            T: Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+        {
+            for (value, word) in words {
+                assert_eq!(serde_json::to_value(value).unwrap(), *word);
+                assert_eq!(serde_json::from_value::<T>(json!(word)).unwrap(), *value);
+            }
+        }
+        both_ways(&[
+            (Kind::Verse, "verse"),
+            (Kind::Song, "song"),
+            (Kind::Hymn, "hymn"),
+            (Kind::Slide, "slide"),
+            (Kind::Media, "media"),
+            (Kind::Countdown, "countdown"),
+            (Kind::Other, "other"),
+        ]);
+        both_ways(&[(RowState::OnScreen, "on_screen"), (RowState::Preview, "preview")]);
+        both_ways(&[(Tone::Problem, "problem"), (Tone::Info, "info")]);
+        both_ways(&[(AfterEnd::Timer, "timer"), (AfterEnd::Save, "save"), (AfterEnd::Ask, "ask")]);
+    }
+
+    #[test]
     fn pushing_the_same_snapshot_does_not_wake_anyone() {
         let status = new_shared_status();
         let mut rx = status.subscribe();

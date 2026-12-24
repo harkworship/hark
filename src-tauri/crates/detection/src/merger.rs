@@ -363,6 +363,30 @@ mod tests {
     }
 
     #[test]
+    fn the_surest_way_a_verse_was_heard_is_the_one_kept() {
+        let verse = |confidence, source| make_detection(43, "John", 3, 1, confidence, source);
+        let mut chapter = verse(0.96, DetectionSource::DirectReference);
+        chapter.is_chapter_only = true;
+        // From the least sure to the surest: only its chapter named, its meaning, its words,
+        // its name.
+        let ways = [
+            chapter,
+            verse(0.94, DetectionSource::Semantic { similarity: 0.94 }),
+            verse(0.92, DetectionSource::QuoteMatch { score: 0.92 }),
+            verse(0.90, DetectionSource::DirectReference),
+        ];
+        for (at, surer) in ways.iter().enumerate() {
+            for other in &ways[..at] {
+                for mut heard in [vec![surer.clone(), other.clone()], vec![other.clone(), surer.clone()]] {
+                    rank(&mut heard);
+                    assert_eq!(heard.len(), 1);
+                    assert_eq!(source_order(&heard[0]), source_order(surer), "{surer:?} and {other:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn test_merger_empty_inputs() {
         let mut merger = DetectionMerger::new();
         let results = merger.merge(vec![], vec![]);

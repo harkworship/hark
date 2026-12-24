@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use hark_audio::AudioFrame;
 use hark_stt::{DeepgramClient, SttConfig, SttProvider, TranscriptEvent};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 
 use super::session::{emit_tagged, end_session, Live, SttEnded};
 #[cfg(feature = "whisper")]
@@ -14,8 +14,8 @@ use crate::state::{lock_or_recover, AppState};
 
 /// Whisper, on this computer.
 #[cfg(feature = "whisper")]
-pub(super) fn whisper_provider(
-    app: &AppHandle,
+pub(super) fn whisper_provider<R: Runtime>(
+    app: &AppHandle<R>,
     use_gpu: bool,
 ) -> Result<SttProvider, String> {
     use crate::commands::whisper_model;
@@ -38,8 +38,8 @@ pub(super) fn whisper_provider(
 }
 
 #[cfg(not(feature = "whisper"))]
-pub(super) fn whisper_provider(
-    _app: &AppHandle,
+pub(super) fn whisper_provider<R: Runtime>(
+    _app: &AppHandle<R>,
     _use_gpu: bool,
 ) -> Result<SttProvider, String> {
     Err("Whisper support not compiled. Rebuild with --features whisper".into())
@@ -65,8 +65,8 @@ pub(super) fn deepgram_provider(api_key: String) -> Result<SttProvider, String> 
 
 /// Runs the STT provider (Deepgram WS+REST or local Whisper) until it ends, and tells
 /// the frontend when it ended on its own.
-pub(super) async fn run_provider(
-    app: AppHandle,
+pub(super) async fn run_provider<R: Runtime>(
+    app: AppHandle<R>,
     live: Live,
     audio_active: Arc<AtomicBool>,
     provider: SttProvider,

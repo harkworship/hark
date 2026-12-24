@@ -280,7 +280,8 @@ mod tests {
     }
 
     impl CommandSink for MockSink {
-        fn emit(&self, event: &str, _payload: &str, _source: Source) -> Result<(), CommandError> {
+        fn emit(&self, event: &str, _payload: &str, source: Source) -> Result<(), CommandError> {
+            assert_eq!(source, Source::Pad, "{event}");
             self.commands.lock().unwrap().push(event.to_string());
             Ok(())
         }

@@ -267,6 +267,123 @@ mod tests {
         );
     }
 
+    /// The kind, way and length a slide change comes in with, and the name of one Hark
+    /// doesn't have.
+    fn change(attrs: &str, effect: &str) -> (String, String, Value, Option<String>) {
+        let xml = format!("<p:sld><p:transition {attrs}>{effect}</p:transition></p:sld>");
+        let t = transition(&parse_xml(xml.as_bytes()).unwrap()).unwrap();
+        let word = |key: &str| t.spec[key].as_str().unwrap().to_string();
+        (word("type"), word("direction"), t.spec["durationMs"].clone(), t.changed)
+    }
+
+    #[test]
+    fn every_slide_change_becomes_the_closest_one_hark_has() {
+        for (names, ty) in [
+            ("push", "slide"),
+            ("cover", "cover"),
+            ("pull", "uncover"),
+            ("dissolve", "dissolve"),
+            ("zoom", "zoom"),
+            ("flip", "flip"),
+            ("circle diamond plus wedge wheel newsflash", "iris"),
+            ("wipe split blinds checker randomBar strips comb", "wipe"),
+        ] {
+            for name in names.split(' ') {
+                let (got, _, ms, changed) = change("", &format!("<p:{name}/>"));
+                assert_eq!((got.as_str(), ms, changed), (ty, json!(700), None), "{name}");
+            }
+        }
+        // These come in at once.
+        for effect in ["<p:cut/>", "<p:random/>", "<p:sndAc/>", ""] {
+            let (ty, _, ms, changed) = change(r#"spd="slow""#, effect);
+            assert_eq!((ty.as_str(), ms, changed), ("none", json!(0), None), "{effect}");
+        }
+        let (ty, _, _, changed) = change("", "<p14:vortex/>");
+        assert_eq!((ty.as_str(), changed.as_deref()), ("crossfade", Some("vortex")));
+    }
+
+    #[test]
+    fn a_slide_change_keeps_its_way_and_its_speed() {
+        for (dir, way) in [("u", "up"), ("d", "down"), ("l", "left"), ("r", "right")] {
+            for name in ["push", "wipe", "cover", "pull"] {
+                let effect = format!(r#"<p:{name} dir="{dir}"/>"#);
+                assert_eq!(change("", &effect).1, way, "{effect}");
+            }
+        }
+        for (attrs, ms) in [
+            (r#"spd="slow""#, 1000),
+            (r#"spd="med""#, 700),
+            (r#"spd="fast""#, 400),
+            (r#"spd="slow" p14:dur="250""#, 250),
+        ] {
+            assert_eq!(change(attrs, "<p:push/>").2, json!(ms), "{attrs}");
+        }
+    }
+
+    #[test]
+    fn a_newer_slide_change_uses_the_one_saved_for_older_apps() {
+        let sld = parse_xml(
+            br#"<p:sld><mc:AlternateContent><mc:Choice Requires="p14"><p:transition><p14:vortex/></p:transition></mc:Choice>
+            <mc:Fallback><p:transition><p:push dir="r"/></p:transition></mc:Fallback></mc:AlternateContent></p:sld>"#,
+        )
+        .unwrap();
+        let t = transition(&sld).unwrap();
+        assert_eq!((&t.spec["type"], &t.spec["direction"]), (&json!("slide"), &json!("right")));
+        assert!(t.changed.is_none());
+        assert!(transition(&parse_xml(b"<p:sld/>").unwrap()).is_none());
+    }
+
+    /// An animation of `spids`, in order, as the file writes it.
+    fn animated(attrs: &str, delay: &str, spids: &[&str]) -> String {
+        let shape = |s: &&str| format!(r#"<p:animEffect><p:cBhvr><p:cTn dur="500"/><p:tgtEl><p:spTgt spid="{s}"/></p:tgtEl></p:cBhvr></p:animEffect>"#);
+        let shapes = spids.iter().map(shape).collect::<Vec<_>>().concat();
+        format!(r#"<p:par><p:cTn {attrs}><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst>{shapes}</p:childTnLst></p:cTn></p:par>"#)
+    }
+
+    fn timed(animations: &[String]) -> Timing {
+        let xml = format!("<p:sld><p:timing>{}</p:timing></p:sld>", animations.concat());
+        timing(&parse_xml(xml.as_bytes()).unwrap())
+    }
+
+    #[test]
+    fn entrances_keep_their_turn_their_wait_and_what_starts_them() {
+        let enter = |node: &str| format!(r#"presetID="10" presetClass="entr" nodeType="{node}""#);
+        let t = timed(&[
+            animated(&enter("clickEffect"), "0", &["4", "5"]),
+            animated(&enter("withEffect"), "250", &["6"]),
+            animated(&enter("afterEffect"), "indefinite", &["7"]),
+        ]);
+        let got: Vec<_> = t
+            .builds
+            .iter()
+            .map(|b| (b.spid.as_str(), &b.anim["trigger"], &b.anim["order"], &b.anim["delayMs"]))
+            .collect();
+        let (click, auto) = (json!("click"), json!("auto"));
+        assert_eq!(
+            got,
+            [
+                ("4", &click, &json!(1), &json!(0)),
+                ("5", &click, &json!(1), &json!(0)),
+                ("6", &auto, &json!(2), &json!(250)),
+                ("7", &auto, &json!(3), &json!(0)),
+            ]
+        );
+        assert!(t.builds.iter().all(|b| b.anim.get("byParagraph").is_none()));
+    }
+
+    #[test]
+    fn an_entrance_of_one_point_at_a_time_says_so_and_what_hark_cannot_play_is_named() {
+        let point = animated(r#"presetID="10" presetClass="entr" nodeType="clickEffect""#, "0", &["4"])
+            .replace(r#"<p:spTgt spid="4"/>"#, r#"<p:spTgt spid="4"><p:txEl><p:pRg st="0" end="0"/></p:txEl></p:spTgt>"#);
+        let other = |class: &str| {
+            animated(&format!(r#"presetID="1" presetClass="{class}" nodeType="withEffect""#), "0", &["5"])
+        };
+        let t = timed(&[point, other("exit"), other("emph"), other("path")]);
+        assert_eq!(t.builds.len(), 1);
+        assert_eq!(t.builds[0].anim["byParagraph"], true);
+        assert_eq!(t.dropped, ["exit", "emphasis", "motion path"]);
+    }
+
     #[test]
     fn entrance_builds_map_and_other_classes_are_dropped() {
         let sld = parse_xml(

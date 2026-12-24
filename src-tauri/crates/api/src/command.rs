@@ -328,7 +328,7 @@ mod tests {
         }
     }
 
-        #[test]
+    #[test]
     fn json_shape_is_command_and_value() {
         let cases = [
             (RemoteCommand::Next, json!({"command": "next"})),
@@ -386,6 +386,7 @@ mod tests {
             (RemoteCommand::Hide, "remote:hide", "{}"),
             (RemoteCommand::Theme("Dark \"Mode\"".into()), "remote:theme", r#"{"name":"Dark \"Mode\""}"#),
             (RemoteCommand::OnAir(true), "remote:on_air", r#"{"active":true}"#),
+            (RemoteCommand::OnAir(false), "remote:on_air", r#"{"active":false}"#),
             (RemoteCommand::Confidence(0.75), "remote:confidence", r#"{"value":0.75}"#),
             (RemoteCommand::Blank(None), "remote:blank", r#"{"value":null}"#),
             (RemoteCommand::Blank(Some(true)), "remote:blank", r#"{"value":true}"#),
@@ -402,6 +403,28 @@ mod tests {
         for (cmd, event, payload) in cases {
             assert_eq!(cmd.event().unwrap(), (event, payload.to_string()), "{cmd:?}");
         }
+    }
+
+    /// One of each command.
+    fn every_command() -> [RemoteCommand; 16] {
+        [
+            RemoteCommand::Next,
+            RemoteCommand::Prev,
+            RemoteCommand::Show(None),
+            RemoteCommand::Hide,
+            RemoteCommand::Theme(String::new()),
+            RemoteCommand::OnAir(true),
+            RemoteCommand::Confidence(0.9),
+            RemoteCommand::Blank(Some(true)),
+            RemoteCommand::CueItem(String::new()),
+            RemoteCommand::PreviewHeard(String::new()),
+            RemoteCommand::ShowHeard(String::new()),
+            RemoteCommand::CueSong(String::new()),
+            RemoteCommand::CueVerse(String::new()),
+            RemoteCommand::SermonStart,
+            RemoteCommand::SermonEnd,
+            RemoteCommand::SermonResume,
+        ]
     }
 
     /// The frontend listens for `remote:<key>` for each key of its `commands`
@@ -424,24 +447,7 @@ mod tests {
         let lines: Vec<&str> = block.lines().collect();
         let mut keys: Vec<&str> = lines.iter().filter_map(|line| key_of(line)).collect();
         keys.sort_unstable();
-        let all = [
-            RemoteCommand::Next,
-            RemoteCommand::Prev,
-            RemoteCommand::Show(None),
-            RemoteCommand::Hide,
-            RemoteCommand::Theme(String::new()),
-            RemoteCommand::OnAir(true),
-            RemoteCommand::Confidence(0.9),
-            RemoteCommand::Blank(Some(true)),
-            RemoteCommand::CueItem(String::new()),
-            RemoteCommand::PreviewHeard(String::new()),
-            RemoteCommand::ShowHeard(String::new()),
-            RemoteCommand::CueSong(String::new()),
-            RemoteCommand::CueVerse(String::new()),
-            RemoteCommand::SermonStart,
-            RemoteCommand::SermonEnd,
-            RemoteCommand::SermonResume,
-        ];
+        let all = every_command();
         let mut events: Vec<&str> = all
             .iter()
             .map(|cmd| cmd.event().unwrap().0.strip_prefix("remote:").unwrap())
@@ -479,6 +485,7 @@ mod tests {
     fn a_non_finite_confidence_is_refused() {
         assert!(RemoteCommand::Confidence(f32::NAN).event().is_err());
         assert!(RemoteCommand::Confidence(f32::INFINITY).event().is_err());
+        assert!(RemoteCommand::Confidence(f32::NEG_INFINITY).event().is_err());
     }
 
     struct Failing;
@@ -528,18 +535,7 @@ mod tests {
 
     #[test]
     fn the_operator_may_send_everything() {
-        for cmd in [
-            RemoteCommand::Show(None),
-            RemoteCommand::Blank(None),
-            RemoteCommand::CueItem("a".into()),
-            RemoteCommand::PreviewHeard("a".into()),
-            RemoteCommand::ShowHeard("a".into()),
-            RemoteCommand::CueSong("sda:1".into()),
-            RemoteCommand::CueVerse("1:43:3:16".into()),
-            RemoteCommand::SermonStart,
-            RemoteCommand::SermonEnd,
-            RemoteCommand::SermonResume,
-        ] {
+        for cmd in every_command() {
             assert!(allowed(Role::Operator, Policy::default(), &cmd), "{cmd:?}");
         }
     }
@@ -549,7 +545,22 @@ mod tests {
         assert_eq!(Role::parse("preacher"), Some(Role::Preacher));
         assert_eq!(Role::parse("operator"), Some(Role::Operator));
         assert_eq!(Role::parse("Operator"), None);
-        assert_eq!(Role::Preacher.source(), Source::Preacher);
-        assert_eq!(serde_json::to_string(&Source::Pad).unwrap(), "\"pad\"");
+        for role in Role::BOTH {
+            assert_eq!(Role::parse(role.as_str()), Some(role));
+            assert_eq!(serde_json::to_value(role).unwrap(), role.as_str());
+        }
+        assert_eq!(Role::BOTH, [Role::Preacher, Role::Operator]);
+        assert_eq!(Role::BOTH.map(Role::other), [Role::Operator, Role::Preacher]);
+        assert_eq!(Role::BOTH.map(Role::source), [Source::Preacher, Source::Operator]);
+    }
+
+    /// The frontend and the log name a source by the same word.
+    #[test]
+    fn every_source_has_its_own_word() {
+        let words = [Source::Preacher, Source::Operator, Source::Api, Source::Pad].map(|source| {
+            assert_eq!(serde_json::to_value(source).unwrap(), source.as_str());
+            source.as_str()
+        });
+        assert_eq!(words, ["preacher", "operator", "api", "pad"]);
     }
 }

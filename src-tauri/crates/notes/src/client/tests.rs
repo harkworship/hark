@@ -136,7 +136,11 @@ async fn a_token_near_expiry_is_refreshed_first_and_the_new_pair_is_saved() {
     .await;
     let dir = TempDir::new();
     seed(&dir, "a1", "r1", 30);
-    client(&stub.url, &dir).summarize(&request()).await.unwrap();
+    let c = client(&stub.url, &dir);
+    c.remember_email("ama@example.com");
+    c.summarize(&request()).await.unwrap();
+    c.summarize(&request()).await.unwrap();
+    assert_eq!(stub.count("/v1/auth/token"), 1, "the new one has time left");
     let seen = stub.requests();
     assert_eq!(seen[0].path, "/v1/auth/token");
     assert_eq!(body_of(&seen[0])["grant_type"], "refresh_token");
@@ -147,6 +151,7 @@ async fn a_token_near_expiry_is_refreshed_first_and_the_new_pair_is_saved() {
         (saved.access_token.as_str(), saved.refresh_token.as_str()),
         ("a2", "r2")
     );
+    assert_eq!(saved.email.as_deref(), Some("ama@example.com"));
 }
 
 #[tokio::test]
@@ -423,6 +428,7 @@ async fn switching_church_posts_the_id_and_returns_the_account() {
     );
     assert_eq!(seen[0].bearer.as_deref(), Some("a1"));
     assert_eq!(body_of(&seen[0])["church_id"], id.to_string());
+    assert_eq!(stored(&dir).unwrap().email.as_deref(), Some("ama@example.com"));
 }
 
 #[tokio::test]
@@ -439,6 +445,7 @@ async fn accepting_an_invite_posts_to_its_path_and_returns_the_account() {
     let seen = stub.requests();
     assert_eq!(seen[0].method, "POST");
     assert_eq!(seen[0].path, format!("/v1/invites/{id}/accept"));
+    assert_eq!(stored(&dir).unwrap().email.as_deref(), Some("ama@example.com"));
 }
 
 #[tokio::test]
@@ -652,12 +659,15 @@ async fn sign_out_clears_here_even_when_the_server_cannot_be_reached() {
         let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         l.local_addr().unwrap().port()
     };
-    let dir = TempDir::new();
-    seed(&dir, "a1", "r1", 900);
-    let c = client(&format!("http://127.0.0.1:{port}"), &dir);
-    c.sign_out().await.unwrap();
-    assert!(!c.status().signed_in);
-    assert!(stored(&dir).is_none());
+    // With time left, and with a refresh to make first.
+    for expires_in in [900, 5] {
+        let dir = TempDir::new();
+        seed(&dir, "a1", "r1", expires_in);
+        let c = client(&format!("http://127.0.0.1:{port}"), &dir);
+        c.sign_out().await.unwrap();
+        assert!(!c.status().signed_in, "{expires_in}");
+        assert!(stored(&dir).is_none(), "{expires_in}");
+    }
 }
 
 #[tokio::test]

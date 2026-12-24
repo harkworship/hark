@@ -8,7 +8,7 @@ use tokio::time::Instant;
 
 use super::held::{Held, HELD_FRAMES};
 use super::trouble::Trouble;
-use super::{send_error, REST_STABLE_ANSWERS, SLOW_STOP, START_TRIES};
+use super::{send_error, REST_STABLE_ANSWERS, SLOW_STOP, STABLE_LINK, START_TRIES};
 use crate::error::SttError;
 use crate::types::TranscriptEvent;
 
@@ -99,6 +99,13 @@ impl<'a> Link<'a> {
         self.failures = 0;
         self.told.clear();
         self.backup = false;
+    }
+
+    /// The socket went after `open`. One that held is no part of the outage before it.
+    pub(super) fn closed_after(&mut self, open: Duration) {
+        if open >= STABLE_LINK {
+            self.attempt = 0;
+        }
     }
 
     pub(super) fn next_attempt(&mut self) {

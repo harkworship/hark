@@ -124,6 +124,12 @@ pub(crate) fn hex16(d: &[u8]) -> String {
     })
 }
 
+/// A name to write `name` under until it is whole. No two are the same, since two decks can
+/// bring in the same picture at once.
+fn tmp_name(name: &str) -> String {
+    format!("{name}.tmp{}-{}", std::process::id(), TMP.fetch_add(1, Ordering::Relaxed))
+}
+
 /// Write `bytes` into `dir` under their content hash unless that file exists. Returns the file name.
 pub(crate) fn write_hashed(dir: &Path, bytes: &[u8], ext: &str) -> std::io::Result<String> {
     let name = format!("{}.{ext}", hash16(bytes));
@@ -133,11 +139,7 @@ pub(crate) fn write_hashed(dir: &Path, bytes: &[u8], ext: &str) -> std::io::Resu
         return Ok(name);
     }
     std::fs::create_dir_all(dir)?;
-    let tmp = dir.join(format!(
-        "{name}.tmp{}-{}",
-        std::process::id(),
-        TMP.fetch_add(1, Ordering::Relaxed)
-    ));
+    let tmp = dir.join(tmp_name(&name));
     let stored = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, &target));
     if stored.is_err() {
         // Half a picture would only take up more of a full disk.
@@ -451,6 +453,11 @@ mod tests {
     }
 
     #[test]
+    fn two_decks_never_write_a_picture_under_the_same_unfinished_name() {
+        assert_ne!(tmp_name("a.png"), tmp_name("a.png"));
+    }
+
+    #[test]
     fn photo_becomes_jpeg_and_flat_art_becomes_webp() {
         let (_, ext) = encode(&photo(200, 200), false).unwrap();
         assert_eq!(ext, "jpg");
@@ -560,6 +567,74 @@ mod tests {
         let p = prepare_image(b"<svg/>", "a.svg", &req).unwrap();
         assert_eq!(p.ext, "svg");
         assert_eq!(p.bytes, b"<svg/>");
+    }
+
+    fn as_named(bytes: &[u8], path: &str) -> Result<Prepared, String> {
+        let req = Req {
+            path: path.into(),
+            crop: None,
+            duotone: None,
+            raw: false,
+            max_w: 100.0,
+            max_h: 100.0,
+        };
+        prepare_image(bytes, path, &req)
+    }
+
+    #[test]
+    fn a_small_picture_nothing_changes_keeps_its_own_file() {
+        let as_file = |format| {
+            let mut out = Vec::new();
+            photo(8, 8).write_to(&mut Cursor::new(&mut out), format).unwrap();
+            out
+        };
+        let png = as_file(image::ImageFormat::Png);
+        let jpg = as_file(image::ImageFormat::Jpeg);
+        for (path, bytes, ext) in [
+            ("a.png", &png, "png"),
+            ("a.PNG", &png, "png"),
+            ("a.jpg", &jpg, "jpg"),
+            ("a.jpeg", &jpg, "jpg"),
+        ] {
+            let kept = as_named(bytes, path).unwrap();
+            assert_eq!((kept.ext.as_str(), &kept.bytes), (ext, bytes), "{path}");
+        }
+        // The window can't show every kind, so the others are stored as one it can.
+        let bmp = as_file(image::ImageFormat::Bmp);
+        assert_eq!(as_named(&bmp, "a.bmp").unwrap().ext, "webp");
+        assert!(as_named(b"<svg/>", "a.svgz").is_err());
+        assert!(as_named(b"not a picture", "a.png").is_err());
+    }
+
+    #[test]
+    fn a_moving_gif_keeps_moving() {
+        let gif = |frames: usize| {
+            let mut out = Vec::new();
+            let mut encoder = image::codecs::gif::GifEncoder::new(&mut out);
+            for shade in 0..frames {
+                let picture = image::RgbaImage::from_pixel(400, 400, Rgba([shade as u8 * 90, 0, 0, 255]));
+                encoder.encode_frame(image::Frame::new(picture)).unwrap();
+            }
+            drop(encoder);
+            out
+        };
+        let moving = as_named(&gif(3), "a.gif").unwrap();
+        assert_eq!((moving.ext.as_str(), moving.bytes), ("gif", gif(3)));
+        // A still one is made smaller like any other picture.
+        assert_eq!(as_named(&gif(1), "a.gif").unwrap().natural, Some((200, 200)));
+    }
+
+    #[test]
+    fn only_sound_and_video_keep_the_name_the_file_gave_them() {
+        for ext in [
+            "mp4", "webm", "mov", "m4v", "mkv", "ogv", "wmv", "avi", "mpg", "mpeg", "mp3", "wav", "m4a", "aac",
+            "ogg", "oga", "opus", "flac", "wma",
+        ] {
+            assert_eq!(store_ext(&format!("ppt/media/m1.{}", ext.to_uppercase())), ext);
+        }
+        for path in ["m1.html", "m1.svg", "m1.js", "m1.mp4.exe", "m1"] {
+            assert_eq!(store_ext(path), "bin", "{path}");
+        }
     }
 
     #[test]

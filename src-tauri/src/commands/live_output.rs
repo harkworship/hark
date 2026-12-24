@@ -59,8 +59,8 @@ pub struct LiveOutputState {
 /// Store the current live payload, `{ theme, verse }`, and broadcast it to all
 /// windows so the output window updates.
 #[tauri::command]
-pub fn set_live_output(
-    app: AppHandle,
+pub fn set_live_output<R: Runtime>(
+    app: AppHandle<R>,
     state: tauri::State<'_, Mutex<LiveOutputState>>,
     payload: Value,
 ) -> Result<(), String> {
@@ -78,7 +78,7 @@ pub fn get_live_output(state: tauri::State<'_, Mutex<LiveOutputState>>) -> Optio
 
 /// The live payload and the stage data as text, so a sweep of unused deck
 /// pictures keeps what the outputs still show.
-pub fn shown_text(app: &AppHandle) -> Vec<String> {
+pub fn shown_text<R: Runtime>(app: &AppHandle<R>) -> Vec<String> {
     let mut out = Vec::new();
     let live = app.state::<Mutex<LiveOutputState>>();
     out.extend(lock_or_recover(&live).payload.iter().map(Value::to_string));
@@ -97,8 +97,8 @@ pub struct StageDataState {
 
 /// Store the current stage data, `{ next, message }`, and broadcast it.
 #[tauri::command]
-pub fn set_stage_data(
-    app: AppHandle,
+pub fn set_stage_data<R: Runtime>(
+    app: AppHandle<R>,
     state: tauri::State<'_, Mutex<StageDataState>>,
     payload: Value,
 ) -> Result<(), String> {
@@ -353,7 +353,7 @@ fn show_off_loop<R: Runtime>(
 
 /// Hide the live output window. It stays alive so showing it again is instant.
 #[tauri::command]
-pub fn hide_live_output(app: AppHandle) -> Result<(), String> {
+pub fn hide_live_output<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     hide_screen(&app, LIVE_LABEL)
 }
 
@@ -388,7 +388,7 @@ fn hide_screen<R: Runtime>(app: &AppHandle<R>, label: &str) -> Result<(), String
 /// window menu). A destroyed window cannot be shown again, so hide it instead.
 /// Closing the main window quits Hark, so hidden screens and the microphone
 /// never outlive the operator's window.
-pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &tauri::WindowEvent) {
     match event {
         tauri::WindowEvent::CloseRequested { api, .. } if screen_name(window.label()).is_some() => {
             api.prevent_close();
@@ -403,7 +403,7 @@ pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
 
 /// Whether the live output window exists and is visible.
 #[tauri::command]
-pub fn live_output_is_open(app: AppHandle) -> bool {
+pub fn live_output_is_open<R: Runtime>(app: AppHandle<R>) -> bool {
     app.get_webview_window(LIVE_LABEL)
         .and_then(|w| w.is_visible().ok())
         .unwrap_or(false)
@@ -411,7 +411,7 @@ pub fn live_output_is_open(app: AppHandle) -> bool {
 
 /// Where a visible screen window was last shown, or None when it is hidden or
 /// was never shown.
-fn shown_on(app: &AppHandle, label: &str) -> Option<Shown> {
+fn shown_on<R: Runtime>(app: &AppHandle<R>, label: &str) -> Option<Shown> {
     let visible = app
         .get_webview_window(label)
         .and_then(|w| w.is_visible().ok())
@@ -425,14 +425,14 @@ fn shown_on(app: &AppHandle, label: &str) -> Option<Shown> {
 /// Where the visible live output window was last shown, so a control window
 /// that reloaded watches that display and not whatever now has its index.
 #[tauri::command]
-pub fn live_output_shown_on(app: AppHandle) -> Option<Shown> {
+pub fn live_output_shown_on<R: Runtime>(app: AppHandle<R>) -> Option<Shown> {
     shown_on(&app, LIVE_LABEL)
 }
 
 /// Where the visible stage display was last shown, as for
 /// [`live_output_shown_on`].
 #[tauri::command]
-pub fn stage_display_shown_on(app: AppHandle) -> Option<Shown> {
+pub fn stage_display_shown_on<R: Runtime>(app: AppHandle<R>) -> Option<Shown> {
     shown_on(&app, STAGE_LABEL)
 }
 
@@ -478,13 +478,13 @@ pub fn show_stage_display<R: Runtime>(invoke: Invoke<R>) -> bool {
 
 /// Hide the stage display window. It stays alive so showing it again is instant.
 #[tauri::command]
-pub fn hide_stage_display(app: AppHandle) -> Result<(), String> {
+pub fn hide_stage_display<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     hide_screen(&app, STAGE_LABEL)
 }
 
 /// Whether the stage display window exists and is visible.
 #[tauri::command]
-pub fn stage_display_is_open(app: AppHandle) -> bool {
+pub fn stage_display_is_open<R: Runtime>(app: AppHandle<R>) -> bool {
     app.get_webview_window(STAGE_LABEL)
         .and_then(|w| w.is_visible().ok())
         .unwrap_or(false)

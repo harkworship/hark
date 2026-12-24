@@ -102,6 +102,39 @@ async fn speech_that_ends_on_a_silent_cut_still_closes_the_utterance() {
 }
 
 #[tokio::test]
+async fn a_gap_in_the_audio_closes_the_words_before_it() {
+    // The computer slept, or its sound was cut, between the two halves.
+    for (gap, starts) in [(0, vec![0]), (50, vec![0, 150 * FRAME_MS])] {
+        let (audio_tx, mut audio_rx) = mpsc::channel(256);
+        let (events, _rx) = mpsc::channel(16);
+        let work = Arc::new(WorkQueue::default());
+        for index in 0..200 {
+            let at = if index < 100 { index } else { index + gap };
+            audio_tx.try_send(frame(at, 0.1)).unwrap();
+        }
+        drop(audio_tx);
+        collect(&mut audio_rx, &mut Chunks::new(), work.clone(), &events, &AtomicBool::new(true)).await;
+        assert_eq!(queued_starts(&work), starts, "a gap of {gap} frames");
+    }
+}
+
+#[tokio::test]
+async fn a_gap_just_after_a_cut_still_ends_the_sentence() {
+    // 5.2 s make a chunk, cut where it goes quiet, so the gap finds no words left to close.
+    let (audio_tx, mut audio_rx) = mpsc::channel(512);
+    for index in (0..260).chain([400]) {
+        audio_tx.try_send(frame(index, if index < 255 { 0.1 } else { 0.0 })).unwrap();
+    }
+    drop(audio_tx);
+    let (events, _rx) = mpsc::channel(16);
+    let work = Arc::new(WorkQueue::default());
+    collect(&mut audio_rx, &mut Chunks::new(), work.clone(), &events, &AtomicBool::new(true)).await;
+    work.close();
+    let ends: Vec<bool> = std::iter::from_fn(|| work.next()).map(|chunk| chunk.speech_final).collect();
+    assert_eq!(ends, [false, true]);
+}
+
+#[tokio::test]
 async fn the_closing_chunk_never_pushes_a_queued_chunk_out() {
     let work = Arc::new(WorkQueue::default());
     let (events, _heard) = mpsc::channel(8);

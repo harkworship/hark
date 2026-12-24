@@ -229,6 +229,21 @@ mod tests {
         assert_eq!(items(&last_good), json!(["Psalm 23"]));
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    #[test]
+    fn a_change_that_leaves_the_file_as_long_is_still_saved() {
+        let dir = folder("as-long");
+        let file = dir.join("schedule.json");
+        let (_app, main) = hark();
+        let id = open(&main, &file);
+        for item in ["Psalm 23", "Psalm 24"] {
+            set(&main, &id, &json!([item]));
+            ask(&main, "save", json!({ "rid": id })).unwrap();
+            assert_eq!(items(&file), json!([item]));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn a_save_that_waited_its_turn_writes_the_newest_values() {
         let dir = folder("turn");
@@ -251,6 +266,7 @@ mod tests {
         assert_eq!(items(&file), json!(["new"]));
         std::fs::remove_dir_all(dir).unwrap();
     }
+
     #[test]
     fn every_open_file_is_written_as_hark_ends() {
         let dir = folder("exit");
@@ -319,7 +335,7 @@ mod tests {
 
     #[test]
     fn a_file_that_can_not_be_saved_at_exit_costs_no_other_file() {
-        let dir = folder("exit");
+        let dir = folder("exit-stuck");
         // They are written in the order of their names, so one comes on each side of it.
         let [first, stuck, last] = ["a.json", "b/schedule.json", "c.json"].map(|name| dir.join(name));
         let (app, main) = hark();

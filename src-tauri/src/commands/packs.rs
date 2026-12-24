@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use crate::commands::hymnal_import::parse_hymnal_pack;
 use crate::events::EVENT_PACK_DOWNLOAD;
@@ -191,8 +191,8 @@ impl Drop for Adding<'_> {
 }
 
 /// The file the list points at, checked against the list's size and sha256.
-async fn fetch_checked(
-    app: &AppHandle,
+async fn fetch_checked<R: Runtime>(
+    app: &AppHandle<R>,
     key: &str,
     name: &str,
     url: &str,
@@ -214,8 +214,8 @@ fn checked(body: Vec<u8>, name: &str, sha256: &str) -> Result<Vec<u8>, String> {
 
 /// Downloads a Bible from the list and adds it. Replies with the new Bible.
 #[tauri::command]
-pub async fn add_bible(
-    app: AppHandle,
+pub async fn add_bible<R: Runtime>(
+    app: AppHandle<R>,
     packs: State<'_, Packs>,
     state: State<'_, Mutex<AppState>>,
     abbreviation: String,
@@ -247,8 +247,8 @@ pub async fn add_bible(
 /// isn't here yet, so a pack with one language deleted can be put right.
 /// Replies with the new hymnals.
 #[tauri::command]
-pub async fn add_hymnal(
-    app: AppHandle,
+pub async fn add_hymnal<R: Runtime>(
+    app: AppHandle<R>,
     packs: State<'_, Packs>,
     state: State<'_, Mutex<AppState>>,
     id: String,
@@ -312,8 +312,8 @@ fn install_hymnals(
 }
 
 /// Reads the whole file, telling the window how far it has got.
-async fn download(
-    app: &AppHandle,
+async fn download<R: Runtime>(
+    app: &AppHandle<R>,
     key: &str,
     name: &str,
     url: &str,
@@ -367,7 +367,7 @@ fn unzip(body: &[u8]) -> Result<Vec<u8>, String> {
     Ok(json)
 }
 
-fn emit(app: &AppHandle, pack: &str, received: u64, total: u64, stage: &'static str) {
+fn emit<R: Runtime>(app: &AppHandle<R>, pack: &str, received: u64, total: u64, stage: &'static str) {
     let _ = app.emit(
         EVENT_PACK_DOWNLOAD,
         Progress {
@@ -381,7 +381,7 @@ fn emit(app: &AppHandle, pack: &str, received: u64, total: u64, stage: &'static 
 
 /// Removes an added Bible. The Bible in use stays until another is chosen.
 #[tauri::command]
-pub async fn remove_bible(app: AppHandle, translation_id: i64) -> Result<(), String> {
+pub async fn remove_bible<R: Runtime>(app: AppHandle<R>, translation_id: i64) -> Result<(), String> {
     off_workers(move || remove_unused_bible(&app.state::<Mutex<AppState>>(), translation_id)).await
 }
 

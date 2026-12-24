@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Runtime};
 use webview2_com::CapturePreviewCompletedHandler;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2Controller, COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG,
@@ -30,16 +30,16 @@ type Reply = tokio::sync::oneshot::Sender<Result<Vec<u8>, String>>;
 /// the screen that is let go once it has answered.
 type Pending = (Reply, InFlight);
 
-pub struct Screen {
-    app: AppHandle,
+pub struct Screen<R: Runtime> {
+    app: AppHandle<R>,
     /// Set from asking `WebView2` until its callback has run. The loop's
     /// timeout drops only the wait, not the native capture, so a slow one
     /// must finish before the next is asked for.
     busy: Arc<AtomicBool>,
 }
 
-impl Screen {
-    pub fn new(app: AppHandle) -> Self {
+impl<R: Runtime> Screen<R> {
+    pub fn new(app: AppHandle<R>) -> Self {
         Self { app, busy: Arc::new(AtomicBool::new(false)) }
     }
 }
@@ -61,7 +61,7 @@ impl Drop for InFlight {
     }
 }
 
-impl Capturer for Screen {
+impl<R: Runtime> Capturer for Screen<R> {
     fn capture(&self) -> CaptureFuture<'_> {
         Box::pin(async move {
             if !crate::commands::live_output::live_output_is_open(self.app.clone()) {

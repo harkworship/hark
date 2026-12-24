@@ -243,6 +243,36 @@ mod tests {
         assert!(put_library_picture(dir.path(), &library, "gone.png").is_err());
     }
 
+    /// A picture stored under a type that decks don't carry would show here and be
+    /// missing from the deck once it's shared.
+    #[test]
+    fn every_kind_of_picture_is_stored_and_can_go_in_a_shared_deck() {
+        let dir = tempfile::tempdir().unwrap();
+        let carried = |stored: &str, ext: &str| {
+            let name = stored.strip_prefix("deck-media/").unwrap();
+            assert_eq!(crate::container::stored_ext(name), Some(ext), "{stored}");
+            assert!(crate::container::is_media_ext(ext), "{ext}");
+        };
+        for ext in ["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif"] {
+            fs::write(dir.path().join(format!("a.{ext}")), ext).unwrap();
+            carried(&put_library_picture(dir.path(), dir.path(), &format!("a.{ext}")).unwrap(), ext);
+        }
+        for (mime, ext) in [
+            ("image/png", "png"),
+            ("image/jpeg", "jpg"),
+            ("image/jpg", "jpg"),
+            ("image/gif", "gif"),
+            ("image/webp", "webp"),
+            ("image/bmp", "bmp"),
+            ("image/tiff", "tiff"),
+            ("image/avif", "avif"),
+            ("image/svg+xml", "svg"),
+            ("IMAGE/PNG", "png"),
+        ] {
+            carried(&put_data_url(dir.path(), &format!("data:{mime};base64,aGk=")).unwrap(), ext);
+        }
+    }
+
     #[test]
     fn parses_base64_and_percent_urls() {
         let (ext, bytes) = parse_data_url("data:image/png;base64,aGk=").unwrap();
@@ -265,7 +295,17 @@ mod tests {
         assert_ne!(a, c);
         let count = fs::read_dir(media_dir(dir.path())).unwrap().count();
         assert_eq!(count, 2);
-        assert!(put_media(dir.path(), b"x", "../etc").is_err());
+        for ext in ["../etc", "", "p g", "picture"] {
+            assert!(put_media(dir.path(), b"x", ext).is_err(), "{ext:?}");
+        }
+    }
+
+    #[test]
+    fn two_writers_of_one_file_never_share_a_temporary_name() {
+        let dest = Path::new("deck-media").join("a.png");
+        let (one, other) = (unique_tmp(&dest), unique_tmp(&dest));
+        assert!(one != other && one != dest && other != dest, "{one:?} and {other:?}");
+        assert_eq!(one.parent(), dest.parent());
     }
 
     #[test]

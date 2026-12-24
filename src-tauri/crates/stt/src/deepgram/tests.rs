@@ -30,6 +30,35 @@ fn a_key_that_no_request_can_carry_is_said_in_plain_words() {
     assert_eq!(authorization(&config).unwrap_err().to_string(), BAD_KEY);
 }
 
+/// The settings a request asks for, and the words it asks Deepgram to listen for.
+fn asked(config: &SttConfig, live: bool) -> (Vec<String>, Vec<String>) {
+    let url = listen_url("wss://hark.test/listen", config, live).unwrap();
+    let (terms, settings): (Vec<_>, Vec<_>) = url.query_pairs().partition(|(name, _)| name == "keyterm");
+    let settings = settings.iter().map(|(name, value)| format!("{name}={value}")).collect();
+    (settings, terms.into_iter().map(|(_, term)| term.into_owned()).collect())
+}
+
+#[test]
+fn deepgram_is_asked_for_marked_up_words_and_live_guesses_only_when_live() {
+    let config = SttConfig { model: "nova-3".into(), language: Some("en".into()), ..SttConfig::default() };
+    let sound = ["model=nova-3", "encoding=linear16", "sample_rate=16000", "channels=1", "punctuate=true", "smart_format=true"];
+    let live = ["interim_results=true", "endpointing=300", "utterance_end_ms=1000", "vad_events=true"];
+    assert_eq!(asked(&config, true).0, [&sound[..], &live, &["language=en"]].concat());
+    assert_eq!(asked(&config, false).0, [&sound[..], &["language=en"]].concat());
+    let any = SttConfig { language: None, ..config };
+    assert_eq!(asked(&any, false).0, sound, "no language is no guess at one");
+}
+
+#[test]
+fn deepgram_listens_for_the_names_of_god_and_every_book_within_its_limit() {
+    let (_, terms) = asked(&SttConfig::default(), true);
+    assert_eq!(terms.len(), 100, "Deepgram refuses a request with more");
+    assert_eq!(terms.iter().collect::<HashSet<_>>().len(), 100, "none is asked for twice");
+    for term in ["Jesus", "Christ", "God", "Lord", "Holy Spirit", "Genesis", "Habakkuk", "Revelation"] {
+        assert!(terms.iter().any(|t| t == term), "{term}");
+    }
+}
+
 #[test]
 fn backoff_grows_then_stays_jittered_under_30_seconds() {
     let nominal = [500, 1_000, 2_000, 4_000, 8_000, 16_000, 24_000, 24_000];
@@ -936,6 +965,12 @@ async fn a_new_kind_of_trouble_still_says_words_arrive_through_the_backup() {
             Trouble::RateLimited.message_with_backup(),
         ]
     );
+    // In the next outage the backup has carried nothing yet.
+    link.settled();
+    for _ in 0..2 {
+        link.failed(Trouble::Offline, true).await.unwrap();
+    }
+    assert_eq!(errors(&collect(&mut heard)), [Trouble::Offline.message()]);
 }
 
 #[test]
@@ -1354,9 +1389,15 @@ async fn slow_socket_retries_while_blocked_do_not_count_as_an_outage() {
         link.failed(Trouble::Offline, true).await.unwrap();
         link.next_attempt();
     }
-    assert_eq!(link.failures, START_TRIES);
+    assert_eq!((link.failures, link.attempt), (START_TRIES, 10));
     link.up().await.unwrap();
     assert_eq!((link.failures, link.attempt), (0, 0));
+    // A drop soon after is still the same outage, one after a good spell is a new one.
+    for (open, attempt) in [(STABLE_LINK.mul_f32(0.9), 1), (STABLE_LINK, 0)] {
+        link.next_attempt();
+        link.closed_after(open);
+        assert_eq!(link.attempt, attempt, "{open:?}");
+    }
     // The first drop after connecting is not told at once.
     link.down().await.unwrap();
     link.failed(Trouble::Offline, true).await.unwrap();

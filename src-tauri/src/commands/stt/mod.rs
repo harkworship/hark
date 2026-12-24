@@ -23,7 +23,7 @@ use std::sync::Mutex;
 use hark_audio::AudioFrame;
 use hark_detection::ReadingMode;
 use hark_stt::TranscriptEvent;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 
 use self::capture::FanOut;
 use self::listener::Listener;
@@ -58,8 +58,8 @@ use crate::state::{lock_or_recover, ActiveTranslation, AppState};
     reason = "each argument is a field the frontend sends with the command"
 )]
 #[tauri::command]
-pub async fn start_transcription(
-    app: AppHandle,
+pub async fn start_transcription<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, Mutex<AppState>>,
     api_key: String,
     device_id: Option<String>,
@@ -185,3 +185,6 @@ pub fn stop_transcription(
     }
     reply
 }
+
+#[cfg(test)]
+mod tests;

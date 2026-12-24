@@ -1,6 +1,6 @@
 use super::*;
 use crate::command::Policy;
-use crate::status::new_shared_status;
+use crate::status::{new_shared_status, push_status};
 
 #[derive(Default)]
 struct Log(Mutex<Vec<(String, Source)>>);
@@ -62,6 +62,15 @@ fn a_bad_value_is_a_400_and_a_stopped_hub_a_503() {
 }
 
 #[test]
+fn a_picture_is_taken_knowing_whether_the_screen_is_blanked_and_which_it_is() {
+    let (hub, _, _) = hub();
+    for (blanked, screen_rev) in [(false, 4), (true, 5), (false, 6)] {
+        push_status(&hub.status, StatusSnapshot { blanked, screen_rev, ..StatusSnapshot::default() });
+        assert_eq!(hub.screen_state(), (blanked, screen_rev));
+    }
+}
+
+#[test]
 fn the_picture_is_kept_apart_from_the_status_and_counts_up() {
     let (hub, _, _) = hub();
     let heard = hub.watch_picture();
@@ -105,17 +114,20 @@ fn a_picture_over_the_limit_is_a_failure_not_a_send() {
 #[test]
 fn stopping_the_hub_drops_the_picture_and_the_operator_count_follows_the_phones() {
     let (hub, _, _) = hub();
-    let operators = hub.watch_operators();
+    let mut operators = hub.watch_operators();
+    // The picture loop sleeps until it's told of a change, so each one has to wake it.
+    let mut told = || operators.has_changed().unwrap().then(|| *operators.borrow_and_update());
     let one = hub.open_stream(Role::Operator);
+    assert_eq!(told(), Some(1));
     let preacher = hub.open_stream(Role::Preacher);
-    assert_eq!(*operators.borrow(), 1, "a preacher is not an operator");
+    assert_eq!(told(), None, "a preacher is not an operator");
     hub.set_relay_clients(ClientCounts { preacher: 0, operator: 2 });
-    assert_eq!(*operators.borrow(), 3);
+    assert_eq!(told(), Some(3));
     drop(one);
-    assert_eq!(*operators.borrow(), 2);
+    assert_eq!(told(), Some(2));
     hub.set_picture(PictureUpdate::Frame(vec![1], 0));
     hub.shut_down();
-    assert_eq!(*operators.borrow(), 0);
+    assert_eq!(told(), Some(0));
     assert!(hub.picture().is_none());
     drop(preacher);
 }
@@ -313,9 +325,10 @@ fn disconnect_all_changes_both_keys_retires_both_codes_and_zeroes_the_count() {
 }
 
 #[test]
-fn shutting_down_clears_the_code_and_the_count_once() {
+fn shutting_down_clears_both_codes_and_the_count_once() {
     let (hub, _, notices) = hub();
     hub.new_code(Role::Operator).unwrap();
+    hub.new_code(Role::Preacher).unwrap();
     let _guard = hub.open_stream(Role::Preacher);
     notices.lock().unwrap().clear();
     hub.shut_down();
@@ -323,8 +336,22 @@ fn shutting_down_clears_the_code_and_the_count_once() {
     assert!(hub.is_stopped());
     assert_eq!(
         *notices.lock().unwrap(),
-        [Notice::Code(Role::Operator, None), Notice::Clients(ClientCounts::default())]
+        [
+            Notice::Code(Role::Preacher, None),
+            Notice::Code(Role::Operator, None),
+            Notice::Clients(ClientCounts::default())
+        ]
     );
+}
+
+#[test]
+fn a_code_past_its_time_is_not_offered_any_more() {
+    let (hub, _, _) = hub();
+    for (expires_at, offered) in [(u64::MAX, true), (5, false)] {
+        let info = CodeInfo { code: "000123".into(), expires_at };
+        hub.code.send_modify(|codes| *codes.get_mut(Role::Operator) = Some(info));
+        assert_eq!(hub.code(Role::Operator).is_some(), offered, "{expires_at}");
+    }
 }
 
 #[test]
@@ -360,6 +387,10 @@ fn notices_become_the_contracts_events() {
     assert_eq!(
         Notice::Paired(Via::Lan, Role::Operator).event(),
         ("remote:paired", json!({ "source": "lan", "role": "operator" }))
+    );
+    assert_eq!(
+        Notice::Paired(Via::Relay, Role::Preacher).event(),
+        ("remote:paired", json!({ "source": "relay", "role": "preacher" }))
     );
 }
 

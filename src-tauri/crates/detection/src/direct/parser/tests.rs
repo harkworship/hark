@@ -2,10 +2,50 @@ use super::address::{parse_address, Address};
 use super::after_item::{negates_after, says_no_after};
 use super::before_item::told_to_others;
 use super::clauses::clause_words;
-use super::holds::{ends_on, trails_off};
+use super::holds::{ends_on, trails_off, unfinished};
 use super::later::{defers, defers_item, opens_deferred};
+use super::numbers::{chapter_before, number_prefix};
 use super::put_offs::{puts_off, PutOff};
+use super::refusals::after_refusal;
 use super::tokens::tokenize;
+
+#[test]
+fn every_number_word_and_its_ordinal_is_read() {
+    let words = [
+        ("one", "first"),
+        ("two", "second"),
+        ("three", "third"),
+        ("four", "fourth"),
+        ("five", "fifth"),
+        ("six", "sixth"),
+        ("seven", "seventh"),
+        ("eight", "eighth"),
+        ("nine", "ninth"),
+        ("ten", "tenth"),
+        ("eleven", "eleventh"),
+        ("twelve", "twelfth"),
+        ("thirteen", "thirteenth"),
+        ("fourteen", "fourteenth"),
+        ("fifteen", "fifteenth"),
+        ("sixteen", "sixteenth"),
+        ("seventeen", "seventeenth"),
+        ("eighteen", "eighteenth"),
+        ("nineteen", "nineteenth"),
+        ("twenty", "twentieth"),
+        ("thirty", "thirtieth"),
+        ("forty", "fortieth"),
+        ("fifty", "fiftieth"),
+        ("sixty", "sixtieth"),
+        ("seventy", "seventieth"),
+        ("eighty", "eightieth"),
+        ("ninety", "ninetieth"),
+    ];
+    for ((word, ordinal), value) in words.into_iter().zip((1..20).chain((20..100).step_by(10))) {
+        assert_eq!(number_prefix(word), Some((value, "")), "{word}");
+        let said = format!("the {ordinal} chapter of");
+        assert_eq!(chapter_before(&tokenize(&said), &said), Some(value), "{said}");
+    }
+}
 
 #[test]
 fn a_time_phrase_after_a_bare_clause_or_two_opens_a_deferral() {
@@ -168,6 +208,28 @@ fn a_fragment_ending_on_a_bare_speaker_word_trails_off() {
         "John 3:16, read it",
     ] {
         assert!(!trails_off(&tokenize(said)), "{said}");
+    }
+}
+
+#[test]
+fn a_full_stop_ends_the_clause_that_would_hold_an_item() {
+    for said in [", we", ", brethren, not", ", but"] {
+        assert!(unfinished(&tokenize(said)), "{said}");
+    }
+    for said in ["", ".", ". We", ". But"] {
+        assert!(!unfinished(&tokenize(said)), "{said}");
+    }
+}
+
+#[test]
+fn only_a_not_before_the_verse_just_read_turns_it_down() {
+    let left = |said: &str| after_refusal(&tokenize(said), false, (3, 16)).map(<[_]>::len);
+    let right_one = Some(tokenize("3:18").len());
+    assert_eq!(left("not 3:16, 3:18"), right_one);
+    assert_eq!(left("no be 3:16, na 3:18"), right_one);
+    assert_eq!(left("not 16"), Some(0));
+    for said in ["3:16, 3:18", "16", "not 3:17, 3:18", "not 4:16"] {
+        assert_eq!(left(said), None, "{said}");
     }
 }
 

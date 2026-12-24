@@ -15,7 +15,7 @@ use hark_notes::{
     base_url, AccountReply, CloudClient, CloudError, Status, SummaryReply, SummaryRequest,
     TokenStore,
 };
-use tauri::State;
+use tauri::{Runtime, State};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
@@ -52,6 +52,25 @@ impl CloudState {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Take the turn of the sign-in that is waiting, which ends. The answer is the new
+    /// one's number, and what tells it to stop.
+    fn take_turn(&self) -> (u64, oneshot::Receiver<()>) {
+        let (tx, rx) = oneshot::channel();
+        let id = self.attempts.fetch_add(1, Ordering::Relaxed);
+        if let Some((_, old)) = self.waiting().replace((id, tx)) {
+            let _ = old.send(());
+        }
+        (id, rx)
+    }
+
+    /// Sign-in `id` has ended. A newer one goes on waiting.
+    fn end_turn(&self, id: u64) {
+        let mut waiting = self.waiting();
+        if waiting.as_ref().is_some_and(|(n, _)| *n == id) {
+            *waiting = None;
+        }
+    }
+
     /// Stop the sign-in that is waiting, if any.
     fn cancel(&self) {
         if let Some((_, tx)) = self.waiting().take() {
@@ -82,24 +101,17 @@ pub fn cloud_status(state: State<'_, CloudState>) -> Status {
 /// cancels the first.
 #[tauri::command]
 pub async fn cloud_sign_in(state: State<'_, CloudState>) -> Result<(), CloudError> {
-    let (tx, rx) = oneshot::channel();
-    let id = state.attempts.fetch_add(1, Ordering::Relaxed);
-    if let Some((_, old)) = state.waiting().replace((id, tx)) {
-        let _ = old.send(());
-    }
+    let (id, stopped) = state.take_turn();
     let result = state
         .client
         .sign_in(
             &device_name(),
             |url| open::that_detached(url).map_err(|e| e.to_string()),
-            rx,
+            stopped,
             SIGN_IN_WAIT,
         )
         .await;
-    let mut waiting = state.waiting();
-    if waiting.as_ref().is_some_and(|(n, _)| *n == id) {
-        *waiting = None;
-    }
+    state.end_turn(id);
     result
 }
 
@@ -185,8 +197,8 @@ fn plain_file_name(name: &str) -> bool {
 /// goes to `alt` instead, unless `overwrite` says this sermon owns the file.
 /// Returns the path it wrote.
 #[tauri::command]
-pub async fn summary_write_file(
-    window: tauri::Window,
+pub async fn summary_write_file<R: Runtime>(
+    window: tauri::Window<R>,
     folder: String,
     name: String,
     alt: String,
@@ -263,6 +275,34 @@ fn summary_extension(file: &std::path::Path) -> bool {
     file.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("txt"))
+}
+
+#[cfg(test)]
+mod sign_in_tests {
+    use serde_json::json;
+    use tauri::Manager;
+
+    use super::*;
+    use crate::test_app::Hark;
+
+    #[test]
+    fn cancel_stops_the_newest_sign_in_even_after_an_older_one_ends() {
+        let hark = Hark::new();
+        let state = hark.app.state::<CloudState>();
+        let (first, mut first_stopped) = state.take_turn();
+        let (second, mut second_stopped) = state.take_turn();
+        assert_eq!(first_stopped.try_recv(), Ok(()), "a second press ends the first");
+        state.end_turn(first);
+        assert!(second_stopped.try_recv().is_err());
+        hark.ask("cloud_cancel_sign_in", json!({})).unwrap();
+        assert_eq!(second_stopped.try_recv(), Ok(()));
+        state.end_turn(second);
+
+        let (third, mut third_stopped) = state.take_turn();
+        state.end_turn(third);
+        assert!(state.waiting().is_none(), "one that is over is not kept");
+        assert!(third_stopped.try_recv().is_err());
+    }
 }
 
 #[cfg(test)]

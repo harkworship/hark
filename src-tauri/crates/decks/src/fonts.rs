@@ -111,25 +111,15 @@ fn restricted(data: &[u8]) -> Result<bool> {
 mod tests {
     use super::*;
 
-    /// A system font to stand in for an embedded face, or None on a machine without one.
-    fn some_ttf() -> Option<Vec<u8>> {
-        let dirs = ["/usr/share/fonts", "/usr/local/share/fonts"];
-        let mut stack: Vec<std::path::PathBuf> = dirs.iter().map(Into::into).collect();
-        while let Some(dir) = stack.pop() {
-            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-            for e in rd.flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    stack.push(p);
-                } else if p.extension().is_some_and(|x| x == "ttf") {
-                    let data = std::fs::read(&p).ok()?;
-                    if ttf_parser::Face::parse(&data, 0).is_ok() && !restricted(&data).unwrap_or(true) {
-                        return Some(data);
-                    }
-                }
-            }
-        }
-        None
+    /// Draws the letter A and no other.
+    const ONE_LETTER: &[u8] = include_bytes!("../tests/fixtures/HarkTestSans.ttf");
+
+    /// A font of symbols, which Hark keeps: [`ONE_LETTER`] with its table of letters lost.
+    fn symbols() -> Vec<u8> {
+        let mut data = ONE_LETTER.to_vec();
+        let letters = data.windows(4).position(|tag| tag == b"cmap").unwrap();
+        data[letters..letters + 4].copy_from_slice(b"cmaq");
+        data
     }
 
     /// Set the OS/2 fsType of a font in place.
@@ -157,15 +147,25 @@ mod tests {
 
     #[test]
     fn adds_a_face_once() {
-        let Some(mut data) = some_ttf() else { return };
+        let mut data = symbols();
         set_weight_class(&mut data, 400);
         let dir = tempfile::tempdir().unwrap();
         assert!(add_font(dir.path(), "Commissioner SemiBold", 400, "normal", &data).unwrap());
         assert!(!add_font(dir.path(), "commissioner semibold", 400, "normal", &data).unwrap());
         assert!(add_font(dir.path(), "Commissioner SemiBold", 700, "normal", &data).unwrap());
+        assert!(add_font(dir.path(), "Commissioner SemiBold", 400, "italic", &data).unwrap());
+        assert!(add_font(dir.path(), "Commissioner", 400, "normal", &data).unwrap());
         let index = read_fonts_index(dir.path()).unwrap();
-        assert_eq!(index.len(), 2);
-        assert_eq!(index[0].family, "Commissioner SemiBold");
+        let kept: Vec<_> = index.iter().map(|e| (e.family.as_str(), e.weight, e.style.as_str())).collect();
+        assert_eq!(
+            kept,
+            [
+                ("Commissioner SemiBold", 400, "normal"),
+                ("Commissioner SemiBold", 700, "normal"),
+                ("Commissioner SemiBold", 400, "italic"),
+                ("Commissioner", 400, "normal"),
+            ]
+        );
         assert!(fonts_dir(dir.path()).join(&index[0].file).is_file());
         // The same bytes are stored once.
         assert_eq!(index[0].file, index[1].file);
@@ -173,7 +173,7 @@ mod tests {
 
     #[test]
     fn a_bold_face_filed_as_regular_keeps_its_own_weight() {
-        let Some(mut data) = some_ttf() else { return };
+        let mut data = symbols();
         let dir = tempfile::tempdir().unwrap();
         set_weight_class(&mut data, 700);
         assert!(add_font(dir.path(), "Commissioner Bold", 400, "normal", &data).unwrap());
@@ -194,9 +194,8 @@ mod tests {
         assert!(!misses_some_letters(|_| true));
         assert!(!misses_some_letters(|_| false), "a symbol font has no letters and is kept");
         assert!(misses_some_letters(|c| c != 'q'));
-        if let Some(data) = some_ttf() {
-            assert!(!is_letter_subset(&data));
-        }
+        assert!(!is_letter_subset(&symbols()));
+        assert!(is_letter_subset(ONE_LETTER));
     }
 
     #[test]
@@ -211,7 +210,7 @@ mod tests {
 
     #[test]
     fn leaves_out_restricted_bundled_and_odd_faces() {
-        let Some(mut data) = some_ttf() else { return };
+        let mut data = symbols();
         let dir = tempfile::tempdir().unwrap();
         assert!(!add_font(dir.path(), "Inter", 400, "normal", &data).unwrap());
         assert!(!add_font(dir.path(), "", 400, "normal", &data).unwrap());

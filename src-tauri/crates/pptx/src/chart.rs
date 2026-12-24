@@ -633,6 +633,9 @@ mod tests {
             v["font"],
             json!({"family": "Georgia", "size": 28.0, "color": "#222222"})
         );
+        // A size of nothing would leave a chart with no words.
+        let v = chart_element(xml.replace("1400", "0").as_bytes(), &colour).unwrap();
+        assert_eq!(v["font"]["size"], DEFAULT_SIZE);
     }
 
     #[test]
@@ -660,6 +663,7 @@ mod tests {
             ("radarChart", "line"),
             ("stockChart", "line"),
             ("surfaceChart", "area"),
+            ("surface3DChart", "area"),
             ("bubbleChart", "scatter"),
             ("ofPieChart", "pie"),
         ] {
@@ -668,6 +672,66 @@ mod tests {
             assert_eq!(v["kind"], kind, "{tag}");
             assert_eq!(v["flag"], "chart-partial", "{tag}");
         }
+    }
+
+    #[test]
+    fn a_chart_drawn_in_3d_is_shown_flat() {
+        for (tag, kind) in [
+            ("bar3DChart", "column"),
+            ("line3DChart", "line"),
+            ("area3DChart", "area"),
+            ("pie3DChart", "pie"),
+        ] {
+            let v = chart(&format!("<c:{tag}>{}</c:{tag}>", ser("A", VALS, "")), "");
+            assert_eq!(v["kind"], kind, "{tag}");
+            assert!(v.get("flag").is_none(), "{tag}");
+        }
+    }
+
+    #[test]
+    fn the_legend_sits_on_the_side_the_file_says() {
+        let plot = format!("<c:pieChart>{}</c:pieChart>", ser("A", VALS, ""));
+        for (name, side) in [("t", "top"), ("b", "bottom"), ("l", "left"), ("r", "right"), ("tr", "right")] {
+            let legend = format!(r#"<c:legend><c:legendPos val="{name}"/></c:legend>"#);
+            assert_eq!(chart(&plot, &legend)["legend"], side, "{name}");
+        }
+        assert_eq!(chart(&plot, "<c:legend/>")["legend"], "right");
+    }
+
+    #[test]
+    fn the_value_axis_is_the_upright_one_on_either_side() {
+        let axis = |side: &str, top: u8| {
+            format!(r#"<c:valAx><c:scaling><c:max val="{top}"/></c:scaling><c:axPos val="{side}"/><c:numFmt formatCode="General"/></c:valAx>"#)
+        };
+        let drawn = |axes: String| {
+            let plot = format!("<c:barChart>{}</c:barChart>{axes}", ser("A", VALS, ""));
+            chart(&plot, "")["axes"].clone()
+        };
+        // "General" is no format at all.
+        let of = |top: f64| json!({"valueMax": top, "gridlines": false});
+        assert_eq!(drawn(axis("b", 1) + &axis("r", 2) + &axis("t", 3)), of(2.0));
+        assert_eq!(drawn(axis("b", 1)), of(1.0));
+    }
+
+    #[test]
+    fn values_and_names_written_in_the_chart_itself_are_read() {
+        let points = |a: &str, b: &str| {
+            format!(r#"<c:ptCount val="2"/><c:pt idx="0"><c:v>{a}</c:v></c:pt><c:pt idx="1"><c:v>{b}</c:v></c:pt>"#)
+        };
+        let of = |cats: String| {
+            let vals = points("3", "4");
+            chart(&format!("<c:barChart><c:ser><c:cat>{cats}</c:cat><c:val><c:numLit>{vals}</c:numLit></c:val></c:ser></c:barChart>"), "")
+        };
+        let typed = of(format!("<c:strLit>{}</c:strLit>", points("Jan", "Feb")));
+        assert_eq!(typed["categories"], json!(["Jan", "Feb"]));
+        assert_eq!(typed["series"][0]["values"], json!([3.0, 4.0]));
+        // The names nearest the bars come first in the file.
+        let nested = of(format!(
+            "<c:multiLvlStrRef><c:multiLvlStrCache><c:lvl>{}</c:lvl><c:lvl>{}</c:lvl></c:multiLvlStrCache></c:multiLvlStrRef>",
+            points("Jan", "Feb"),
+            points("2025", "2026")
+        ));
+        assert_eq!(nested["categories"], json!(["Jan", "Feb"]));
     }
 
     #[test]

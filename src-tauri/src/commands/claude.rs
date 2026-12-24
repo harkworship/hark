@@ -10,7 +10,7 @@ use std::sync::Mutex;
 
 use hark_claude::{DesignError, DesignEvent, DesignRequest};
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 use tokio::task::AbortHandle;
 
 use super::upload::{in_place, Upload};
@@ -55,7 +55,7 @@ const NOTES_FOLDER: &str = "notes-drop";
 /// last few are kept, so Try again on an earlier job still reads its own file
 /// and nothing piles up.
 #[tauri::command(async)]
-pub fn stash_notes(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+pub fn stash_notes<R: Runtime>(app: AppHandle<R>, request: tauri::ipc::Request<'_>) -> Result<String, String> {
     let file = Upload::of(&request)?;
     let file_name = std::path::Path::new(&file.name)
         .file_name()
@@ -119,8 +119,8 @@ fn prune_drops(dir: &std::path::Path, keep: usize) {
 /// Ask for a design plan. Returns the plan's JSON text. Progress and token
 /// use go to `on_event`, and a failure is `{ kind, retryAfter? }`.
 #[tauri::command]
-pub async fn claude_design(
-    app: AppHandle,
+pub async fn claude_design<R: Runtime>(
+    app: AppHandle<R>,
     jobs: State<'_, DesignJobs>,
     job_id: String,
     request: DesignRequest,
@@ -182,6 +182,8 @@ pub fn claude_cancel(jobs: State<'_, DesignJobs>, job_id: String) {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -205,5 +207,39 @@ mod tests {
 
         prune_drops(&dir.join("missing"), 2);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn each_dropped_notes_file_keeps_its_own_words() {
+        let hark = crate::test_app::Hark::new();
+        let drop = |name: &str, words: &str| hark.drop_file("stash_notes", name, words.as_bytes());
+        // The same name twice, as when the notes are changed and dropped again.
+        let first = drop("Sunday.txt", "one").unwrap();
+        let second = drop("Sunday.txt", "two").unwrap();
+        let read = |path: &serde_json::Value| std::fs::read_to_string(path.as_str().unwrap()).unwrap();
+        assert_eq!((read(&first), read(&second)), ("one".into(), "two".into()));
+        // A name can't lead out of the folder, and a file the Builder can't read isn't kept.
+        let outside = drop("../../Sunday.txt", "one").unwrap();
+        assert!(std::path::Path::new(outside.as_str().unwrap()).starts_with(hark.folder.join(NOTES_FOLDER)));
+        assert_eq!(drop("Sunday.exe", "one").unwrap_err(), "Hark can't use this file.");
+    }
+
+    #[test]
+    fn cancel_stops_only_the_job_it_names() {
+        let hark = crate::test_app::Hark::new();
+        let jobs = hark.app.state::<DesignJobs>();
+        let (go_on, told) = tokio::sync::oneshot::channel::<()>();
+        let task = tauri::async_runtime::spawn(told);
+        *jobs.lock() = Some(("two".into(), task.inner().abort_handle()));
+        hark.ask("claude_cancel", json!({ "jobId": "one" })).unwrap();
+        let _ = go_on.send(());
+        let ended = tauri::async_runtime::block_on(task);
+        assert!(matches!(ended, Ok(Ok(()))), "a late cancel of the job before leaves this one: {ended:?}");
+
+        let task = tauri::async_runtime::spawn(std::future::pending::<()>());
+        *jobs.lock() = Some(("two".into(), task.inner().abort_handle()));
+        hark.ask("claude_cancel", json!({ "jobId": "two" })).unwrap();
+        let ended = tauri::async_runtime::block_on(task);
+        assert!(matches!(ended, Err(tauri::Error::JoinError(e)) if e.is_cancelled()));
     }
 }

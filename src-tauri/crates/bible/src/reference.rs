@@ -285,7 +285,7 @@ mod tests {
     #[test]
     fn a_book_chapter_and_verse_in_the_ways_people_type_them() {
         let john316 = Some((43, 3, Some(16), Some(16)));
-        for q in ["john 3:16", "John 3:16", "  JOHN 3 : 16 ", "jn 3:16", "john 3.16", "john 3 16", "joh 3:16", "john 3:16:"] {
+        for q in ["john 3:16", "John 3:16", "  JOHN 3 : 16 ", "jn 3:16", "john 3.16", "john 3 16", "joh 3:16", "john 3:16:", "john 3:16-", "john 3:16–"] {
             assert_eq!(read(q), john316, "{q}");
         }
     }
@@ -325,7 +325,7 @@ mod tests {
 
     #[test]
     fn what_is_not_a_place_is_not_read() {
-        for q in ["", "  ", "john", "john 0", "john 0:1", "john 3:0", "john 22", "jude 0", "he 3", "a 1", "xyz 3:16", "100", "3:16", "hymn 100", "amazing grace"] {
+        for q in ["", "  ", "john", "john 0", "john 0:1", "john 3:0", "john 22", "jude 0", "he 3", "a 1", "xyz 3:16", "100", "3:16", "hymn 100", "amazing grace", "john 12345", "john 3:16 17", "john 1:2:3:4"] {
             assert_eq!(read(q), None, "{q}");
         }
     }
@@ -336,5 +336,120 @@ mod tests {
         assert_eq!(read("ro 8"), Some((45, 8, None, None)));
         assert_eq!(read("ps 23"), None);
         assert_eq!(read("psa 23"), Some((19, 23, None, None)));
+    }
+
+    /// The books as Hark ships them: the name, the abbreviation, and the short forms people type.
+    const SHIPPED: [(&str, &str, &str); 66] = [
+        ("Genesis", "Gen", "gn ge"),
+        ("Exodus", "Exod", "ex"),
+        ("Leviticus", "Lev", "lv"),
+        ("Numbers", "Num", "nm nb nu"),
+        ("Deuteronomy", "Deut", "dt"),
+        ("Joshua", "Josh", "jsh jos"),
+        ("Judges", "Judg", "jdg jg jdgs jud"),
+        ("Ruth", "Ruth", "rth"),
+        ("I Samuel", "1Sam", "1sm isam 1samuel"),
+        ("II Samuel", "2Sam", "2sm 2samuel"),
+        ("I Kings", "1Kgs", "1kg 1ki"),
+        ("II Kings", "2Kgs", "2kg 2ki"),
+        ("I Chronicles", "1Chr", "1ch"),
+        ("II Chronicles", "2Chr", "2ch"),
+        ("Ezra", "Ezra", "ezr"),
+        ("Nehemiah", "Neh", ""),
+        ("Esther", "Esth", "est"),
+        ("Job", "Job", "jb"),
+        ("Psalms", "Ps", "pss psalm"),
+        ("Proverbs", "Prov", "prv pr"),
+        ("Ecclesiastes", "Eccl", "qoh ec ecc"),
+        ("Song of Solomon", "Song", "sos ss sg cant songofsongs"),
+        ("Isaiah", "Isa", ""),
+        ("Jeremiah", "Jer", "jr"),
+        ("Lamentations", "Lam", "lm"),
+        ("Ezekiel", "Ezek", "ezk eze"),
+        ("Daniel", "Dan", "dn da"),
+        ("Hosea", "Hos", "hs"),
+        ("Joel", "Joel", "jl"),
+        ("Amos", "Amos", "amo"),
+        ("Obadiah", "Obad", "oba"),
+        ("Jonah", "Jonah", "jnh jon"),
+        ("Micah", "Mic", "mc"),
+        ("Nahum", "Nah", ""),
+        ("Habakkuk", "Hab", "hb"),
+        ("Zephaniah", "Zeph", "zp zep"),
+        ("Haggai", "Hag", "hg"),
+        ("Zechariah", "Zech", "zc zec"),
+        ("Malachi", "Mal", "ml"),
+        ("Matthew", "Matt", "mt mat"),
+        ("Mark", "Mark", "mk mrk mar"),
+        ("Luke", "Luke", "lk luk"),
+        ("John", "John", "jn jhn jo joh"),
+        ("Acts", "Acts", "ac act"),
+        ("Romans", "Rom", "rm ro"),
+        ("I Corinthians", "1Cor", "1co"),
+        ("II Corinthians", "2Cor", "2co"),
+        ("Galatians", "Gal", "ga"),
+        ("Ephesians", "Eph", "ep"),
+        ("Philippians", "Phil", "php phi"),
+        ("Colossians", "Col", ""),
+        ("I Thessalonians", "1Thess", "1th"),
+        ("II Thessalonians", "2Thess", "2th"),
+        ("I Timothy", "1Tim", "1tm 1ti"),
+        ("II Timothy", "2Tim", "2tm 2ti"),
+        ("Titus", "Titus", "tit"),
+        ("Philemon", "Phlm", "phm philem"),
+        ("Hebrews", "Heb", ""),
+        ("James", "Jas", "jm jam"),
+        ("I Peter", "1Pet", "1pt 1pe"),
+        ("II Peter", "2Pet", "2pt 2pe"),
+        ("I John", "1John", "1jn 1jhn 1jo"),
+        ("II John", "2John", "2jn 2jhn 2jo"),
+        ("III John", "3John", "3jn 3jhn 3jo"),
+        ("Jude", "Jude", "jd"),
+        ("Revelation", "Rev", "rv"),
+    ];
+
+    /// The number of the book `typed` names among the 66 Hark ships.
+    fn shipped(typed: &str) -> Option<i32> {
+        let books: Vec<Book> =
+            SHIPPED.iter().zip(1..).map(|((name, abbreviation, _), n)| book(n, name, abbreviation, 5)).collect();
+        parse_typed_reference(&format!("{typed} 1"), &books).map(|r| r.book.book_number)
+    }
+
+    #[test]
+    fn every_book_is_found_by_its_name_its_abbreviation_and_its_short_forms() {
+        for ((name, abbreviation, short), number) in SHIPPED.iter().zip(1..) {
+            for typed in [*name, *abbreviation].into_iter().chain(short.split_whitespace()) {
+                assert_eq!(shipped(typed), Some(number), "{typed}");
+            }
+        }
+    }
+
+    #[test]
+    fn each_numbered_book_is_found_by_either_numeral() {
+        for (typed, number) in [
+            ("1 samuel", 9), ("I sam", 9), ("2 samuel", 10), ("ii samuel", 10), ("II Sam.", 10), ("2kings", 12),
+            ("i pet", 60), ("2 peter", 61), ("i jn", 62), ("ii jn", 63), ("3 john", 64), ("iii jn", 64),
+        ] {
+            assert_eq!(shipped(typed), Some(number), "{typed}");
+        }
+        // A Bible that writes its books "2 Samuel" is found by "II Samuel" too.
+        let books = [book(10, "2 Samuel", "2Sa", 24), book(64, "3 John", "3Jo", 1)];
+        for (typed, number) in [("II Samuel 7", 10), ("ii sam 7", 10), ("III John 1", 64)] {
+            assert_eq!(parse_typed_reference(typed, &books).map(|r| r.book.book_number), Some(number), "{typed}");
+        }
+    }
+
+    #[test]
+    fn a_book_name_with_accents_is_found_without_them() {
+        for (name, typed) in [
+            ("Génesis", "genesis"), ("Éxodo", "exodo"), ("Genèse", "GENESE"), ("Ésaïe", "esaie"), ("João", "joao"),
+            ("Lamentações", "lamentacoes"), ("Cânticos", "canticos"), ("Römer", "romer"), ("Könige", "konige"),
+            ("Malaquías", "malaquias"), ("Jó Livro", "jo livro"), ("Dañiel", "daniel"), ("Lúcas", "lucas"),
+        ] {
+            let books = [book(1, name, "Xyz", 50)];
+            for typed in [typed, name] {
+                assert!(parse_typed_reference(&format!("{typed} 1"), &books).is_some(), "{typed} for {name}");
+            }
+        }
     }
 }

@@ -1,14 +1,11 @@
-use super::*;
-use std::sync::atomic::{AtomicU32, Ordering};
+use serde_json::json;
 
-static COUNTER: AtomicU32 = AtomicU32::new(0);
+use super::*;
+use crate::test_app::{Folder, Hark};
 
 /// A deck folder holding only `source.pptx`.
-fn deck() -> PathBuf {
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("hark_pptx_{}_{n}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn deck() -> Folder {
+    let dir = Folder::new();
     std::fs::write(dir.join("source.pptx"), b"pptx").unwrap();
     dir
 }
@@ -38,18 +35,9 @@ fn folder(r: &RenderedDeck) -> PathBuf {
     Path::new(&r.slide_paths[0]).parent().unwrap().to_path_buf()
 }
 
-/// An empty folder to import decks into.
-fn root() -> PathBuf {
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("hark_pptx_root_{}_{n}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
 #[test]
 fn an_import_that_fails_to_render_leaves_no_deck_behind() {
-    let root = root();
+    let root = Folder::new();
     let put = |p: &Path| std::fs::write(p, b"pptx").map_err(|e| e.to_string());
     let err = import_into(&root, put, |_, _, _| Err(UNAVAILABLE.to_string())).err();
     assert_eq!(err.as_deref(), Some(UNAVAILABLE));
@@ -58,7 +46,7 @@ fn an_import_that_fails_to_render_leaves_no_deck_behind() {
 
 #[test]
 fn an_import_whose_copy_fails_leaves_no_deck_behind() {
-    let root = root();
+    let root = Folder::new();
     let r = import_into(&root, |_| Err("copy failed".to_string()), writes(1));
     assert!(r.is_err());
     assert!(names(&root).is_empty(), "{:?}", names(&root));
@@ -66,7 +54,7 @@ fn an_import_whose_copy_fails_leaves_no_deck_behind() {
 
 #[test]
 fn an_import_that_renders_keeps_its_deck() {
-    let root = root();
+    let root = Folder::new();
     let put = |p: &Path| std::fs::write(p, b"pptx").map_err(|e| e.to_string());
     let r = import_into(&root, put, writes(1)).unwrap();
     assert_eq!(names(&root), vec![r.id.clone()]);
@@ -78,7 +66,7 @@ fn renders_into_a_new_folder_and_returns_its_paths() {
     let dir = deck();
     let r = render_dir("d", &dir, Some(&[]), writes(2)).unwrap();
     let out = folder(&r);
-    assert_eq!(out.parent(), Some(dir.as_path()));
+    assert_eq!(out.parent(), Some(&*dir));
     assert!(render_stamp(out.file_name().unwrap().to_str().unwrap()).is_some());
     assert_eq!(r.slide_paths.len(), 2);
     assert!(r.slide_paths.iter().all(|p| Path::new(p).exists()));
@@ -137,6 +125,20 @@ fn a_missing_frame_is_a_failure() {
         Ok((2, w, 1080))
     });
     assert!(err.is_err());
+    assert_eq!(names(&dir), before);
+}
+
+#[test]
+fn slides_that_cannot_be_stored_are_not_blamed_on_powerpoint() {
+    let dir = deck();
+    let before = names(&dir);
+    let render = render_dir("d", &dir, Some(&[]), |_, out: &Path, w| {
+        // Something else already sits where Hark marks the render as finished.
+        std::fs::create_dir(out.join(DONE)).unwrap();
+        writes(1)(Path::new(""), out, w)
+    });
+    let said = render.err().unwrap();
+    assert!(said.starts_with("Hark couldn't save this deck's slides: "), "{said}");
     assert_eq!(names(&dir), before);
 }
 
@@ -453,7 +455,7 @@ fn old_render(dir: &Path, ago: Duration) -> PathBuf {
 }
 
 /// A pptx root holding deck folders `a` and `b`.
-fn root_with_decks() -> PathBuf {
+fn root_with_decks() -> Folder {
     let root = deck();
     for id in ["a", "b"] {
         std::fs::create_dir(root.join(id)).unwrap();
@@ -468,7 +470,7 @@ fn the_first_boot_cleanup_removes_unused_folders() {
 
     assert!(
         cleanup_once(&done, Some(vec!["a".to_string()]), None, later(), || Ok(
-            root.clone()
+            root.to_path_buf()
         ))
         .unwrap()
     );
@@ -488,14 +490,14 @@ fn a_later_boot_in_the_same_process_removes_nothing() {
         Some(vec!["a".to_string(), "b".to_string()]),
         None,
         later(),
-        || Ok(root.clone()),
+        || Ok(root.to_path_buf()),
     )
     .unwrap();
 
     // It says so, and the frontend keeps every render it cannot place.
     assert!(
         !cleanup_once(&done, Some(vec!["a".to_string()]), None, later(), || Ok(
-            root.clone()
+            root.to_path_buf()
         ))
         .unwrap()
     );
@@ -511,9 +513,9 @@ fn a_first_boot_that_keeps_everything_stops_later_boots_too() {
     let root = root_with_decks();
     let done = AtomicBool::new(false);
     // It still read the files that loaded, so it says it was first.
-    assert!(cleanup_once(&done, None, None, later(), || Ok(root.clone())).unwrap());
+    assert!(cleanup_once(&done, None, None, later(), || Ok(root.to_path_buf())).unwrap());
 
-    assert!(!cleanup_once(&done, Some(Vec::new()), None, later(), || Ok(root.clone())).unwrap());
+    assert!(!cleanup_once(&done, Some(Vec::new()), None, later(), || Ok(root.to_path_buf())).unwrap());
 
     assert!(root.join("a").exists());
     assert!(root.join("b").exists());
@@ -548,7 +550,7 @@ fn the_first_boot_removes_renders_no_saved_file_names() {
         Some(ids),
         Some(renders),
         later(),
-        || Ok(root.clone())
+        || Ok(root.to_path_buf())
     )
     .unwrap());
 
@@ -573,7 +575,7 @@ fn the_first_boot_keeps_top_level_frames_the_files_name() {
         Some(vec!["a".to_string()]),
         Some(renders),
         later(),
-        || Ok(root.clone()),
+        || Ok(root.to_path_buf()),
     )
     .unwrap();
 
@@ -595,7 +597,7 @@ fn the_first_boot_keeps_every_render_when_no_named_one_is_there() {
         Some(vec!["a".to_string()]),
         Some(renders),
         later(),
-        || Ok(root.clone()),
+        || Ok(root.to_path_buf()),
     )
     .unwrap();
 
@@ -618,7 +620,7 @@ fn the_first_boot_counts_only_a_finished_named_render() {
         Some(vec!["a".to_string()]),
         Some(renders),
         later(),
-        || Ok(root.clone()),
+        || Ok(root.to_path_buf()),
     )
     .unwrap();
 
@@ -641,7 +643,7 @@ fn the_first_boot_keeps_folders_that_are_not_renders() {
         Some(vec!["a".to_string()]),
         Some(renders),
         later(),
-        || Ok(root.clone()),
+        || Ok(root.to_path_buf()),
     )
     .unwrap();
 
@@ -662,7 +664,7 @@ fn a_later_boot_removes_no_render() {
         Some(vec!["a".to_string()]),
         Some(renders),
         later(),
-        || Ok(root.clone())
+        || Ok(root.to_path_buf())
     )
     .unwrap());
 
@@ -689,7 +691,7 @@ fn a_boot_keeps_renders_another_hark_just_started() {
 
     let keep = Some(vec!["a".to_string()]);
     cleanup_once(&done, keep, Some(renders), SystemTime::now(), || {
-        Ok(root.clone())
+        Ok(root.to_path_buf())
     })
     .unwrap();
 
@@ -708,12 +710,12 @@ fn a_boot_keeps_a_deck_folder_another_hark_just_made() {
     let keep = || Some(vec!["a".to_string()]);
 
     let done = AtomicBool::new(false);
-    cleanup_once(&done, keep(), None, SystemTime::now(), || Ok(root.clone())).unwrap();
+    cleanup_once(&done, keep(), None, SystemTime::now(), || Ok(root.to_path_buf())).unwrap();
     assert!(root.join("new").exists());
 
     // A later boot, once nothing can still be writing it, removes it.
     let done = AtomicBool::new(false);
-    cleanup_once(&done, keep(), None, later(), || Ok(root.clone())).unwrap();
+    cleanup_once(&done, keep(), None, later(), || Ok(root.to_path_buf())).unwrap();
     assert!(!root.join("new").exists());
     assert!(!root.join("b").exists());
 }
@@ -726,7 +728,7 @@ fn the_boot_cleanup_runs_off_the_calling_thread() {
     let root = root_with_decks();
     let caller = std::thread::current().id();
     let (tx, rx) = std::sync::mpsc::channel();
-    let root_at = root.clone();
+    let root_at = root.to_path_buf();
 
     let first = tauri::async_runtime::block_on(cleanup_in_background(
         &DONE,
@@ -772,4 +774,40 @@ fn a_boot_removes_a_render_stamped_past_any_clock() {
     let keep = [saved.file_name().unwrap().to_string_lossy().into_owned()];
 
     assert_eq!(unused_renders(&dir, &keep, SystemTime::now()), vec![wrong]);
+}
+
+#[test]
+fn a_deck_whose_folder_is_gone_says_so_and_the_others_stay() {
+    let hark = Hark::new();
+    let decks = hark.folder.join("pptx");
+    for id in ["one", "two"] {
+        std::fs::create_dir_all(decks.join(id)).unwrap();
+        std::fs::write(decks.join(id).join("source.pptx"), b"pptx").unwrap();
+    }
+    hark.ask("delete_pptx", json!({ "id": "one" })).unwrap();
+    assert_eq!(names(&decks), ["two"]);
+    hark.ask("delete_pptx", json!({ "id": "one" })).unwrap();
+    for (command, asked) in [
+        ("rerender_pptx", json!({ "id": "one", "keep": null })),
+        ("open_in_powerpoint", json!({ "id": "one" })),
+    ] {
+        assert_eq!(hark.ask(command, asked).unwrap_err(), NO_SOURCE, "{command}");
+    }
+    let gone = hark.ask("render_pptx", json!({ "path": hark.folder.join("gone.pptx") })).unwrap_err();
+    assert!(gone.as_str().unwrap().starts_with("Hark couldn't copy this file: "), "{gone}");
+    assert_eq!(names(&decks), ["two"], "a deck that never came leaves no folder");
+}
+
+#[test]
+fn a_page_can_not_name_a_folder_outside_the_decks() {
+    let hark = Hark::new();
+    std::fs::create_dir_all(hark.folder.join("pptx")).unwrap();
+    std::fs::write(hark.folder.join("source.pptx"), b"pptx").unwrap();
+    for command in ["delete_pptx", "rerender_pptx", "open_in_powerpoint"] {
+        for id in ["", ".", "..", "../pptx"] {
+            let why = hark.ask(command, json!({ "id": id })).unwrap_err();
+            assert_eq!(why, format!("invalid deck id {id:?}"), "{command}");
+        }
+    }
+    assert!(hark.folder.join("pptx").is_dir());
 }

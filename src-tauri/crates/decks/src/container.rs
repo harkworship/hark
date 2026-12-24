@@ -116,6 +116,10 @@ mod tests {
         assert_eq!(stored_ext("0123456789abcdef.tar.gz"), None);
         assert_eq!(stored_ext("../0123456789abcdef.png"), None);
         assert_eq!(stored_ext("0123456789abcdef."), None);
+        assert_eq!(stored_ext("0123456789abcdef.toolong"), None);
+        assert_eq!(stored_ext("0123456789abcde.png"), None);
+        assert!(["normal", "italic", "oblique"].into_iter().all(is_font_style));
+        assert!(!is_font_style("slanted"));
     }
 
     #[test]
@@ -126,5 +130,17 @@ mod tests {
         fs::write(fonts_dir(dir.path()).join("index.json"), "{nope").unwrap();
         assert!(read_fonts_index(dir.path()).is_err());
         assert!(app_fonts(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn a_font_is_offered_only_while_its_file_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let fonts = fonts_dir(dir.path());
+        fs::create_dir_all(&fonts).unwrap();
+        let face = |file: &str| FontEntry { family: "Sans".into(), weight: 400, style: "normal".into(), file: file.into() };
+        write_fonts_index(dir.path(), &[face("gone.ttf"), face("here.ttf")]).unwrap();
+        fs::write(fonts.join("here.ttf"), "font").unwrap();
+        let offered: Vec<PathBuf> = app_fonts(dir.path()).into_iter().map(|(_, path)| path).collect();
+        assert_eq!(offered, [fonts.join("here.ttf")]);
     }
 }

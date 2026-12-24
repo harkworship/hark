@@ -132,6 +132,16 @@ mod tests {
     }
 
     #[test]
+    fn words_with_no_full_stop_go_out_once_the_wait_is_over() {
+        let mut buf = SentenceBuffer { flush_timeout_ms: u128::MAX, ..SentenceBuffer::new() };
+        buf.append("God so loved the world");
+        assert_eq!(buf.check_timeout(), None);
+        buf.flush_timeout_ms = 0;
+        assert_eq!(buf.check_timeout().as_deref(), Some("God so loved the world"));
+        assert_eq!(buf.check_timeout(), None, "they go out once");
+    }
+
+    #[test]
     fn whitespace_only_fragments_do_not_delay_or_pollute_the_sentence() {
         let mut buf = SentenceBuffer::new();
         assert_eq!(buf.append("   "), None);

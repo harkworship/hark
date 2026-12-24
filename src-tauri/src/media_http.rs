@@ -317,6 +317,30 @@ mod tests {
     }
 
     #[test]
+    fn a_player_is_told_what_each_kind_of_file_is() {
+        for (extensions, mime) in [
+            ("mp4 m4v MP4", "video/mp4"),
+            ("mov", "video/quicktime"),
+            ("webm", "video/webm"),
+            ("mkv", "video/x-matroska"),
+            ("avi", "video/x-msvideo"),
+            ("ogv", "video/ogg"),
+            ("mp3", "audio/mpeg"),
+            ("m4a", "audio/mp4"),
+            ("aac", "audio/aac"),
+            ("wav", "audio/wav"),
+            ("ogg oga", "audio/ogg"),
+            ("flac", "audio/flac"),
+            ("txt", "application/octet-stream"),
+        ] {
+            for extension in extensions.split(' ') {
+                assert_eq!(mime_of(&Path::new("clip").with_extension(extension)), mime, "{extension}");
+            }
+        }
+        assert_eq!(mime_of(Path::new("clip")), "application/octet-stream");
+    }
+
+    #[test]
     fn reads_ranges() {
         assert_eq!(parse_range(None, 100), Span::Whole);
         assert_eq!(parse_range(Some("bytes=0-"), 100), Span::Part(0, 99));

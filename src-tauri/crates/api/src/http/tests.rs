@@ -307,6 +307,8 @@ async fn the_preacher_key_is_a_preacher_and_cannot_claim_to_be_an_operator() {
         ("POST", "/api/v1/control", Some(r#"{"command":"show"}"#)),
         ("GET", "/api/v1/status", None),
         ("GET", "/api/v1/events", None),
+        ("GET", "/api/v1/picture", None),
+        ("GET", "/api/v1/search?kind=songs&q=a", None),
     ] {
         let refused = request(port, method, path, body, &claim).await;
         assert!(refused.starts_with("HTTP/1.1 403 "), "{path}: {refused}");
@@ -767,6 +769,21 @@ async fn a_command_in_flight_when_disconnect_all_runs_is_refused_as_wrong_key() 
     assert!(response.starts_with("HTTP/1.1 401 "), "Expected 401, got: {response}");
     assert!(response.contains(r#"{"error":"wrong_key"}"#), "{response}");
     assert_eq!(sink.command_count(), 0, "the old key's command must not run");
+}
+
+#[tokio::test]
+async fn a_phone_let_in_just_before_disconnect_all_gets_no_events() {
+    let result = start(Arc::new(MockSink::new()), new_shared_status()).await;
+    let hub = result.handle.hub();
+    let let_in = || Authed {
+        key: Arc::clone(hub.watch_key().borrow().get(Role::Operator)),
+        key_role: Role::Operator,
+        role: Some(Role::Operator),
+    };
+    let phone = let_in();
+    assert_eq!(events_handler(AxumState(Arc::clone(&hub)), let_in()).await.status(), StatusCode::OK);
+    hub.disconnect_all();
+    assert_eq!(events_handler(AxumState(hub), phone).await.status(), StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]

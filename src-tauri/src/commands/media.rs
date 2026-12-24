@@ -19,7 +19,7 @@ use std::sync::Mutex;
 
 use hark_decks::disk_reason;
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Runtime};
 
 use super::upload::{in_place, Upload};
 use crate::state::{lock_or_recover, off_main};
@@ -34,7 +34,7 @@ pub struct ImportedMediaFile {
     name: String,
 }
 
-fn media_dir(app: &AppHandle) -> Result<PathBuf, String> {
+fn media_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_local_data_dir()
@@ -197,8 +197,8 @@ fn imported(kind: &str, dest: &Path, name: String) -> ImportedMediaFile {
 /// Copy the given files into the app's media folder and return where each
 /// one was stored and what kind it is.
 #[tauri::command]
-pub async fn import_media(
-    app: AppHandle,
+pub async fn import_media<R: Runtime>(
+    app: AppHandle<R>,
     paths: Vec<String>,
 ) -> Result<Vec<ImportedMediaFile>, String> {
     let dir = media_dir(&app)?;
@@ -217,8 +217,8 @@ pub async fn import_media(
 /// Write a dropped file into the app's media folder. The answer is a list so the
 /// window reads it as it reads `import_media`'s.
 #[tauri::command(async)]
-pub fn import_media_bytes(
-    app: AppHandle,
+pub fn import_media_bytes<R: Runtime>(
+    app: AppHandle<R>,
     request: tauri::ipc::Request<'_>,
 ) -> Result<Vec<ImportedMediaFile>, String> {
     let file = Upload::of(&request)?;
@@ -237,7 +237,7 @@ pub fn import_media_bytes(
 /// This stays on the main thread. Removing a file is quick, and here it is
 /// done before an import sent after it can find the file and use it.
 #[tauri::command]
-pub fn delete_media(app: AppHandle, path: String) -> Result<(), String> {
+pub fn delete_media<R: Runtime>(app: AppHandle<R>, path: String) -> Result<(), String> {
     delete_in(&media_dir(&app)?, Path::new(&path)).map_err(|e| disk_reason(&e))
 }
 
@@ -253,6 +253,8 @@ fn delete_in(dir: &Path, target: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -268,8 +270,16 @@ mod tests {
     #[test]
     fn unique_dest_suffixes_on_collision() {
         let dir = temp_dir();
-        std::fs::write(base_dest(&dir, "clip", "mp4"), b"a").unwrap();
-        assert_eq!(unique_dest(&dir, "clip", "mp4"), dir.join("clip (1).mp4"));
+        for (stem, ext, names) in [
+            ("clip", "mp4", ["clip.mp4", "clip (1).mp4", "clip (2).mp4"]),
+            ("notes", "", ["notes", "notes (1)", "notes (2)"]),
+        ] {
+            for name in names {
+                let dest = unique_dest(&dir, stem, ext);
+                assert_eq!(dest, dir.join(name));
+                std::fs::write(dest, b"a").unwrap();
+            }
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -470,5 +480,22 @@ mod tests {
         assert!(!bytes_match_file(&f, b"abcd").unwrap());
         assert!(!bytes_match_file(&f, b"xyz").unwrap());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_dropped_file_and_a_picked_one_share_the_library_and_leave_it_alone_when_removed() {
+        let hark = crate::test_app::Hark::new();
+        let picked = hark.folder.join("Offering.PNG");
+        std::fs::write(&picked, b"hark").unwrap();
+        let from_disk = hark.ask("import_media", json!({ "paths": [picked] })).unwrap();
+        let dropped = hark.drop_file("import_media_bytes", "Offering.png", b"hark").unwrap();
+        assert_eq!(dropped, from_disk, "the same picture is kept once");
+        let video = hark.drop_file("import_media_bytes", "Welcome 100%.webm", b"hi").unwrap();
+        assert_eq!((&dropped[0]["kind"], &video[0]["kind"]), (&json!("image"), &json!("video")));
+
+        hark.ask("delete_media", json!({ "path": picked })).unwrap();
+        assert!(picked.exists(), "the operator's own file stays");
+        hark.ask("delete_media", json!({ "path": dropped[0]["path"] })).unwrap();
+        assert_eq!(names(&hark.folder.join("media")), ["Welcome 100%.webm"]);
     }
 }

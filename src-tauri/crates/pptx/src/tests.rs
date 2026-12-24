@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 use std::io::{Cursor, Write};
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
 
@@ -176,6 +176,60 @@ fn title_inherits_master_and_report_is_filled() {
     assert_eq!(el["fontSize"], 80);
     // The frontend scales it as a number, so a 0 has to be there.
     assert_eq!(el["letterSpacing"], 0);
+}
+
+#[test]
+fn links_in_the_words_go_where_the_file_says_or_nowhere() {
+    let words = |name: &str, attrs: &str, inside: &str| {
+        format!("<a:r><a:rPr {attrs}>{inside}</a:rPr><a:t>{name}</a:t></a:r>")
+    };
+    let link = |id: &str| format!(r#"<a:hlinkClick r:id="{id}"/>"#);
+    let jump = r#"<a:hlinkClick r:id="rNext" action="ppaction://hlinksldjump"/>"#;
+    let own = format!(r#"<a:solidFill><a:srgbClr val="00FF00"/></a:solidFill>{}"#, link("rWeb"));
+    let runs = [
+        words("plain", "", ""),
+        words("web", "", &link("rWeb")),
+        words("old", "", &link("rOld")),
+        words("mail", "", &link("rMail")),
+        words("jump", "", jump),
+        words("own", r#"u="none""#, &own),
+        words("script", "", &link("rScript")),
+        words("file", "", &link("rFile")),
+        words("gone", "", &link("rGone")),
+    ]
+    .concat();
+    let body = format!(
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="4" name="W"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6350000" cy="6350000"/></a:xfrm></p:spPr>
+        <p:txBody><a:bodyPr/><a:p>{runs}</a:p></p:txBody></p:sp>"#
+    );
+    let outside = r#"" TargetMode="External"#;
+    let targets = [
+        ("rWeb", format!("https://x.org{outside}")),
+        ("rOld", format!("http://x.org{outside}")),
+        ("rMail", format!("mailto:a@x.org{outside}")),
+        ("rScript", format!("javascript:x(){outside}")),
+        ("rFile", format!("file:///C:/a.exe{outside}")),
+        ("rNext", "slide2.xml".to_string()),
+    ];
+    let links = targets.iter().map(|(id, target)| (*id, "hyperlink", target.as_str())).collect();
+    let deck = run(&deck_with(&[(slide(&body, ""), links), (slide(TITLE, ""), vec![])], &[], "")).unwrap();
+    let runs = &deck["slides"][0]["elements"][0]["paragraphs"][0]["runs"];
+    let run_of = |name: &str| runs.as_array().unwrap().iter().find(|r| r["text"] == name).unwrap();
+    for (name, want) in [
+        ("web", json!({"url": "https://x.org"})),
+        ("old", json!({"url": "http://x.org"})),
+        ("mail", json!({"url": "mailto:a@x.org"})),
+        ("jump", json!({"slide": 1})),
+    ] {
+        let r = run_of(name);
+        assert_eq!((&r["link"], &r["color"], &r["underline"]), (&want, &json!("#0563c1"), &json!(true)), "{name}");
+    }
+    assert_eq!(run_of("own")["color"], "#00ff00");
+    assert!(run_of("own").get("underline").is_none());
+    for name in ["plain", "script", "file", "gone"] {
+        assert!(run_of(name).get("link").is_none(), "{name}");
+    }
 }
 
 #[test]
@@ -950,22 +1004,74 @@ const LOST_RELS: [Rel; 2] = [
 ];
 
 #[test]
+fn a_slide_keeps_the_colour_or_blend_behind_it() {
+    let blend = r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="101820"/></a:gs><a:gs pos="100000"><a:srgbClr val="FEE715"/></a:gs></a:gsLst><a:lin ang="5400000"/></a:gradFill>"#;
+    for (fill, kind, colour) in [
+        (r#"<a:solidFill><a:srgbClr val="204060"/></a:solidFill>"#, "solid", "#204060"),
+        // The first colour of a blend tells Hark whether words on it should be light or dark.
+        (blend, "gradient", "#101820"),
+        ("<a:noFill/>", "none", "#ffffff"),
+    ] {
+        let behind = format!("<p:cSld><p:bg><p:bgPr>{fill}</p:bgPr></p:bg>");
+        let xml = slide(TITLE, "").replace("<p:cSld>", &behind);
+        let background = run(&deck_with(&[(xml, vec![])], &[], "")).unwrap()["slides"][0]["background"].clone();
+        assert_eq!((&background["type"], &background["color"]), (&json!(kind), &json!(colour)), "{fill}");
+        assert_eq!(background.get("gradient").is_some(), kind == "gradient", "{background}");
+    }
+}
+
+#[test]
+fn a_picture_behind_a_slide_takes_the_two_colours_it_is_given() {
+    let two = r#"<a:duotone><a:srgbClr val="101820"/><a:srgbClr val="FEE715"/></a:duotone>"#;
+    let one = r#"<a:duotone><a:srgbClr val="101820"/></a:duotone>"#;
+    let [plain, tinted, unclear] = ["", two, one].map(|duotone| {
+        let fill = format!(r#"<a:blipFill><a:blip r:embed="rId9">{duotone}</a:blip></a:blipFill>"#);
+        let behind = format!("<p:cSld><p:bg><p:bgPr>{fill}</p:bgPr></p:bg>");
+        let xml = slide(TITLE, "").replace("<p:cSld>", &behind);
+        let picture = [("ppt/media/a.png", png_of([10, 200, 30]))];
+        let deck = deck_with(&[(xml, vec![("rId9", "image", "../media/a.png")])], &picture, "");
+        let background = run(&deck).unwrap()["slides"][0]["background"].clone();
+        assert_eq!(background["type"], "image", "{background}");
+        background["image"]["src"].as_str().unwrap().to_string()
+    });
+    assert_ne!(tinted, plain);
+    assert_eq!(unclear, plain, "one colour is no pair, so the picture stays as it is");
+}
+
+#[test]
+fn a_missing_font_is_reported_once_on_the_first_slide_that_uses_it() {
+    let own = TITLE.replace("<a:r>", r#"<a:r><a:rPr><a:latin typeface="Hymn Hand"/></a:rPr>"#);
+    let slides = [TITLE, &own, &own].map(|body| (slide(body, ""), vec![]));
+    let deck = run(&deck_with(&slides, &[], "")).unwrap();
+    let missing = |slide: usize| -> Vec<String> {
+        let issues = deck["report"]["slides"][slide]["issues"].as_array().unwrap();
+        let fonts = issues.iter().filter(|issue| issue["code"] == "font-missing");
+        fonts.map(|issue| issue["detail"].as_str().unwrap().split(" isn't").next().unwrap().to_string()).collect()
+    };
+    assert_eq!(missing(0), ["Georgia"]);
+    assert_eq!(missing(1), ["Hymn Hand"]);
+    assert_eq!(missing(2), [""; 0]);
+}
+
+#[test]
 fn a_background_or_shape_that_lost_its_picture_is_reported() {
-    for attr in LOST {
+    let damaged = [("ppt/media/broken.png", b"not a picture".to_vec())];
+    let rels = [LOST_RELS.to_vec(), vec![("rId4", "image", "../media/broken.png")]].concat();
+    for attr in LOST.into_iter().chain([r#"r:embed="rId4""#]) {
         let fill = picture_fill(attr);
         let background = slide("", "").replace(
             "<p:cSld>",
             &format!("<p:cSld><p:bg><p:bgPr>{fill}</p:bgPr></p:bg>"),
         );
-        let got = shown_and_codes(&deck_with(&[(background, LOST_RELS.to_vec())], &[], ""));
+        let got = shown_and_codes(&deck_with(&[(background, rels.clone())], &damaged, ""));
         assert_eq!(got, (0, vec!["image-missing".to_string()]), "a background with {attr}");
 
         let shape = TITLE.replace("<p:spPr/>", &format!("<p:spPr>{fill}</p:spPr>"));
-        let deck = deck_with(&[(slide(&shape, ""), LOST_RELS.to_vec())], &[], "");
+        let deck = deck_with(&[(slide(&shape, ""), rels.clone())], &damaged, "");
         let got = shown_and_codes(&deck);
         assert_eq!(got, (1, vec!["image-missing".to_string()]), "a shape with {attr}");
         let el = run(&deck).unwrap()["slides"][0]["elements"][0].clone();
-        assert!(el.to_string().contains("Hello"), "its words stay: {el}");
+        assert!(el.to_string().contains("Hello") && el.get("imageFill").is_none(), "only its words stay: {el}");
     }
 }
 
@@ -1306,6 +1412,22 @@ fn filled_by(part: &str) -> (String, Vec<(&'static str, String)>) {
                 .replace("</a:themeElements>", &formats);
             (slide(&styled, ""), vec![("ppt/theme/theme1.xml", theme)])
         }
+    }
+}
+
+#[test]
+fn a_box_that_says_nothing_of_its_corners_keeps_the_layouts() {
+    let shape = |adjust: &str| {
+        format!(
+            r#"<a:prstGeom prst="roundRect"><a:avLst>{adjust}</a:avLst></a:prstGeom><a:solidFill><a:srgbClr val="8064A2"/></a:solidFill>"#
+        )
+    };
+    let layout = layout_with(&body_box(&shape(r#"<a:gd name="adj" fmla="val 50000"/>"#)));
+    for (own, radius) in [("", 100), (r#"<a:gd name="adj" fmla="val 10000"/>"#, 20)] {
+        let body = BODY.replace("<p:spPr/>", &format!("<p:spPr>{}</p:spPr>", shape(own)));
+        let bytes = with_own_pictures(&[slide(&body, "")], false, &[("ppt/slideLayouts/slideLayout1.xml", layout.clone())]);
+        let el = run(&bytes).unwrap()["slides"][0]["elements"][0].clone();
+        assert_eq!(el["radius"].as_f64(), Some(f64::from(radius)), "{el}");
     }
 }
 

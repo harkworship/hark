@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use hark_decks::disk_reason;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use tokio::io::AsyncWriteExt;
 
 use crate::events::EVENT_WHISPER_DOWNLOAD;
@@ -86,7 +86,7 @@ fn part_path(dir: &Path) -> PathBuf {
 }
 
 /// Where Hark keeps a downloaded model.
-fn download_dir(app: &AppHandle) -> Result<PathBuf, String> {
+fn download_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     app.path()
         .app_local_data_dir()
         .map(|d| d.join("models").join("whisper"))
@@ -94,7 +94,7 @@ fn download_dir(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 /// A model a developer put in the repo, or one an installer carried.
-fn shipped_model(app: &AppHandle) -> Option<PathBuf> {
+fn shipped_model<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("models")
@@ -112,7 +112,7 @@ fn shipped_model(app: &AppHandle) -> Option<PathBuf> {
 }
 
 /// The model Whisper should load, if this computer has one.
-pub fn find_model(app: &AppHandle) -> Option<PathBuf> {
+pub fn find_model<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     shipped_model(app).or_else(|| {
         download_dir(app)
             .ok()
@@ -166,11 +166,11 @@ pub struct ModelStatus {
 }
 
 #[tauri::command]
-pub fn whisper_model_status(app: AppHandle, jobs: State<'_, ModelJobs>) -> ModelStatus {
+pub fn whisper_model_status<R: Runtime>(app: AppHandle<R>, jobs: State<'_, ModelJobs>) -> ModelStatus {
     status(&app, &jobs)
 }
 
-fn status(app: &AppHandle, jobs: &ModelJobs) -> ModelStatus {
+fn status<R: Runtime>(app: &AppHandle<R>, jobs: &ModelJobs) -> ModelStatus {
     let shipped = shipped_model(app).is_some();
     let ready = find_model(app).is_some();
     let partial = download_dir(app).map_or(0, |d| unfinished_bytes(&d));
@@ -204,8 +204,8 @@ impl Drop for Downloading<'_> {
 /// Downloads the model and replies once it is ready to use. A broken
 /// connection keeps what arrived, so the next try picks up from there.
 #[tauri::command]
-pub async fn download_whisper_model(
-    app: AppHandle,
+pub async fn download_whisper_model<R: Runtime>(
+    app: AppHandle<R>,
     jobs: State<'_, ModelJobs>,
 ) -> Result<ModelStatus, String> {
     if find_model(&app).is_some() {
@@ -275,7 +275,12 @@ async fn unless_cancelled<T>(
 }
 
 /// Streams the model into `part`, starting from whatever it already holds.
-async fn fetch(app: &AppHandle, jobs: &ModelJobs, dir: &Path, part: &Path) -> Result<(), String> {
+async fn fetch<R: Runtime>(
+    app: &AppHandle<R>,
+    jobs: &ModelJobs,
+    dir: &Path,
+    part: &Path,
+) -> Result<(), String> {
     let have = tokio::fs::metadata(part).await.map_or(0, |m| m.len());
     // Hark closed while checking a finished download. The check runs again.
     if have >= MODEL_BYTES {
@@ -373,7 +378,7 @@ fn broken(e: &reqwest::Error) -> String {
     format!("The download stopped because {why}. Press Download to pick up where it left off.")
 }
 
-fn emit_progress(app: &AppHandle, received: u64, stage: &'static str) {
+fn emit_progress<R: Runtime>(app: &AppHandle<R>, received: u64, stage: &'static str) {
     let _ = app.emit(
         EVENT_WHISPER_DOWNLOAD,
         DownloadProgress {
@@ -417,8 +422,8 @@ pub fn cancel_whisper_download(jobs: State<'_, ModelJobs>) {
 /// Removes a downloaded model and any half-finished download. A model that
 /// came with Hark stays.
 #[tauri::command(async)]
-pub fn delete_whisper_model(
-    app: AppHandle,
+pub fn delete_whisper_model<R: Runtime>(
+    app: AppHandle<R>,
     jobs: State<'_, ModelJobs>,
     state: State<'_, Mutex<AppState>>,
 ) -> Result<ModelStatus, String> {

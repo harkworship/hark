@@ -1,17 +1,17 @@
 use std::time::Instant;
 
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Runtime};
 use webkit2gtk::gio::Cancellable;
 use webkit2gtk::{SnapshotOptions, SnapshotRegion, WebViewExt};
 
 use super::{Capture, CaptureError, CaptureFuture, Capturer, QUALITY, SCREEN, WIDTH};
 
-pub struct Screen {
-    app: AppHandle,
+pub struct Screen<R: Runtime> {
+    app: AppHandle<R>,
 }
 
-impl Screen {
-    pub fn new(app: AppHandle) -> Self {
+impl<R: Runtime> Screen<R> {
+    pub fn new(app: AppHandle<R>) -> Self {
         Self { app }
     }
 }
@@ -25,7 +25,7 @@ pub struct Raw {
     pub data: Vec<u8>,
 }
 
-impl Capturer for Screen {
+impl<R: Runtime> Capturer for Screen<R> {
     fn capture(&self) -> CaptureFuture<'_> {
         Box::pin(async move {
             if !crate::commands::live_output::live_output_is_open(self.app.clone()) {

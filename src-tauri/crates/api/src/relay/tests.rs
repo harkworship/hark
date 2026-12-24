@@ -10,6 +10,7 @@ use tokio_tungstenite::WebSocketStream;
 
 #[test]
 fn the_relay_base_comes_from_the_environment_or_the_built_in_address() {
+    assert!(relay_base().starts_with("http"), "{}", relay_base());
     assert_eq!(base_from(None), "https://remote-hark.jtechinnovations.tech");
     assert_eq!(
         base_from(Some("  ")),
@@ -629,6 +630,10 @@ async fn a_search_over_the_link_is_answered_for_an_operator_and_refused_for_a_pr
         reply["body"],
         json!({ "success": false, "error": "not_allowed" })
     );
+    // Nor does a preacher's key look anything up by calling itself an operator.
+    let preacher = sha256_hex(&hub.key_for(Role::Preacher));
+    say(&mut ws, json!({ "type": "search", "id": 7, "role": "operator", "kind": "songs", "q": "100", "key_hash": preacher })).await;
+    assert_eq!(next_until(&mut ws, |m| m["type"] == "reply" && m["id"] == 7).await["status"], 403);
     assert!(provider.asked.lock().unwrap().is_empty());
 
     // A key Disconnect all has replaced, or none at all, is refused too.
@@ -784,6 +789,20 @@ async fn pictures_go_to_the_relay_only_while_an_operator_phone_is_on_it() {
     )
     .await;
     assert_eq!(picture_in(&next_any(&mut ws).await), (4, vec![4]));
+
+    // One that leaves and comes back to the same picture gets it again.
+    for operator in [0, 1] {
+        say(&mut ws, json!({ "type": "clients", "preacher": 0, "operator": operator })).await;
+        until("the count", || hub.clients().operator == operator).await;
+    }
+    assert_eq!(picture_in(&next_any(&mut ws).await), (4, vec![4]));
+
+    // A second one joining does not send it twice.
+    say(&mut ws, json!({ "type": "clients", "preacher": 0, "operator": 2 })).await;
+    until("the second operator", || hub.clients().operator == 2).await;
+    hub.status.send_modify(|s| s.blanked = false);
+    let next = next_any(&mut ws).await;
+    assert!(matches!(&next, Message::Text(text) if text.contains("\"status\"")), "{next:?}");
     link.stop().await;
 }
 
@@ -1079,17 +1098,18 @@ async fn keys_changed_while_the_link_comes_up_are_sent() {
     link.stop().await;
 }
 
+const AT_ONCE: Timing = Timing {
+    retry_after: |_| Duration::from_millis(1),
+    ..TIMING
+};
+
 #[tokio::test]
 async fn a_host_id_the_relay_has_ended_is_replaced() {
-    let timing = Timing {
-        retry_after: |_| Duration::from_millis(1),
-        ..TIMING
-    };
     // Ended for good, and in use with another token.
     for code in [4005, 4001] {
         let (hub, _, _) = hub();
         let (listener, base) = relay_listener().await;
-        let mut link = start_with(hub.clone(), &base, timing).unwrap();
+        let mut link = start_with(hub.clone(), &base, AT_ONCE).unwrap();
         let mut refused = Vec::new();
         for _ in 0..2 {
             let mut ws = accept(&listener).await;
@@ -1113,6 +1133,23 @@ async fn a_host_id_the_relay_has_ended_is_replaced() {
         assert!(url.contains(&format!("#host={}&", hub.host())), "{url}");
         link.stop().await;
     }
+}
+
+/// A relay that restarts, or puts the link down for any other reason, still knows the id.
+/// A new one would make every phone in the building scan the code again.
+#[tokio::test]
+async fn a_link_closed_for_any_other_reason_keeps_its_host_id() {
+    let (hub, _, _) = hub();
+    let (listener, base) = relay_listener().await;
+    let mut link = start_with(hub.clone(), &base, AT_ONCE).unwrap();
+    let host = hub.host();
+    for code in [1001, 1011, 4002, 4004, 4006] {
+        let mut ws = connected(&listener, &hub).await;
+        ws.close(Some(CloseFrame { code: code.into(), reason: "".into() })).await.unwrap();
+    }
+    let _ws = connected(&listener, &hub).await;
+    assert_eq!(hub.host(), host);
+    link.stop().await;
 }
 
 #[tokio::test]

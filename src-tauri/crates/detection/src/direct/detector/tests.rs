@@ -1,3 +1,4 @@
+use super::cues::reading_order;
 use super::whole_chapters::{CHAPTER_WAIT, SURE_CHAPTER};
 use super::*;
 
@@ -1968,6 +1969,17 @@ fn a_marker_opening_the_next_fragment_queues_the_corrected_verse() {
         found[1].iter().all(|(_, score)| *score <= GUESS),
         "{found:?}"
     );
+}
+
+#[test]
+fn quoting_a_chapter_is_no_order_to_read_it() {
+    for order in ["Our reading this morning is from", "Turn with me to", "Open your Bibles to the book of", "The gospel reading is"] {
+        assert!(reading_order(order), "{order}");
+    }
+    for quote in ["says in", "said in", "writes in", "wrote in"] {
+        assert!(!reading_order(&format!("The gospel is what Paul {quote}")), "{quote}");
+    }
+    assert!(!reading_order("Our reading, according to"));
 }
 
 #[test]

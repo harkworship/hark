@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use hark_stt::TranscriptEvent;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use super::direct::run_direct_detection;
 use super::holds::{anything_held, ask_release, queue_fragment, release_held, Detect};
@@ -78,7 +78,7 @@ impl Tally {
 }
 
 /// The session's transcript log, or none when it can't be made. Listening goes on without it.
-fn open_transcript_log(app: &AppHandle) -> Option<std::io::BufWriter<std::fs::File>> {
+fn open_transcript_log<R: Runtime>(app: &AppHandle<R>) -> Option<std::io::BufWriter<std::fs::File>> {
     create_transcript_log(app)
         .inspect_err(|e| log::warn!("[STT] transcript log disabled: {e}"))
         .ok()
@@ -86,7 +86,9 @@ fn open_transcript_log(app: &AppHandle) -> Option<std::io::BufWriter<std::fs::Fi
 
 /// Create this session's JSONL transcript log. Logging is an opt-in setting.
 /// The file goes in `$APPLOCALDATA/transcripts/`.
-fn create_transcript_log(app: &AppHandle) -> Result<std::io::BufWriter<std::fs::File>, String> {
+fn create_transcript_log<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<std::io::BufWriter<std::fs::File>, String> {
     let dir = app
         .path()
         .app_local_data_dir()
@@ -125,7 +127,7 @@ struct Workers {
 /// They stop at the first queued item after their session ends, and a lookup still running
 /// at the stop drops its result (`emit_if_live`), so detections heard before a stop never
 /// publish into the next session.
-fn spawn_workers(app: &AppHandle, live: &Live) -> Workers {
+fn spawn_workers<R: Runtime>(app: &AppHandle<R>, live: &Live) -> Workers {
     let (semantic, semantic_rx) = tokio::sync::mpsc::channel(4);
     let (detect, detect_rx) = tokio::sync::mpsc::channel(16);
     let (early, early_rx) = tokio::sync::watch::channel(String::new());
@@ -143,8 +145,8 @@ fn spawn_workers(app: &AppHandle, live: &Live) -> Workers {
 }
 
 /// Searches each finished sentence by meaning.
-async fn semantic_worker(
-    app: AppHandle,
+async fn semantic_worker<R: Runtime>(
+    app: AppHandle<R>,
     live: Live,
     mut sentences: tokio::sync::mpsc::Receiver<String>,
     sent: SentQuotes,
@@ -162,8 +164,8 @@ async fn semantic_worker(
 }
 
 /// Looks for a quote in the words heard so far, before the sentence ends.
-async fn early_worker(
-    app: AppHandle,
+async fn early_worker<R: Runtime>(
+    app: AppHandle<R>,
     live: Live,
     mut heard: tokio::sync::watch::Receiver<String>,
     sent: SentQuotes,
@@ -189,7 +191,7 @@ async fn early_worker(
 }
 
 /// Runs direct detection, song spotting and reading mode, off the transcript path.
-async fn detect_worker(app: AppHandle, live: Live, mut queue: tokio::sync::mpsc::Receiver<Detect>) {
+async fn detect_worker<R: Runtime>(app: AppHandle<R>, live: Live, mut queue: tokio::sync::mpsc::Receiver<Detect>) {
     while let Some(item) = queue.recv().await {
         if !live.active.load(Ordering::SeqCst) {
             break;
@@ -208,8 +210,8 @@ async fn detect_worker(app: AppHandle, live: Live, mut queue: tokio::sync::mpsc:
 }
 
 /// Takes what the provider hears, emits it to the frontend and sends it to detection.
-pub(super) struct Listener {
-    app: AppHandle,
+pub(super) struct Listener<R: Runtime> {
+    app: AppHandle<R>,
     live: Live,
     /// Whether this session acts on what it hears (see [`super::session::acts_on_speech`]).
     acts: bool,
@@ -229,8 +231,8 @@ pub(super) struct Listener {
     semantic_tally: Tally,
 }
 
-impl Listener {
-    pub(super) fn new(app: AppHandle, live: Live, acts: bool, commands: bool, log: bool) -> Self {
+impl<R: Runtime> Listener<R> {
+    pub(super) fn new(app: AppHandle<R>, live: Live, acts: bool, commands: bool, log: bool) -> Self {
         Self {
             acts,
             commands,

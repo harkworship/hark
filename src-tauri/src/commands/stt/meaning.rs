@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 
 use super::hymns::names_song_only;
 use super::session::{emit_if_live, Live, ToldOnce};
@@ -11,7 +11,7 @@ use crate::commands::detection::verse_results;
 use crate::state::{lock_or_recover, AppState};
 
 /// A search for a quoted verse broke. The log and the operator hear it once a session.
-fn quote_search_failed(app: &AppHandle, live: &Live, what: &str, e: &dyn std::fmt::Display) {
+fn quote_search_failed<R: Runtime>(app: &AppHandle<R>, live: &Live, what: &str, e: &dyn std::fmt::Display) {
     static TOLD: ToldOnce = ToldOnce::new();
     TOLD.failed(app, live, crate::events::EVENT_QUOTES_UNREAD, what, e);
 }
@@ -45,8 +45,8 @@ pub(super) type SentQuotes = Arc<Mutex<hark_detection::early::SentQuotes>>;
 /// Locks are taken one at a time and each is dropped before the next
 /// (`AppState`, `SemanticDetector`, `AppState`, `DirectDetector`, `DetectionMerger`,
 /// the sent quotes, `AppState`). They are never nested.
-pub(super) fn run_semantic_detection(
-    app: &AppHandle,
+pub(super) fn run_semantic_detection<R: Runtime>(
+    app: &AppHandle<R>,
     live: &Live,
     transcript: &str,
     sent: &Mutex<hark_detection::early::SentQuotes>,
@@ -148,7 +148,7 @@ pub(super) fn run_semantic_detection(
 }
 
 /// Drops verses the direct detector emitted recently. Direct wins.
-fn drop_direct(app: &AppHandle, found: &mut Vec<hark_detection::Detection>) {
+fn drop_direct<R: Runtime>(app: &AppHandle<R>, found: &mut Vec<hark_detection::Detection>) {
     let detector_state: State<'_, Mutex<hark_detection::DirectDetector>> = app.state();
     let detector = lock_or_recover(&detector_state);
     found.retain(|d| {
@@ -165,8 +165,8 @@ fn drop_direct(app: &AppHandle, found: &mut Vec<hark_detection::Detection>) {
 /// An early card is a suggestion, never sure, so it can't join the schedule or
 /// reach the room. It takes the same direct-wins filter, merger and session
 /// check as the sentence search, which can still make the same verse sure.
-pub(super) fn run_early_quotes(
-    app: &AppHandle,
+pub(super) fn run_early_quotes<R: Runtime>(
+    app: &AppHandle<R>,
     live: &Live,
     text: &str,
     finder: &mut hark_detection::early::EarlyQuotes,
@@ -248,8 +248,8 @@ pub(super) fn run_early_quotes(
 
 /// Steps 1 to 3 of [`run_semantic_detection`] for one search text: the FTS5
 /// tiers and the vector search, weighed and combined.
-fn search_quote(
-    app: &AppHandle,
+fn search_quote<R: Runtime>(
+    app: &AppHandle<R>,
     live: &Live,
     said: &str,
     now_ms: u64,
