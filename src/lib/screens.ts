@@ -86,6 +86,8 @@ export interface Placement {
   index: number | null
   /** The display the window reports it is on, read back after the move. Null when not asked for. */
   on: Display | null
+  /** The window is still being read back. Ask where it was shown to hear how that ended. */
+  checking?: boolean
   /** A hide came in while it showed, so the window stays hidden. */
   hidden?: boolean
 }

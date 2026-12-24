@@ -61,6 +61,7 @@ const { backend, invoke, saved, heard } = vi.hoisted(() => {
       display,
       index: display ? list.indexOf(display) : null,
       on: args.confirm ? display : null,
+      checking: backend.checking,
     })
   }
   const invoke = vi.fn((cmd: string, args?: Args) => {
@@ -214,6 +215,41 @@ describe("showing a screen on the picked display", () => {
     await vi.advanceTimersByTimeAsync(WATCH_MS)
     expect(lost()).toBeNull()
     expect(useOutputStore.getState().monitorIndex).toBe(1)
+  })
+
+  it("says so when a plain Show turns out to be on another display", async () => {
+    backend.shownOn = PROJECTOR
+    backend.checking = true
+    await outputs.toggle("live")
+    backend.open = true
+    // The Show is answered at once, before the window has landed.
+    expect(useOutputStore.getState().outputOpen).toBe(true)
+    await vi.advanceTimersByTimeAsync(PENDING_WAIT_MS)
+    expect(lost()).toBeNull()
+
+    backend.checking = false
+    backend.readBack = LAPTOP
+    await vi.advanceTimersByTimeAsync(PENDING_WAIT_MS)
+    expect(lost()?.screens).toMatchObject([
+      { screen: "live", name: "Epson Projector", why: "unconfirmed" },
+    ])
+    expect(useOutputStore.getState().monitor).toMatchObject(PROJECTOR)
+  })
+
+  it.each([
+    ["lands where it was sent", PROJECTOR],
+    ["can't be told", undefined],
+  ])("says nothing when a plain Show %s", async (_, readBack) => {
+    backend.shownOn = PROJECTOR
+    backend.checking = true
+    await outputs.toggle("live")
+    backend.open = true
+    backend.checking = false
+    backend.readBack = readBack
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    expect(invoke).toHaveBeenCalledWith("live_output_shown_on")
+    expect(useOutputStore.getState().outputOpen).toBe(true)
+    expect(lost()).toBeNull()
   })
 
   it("doesn't report a refused move as a confirmed placement", async () => {

@@ -1956,6 +1956,7 @@ dependencies = [
  "dotenvy",
  "fontdb",
  "gdk-pixbuf",
+ "gtk",
  "hark-api",
  "hark-audio",
  "hark-bible",

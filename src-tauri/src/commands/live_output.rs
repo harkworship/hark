@@ -18,6 +18,8 @@
 mod displays;
 pub mod restart;
 mod showing;
+#[cfg(target_os = "linux")]
+mod wayland;
 
 use std::future::Future;
 use std::sync::atomic::Ordering;
@@ -31,8 +33,8 @@ use tauri::{AppHandle, Emitter, Manager, Monitor, Runtime, WebviewWindow};
 use crate::state::lock_or_recover;
 use displays::{choose_display, Display, Pick};
 use showing::{
-    confirm_shown, guard, read_back_tries, read_back_unless_hidden, show_unless_hidden, Shown,
-    READ_BACK_WAIT,
+    confirm_shown, guard, look_where_it_landed, read_back_unless_hidden, show_unless_hidden, Shown,
+    READ_BACK_TRIES, READ_BACK_WAIT,
 };
 
 /// Tauri window label for the operator window (tauri.conf.json).
@@ -129,6 +131,9 @@ pub struct Placement {
     index: Option<usize>,
     /// The display the window reports it is on after the move, read back.
     on: Option<Display>,
+    /// The window is still being read back, as after a plain Show. What it
+    /// reported is asked for afterwards, with the `shown_on` commands.
+    checking: bool,
     /// A hide came in while this show ran, so the window stays hidden.
     hidden: bool,
 }
@@ -169,8 +174,17 @@ fn hand_back_focus<R: Runtime>(screen: &tauri::Window<R>) {
     let desk = main.current_monitor().ok().flatten();
     let on = screen.current_monitor().ok().flatten();
     if apart(place(desk.as_ref()), place(on.as_ref())) {
-        let _ = main.set_focus();
+        take_keys(&main);
     }
+}
+
+/// Give the main window the keys that one of Hark's other windows has.
+fn take_keys<R: Runtime>(main: &WebviewWindow<R>) {
+    #[cfg(target_os = "linux")]
+    if wayland::take_keys(main) {
+        return;
+    }
+    let _ = main.set_focus();
 }
 
 /// Give focus to the window that needs the keys once a screen is shown.
@@ -195,6 +209,33 @@ fn settle_focus<R: Runtime>(app: &AppHandle<R>, win: &WebviewWindow<R>, monitor:
     }
 }
 
+/// The display a window reports it is on.
+fn reported<R: Runtime>(win: &WebviewWindow<R>) -> Option<Display> {
+    win.current_monitor()
+        .ok()
+        .flatten()
+        .as_ref()
+        .map(Display::from)
+}
+
+/// Have a window cover a display, which it does once it shows.
+fn cover<R: Runtime>(
+    win: &WebviewWindow<R>,
+    monitor: &Monitor,
+    index: Option<usize>,
+) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if index.is_some_and(|index| wayland::cover(win, index)) {
+        return Ok(());
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = index;
+    win.set_position(*monitor.position())
+        .map_err(|e| format!("Couldn't move the window: {e}"))?;
+    win.set_size(*monitor.size())
+        .map_err(|e| format!("Couldn't size the window: {e}"))
+}
+
 /// Show a fullscreen window from `tauri.conf.json` on the chosen monitor.
 ///
 /// The windows are declared hidden and borderless in tauri.conf.json, so Tauri
@@ -208,19 +249,22 @@ fn settle_focus<R: Runtime>(app: &AppHandle<R>, win: &WebviewWindow<R>, monitor:
 /// Otherwise it covers the monitor at `monitor_index`, or the primary one, or
 /// the first one, using physical geometry. It stays a borderless window instead of
 /// exclusive fullscreen because Windows minimizes exclusive fullscreen windows
-/// when they lose focus.
+/// when they lose focus. On Wayland the desktop itself puts it there (see
+/// `wayland.rs`).
 ///
 /// A failed move or resize is an error. The returned [`Placement`] says which
 /// display was used and, with `confirm`, which one the window reports after
 /// the move. The commands that call this are async, so the event loop runs
-/// the queued move while the read-back waits.
+/// the queued move while the read-back waits. Without `confirm` the answer
+/// comes at once and the window is read back afterwards, so a desktop that
+/// ignored the move is still found out.
 ///
 /// This runs on the blocking pool, so displays are read through the window,
 /// which asks the main thread. The app handle's reads would run here, off the
 /// main thread, which GTK doesn't allow.
 fn show_fullscreen_window<R: Runtime>(
     app: &AppHandle<R>,
-    label: &str,
+    label: &'static str,
     args: &ShowArgs,
     asked: u64,
 ) -> Result<Placement, String> {
@@ -250,25 +294,22 @@ fn show_fullscreen_window<R: Runtime>(
         if other_on.is_some_and(|o| o.position() == m.position()) {
             return Err(share_refusal(label, monitors.len()).to_string());
         }
-        let pos = m.position();
-        let size = m.size();
-        win.set_position(tauri::PhysicalPosition { x: pos.x, y: pos.y })
-            .map_err(|e| format!("Couldn't move the window: {e}"))?;
-        win.set_size(tauri::PhysicalSize {
-            width: size.width,
-            height: size.height,
-        })
-        .map_err(|e| format!("Couldn't size the window: {e}"))?;
+        cover(&win, m, index)?;
     }
 
     let _ = win.unminimize();
     let target = monitor.as_ref().map(Display::from);
-    let hidden = |display| Placement {
+    let placed = |display| Placement {
         chosen,
         display,
         index,
         on: None,
+        checking: false,
+        hidden: false,
+    };
+    let hidden = |display| Placement {
         hidden: true,
+        ..placed(display)
     };
     let shown = show_unless_hidden(
         &guard(label).hides,
@@ -285,36 +326,44 @@ fn show_fullscreen_window<R: Runtime>(
         display,
         chosen,
         checked: false,
-        pending: confirm,
+        pending: true,
         on: None,
     });
     // Before any read-back, so no key lands on the screen window while it waits.
     settle_focus(app, &win, monitor.as_ref());
+    if !confirm {
+        if let Some(sent) = target.clone() {
+            tauri::async_runtime::spawn_blocking(move || {
+                look_where_it_landed(
+                    guard(label),
+                    asked,
+                    &sent,
+                    || reported(&win),
+                    || std::thread::sleep(READ_BACK_WAIT),
+                );
+            });
+        }
+        return Ok(Placement {
+            checking: target.is_some(),
+            ..placed(target)
+        });
+    }
     let Ok(on) = read_back_unless_hidden(
         &guard(label).hides,
         asked,
         target.as_ref(),
-        read_back_tries(confirm),
-        || {
-            win.current_monitor()
-                .ok()
-                .flatten()
-                .as_ref()
-                .map(Display::from)
-        },
+        READ_BACK_TRIES,
+        || reported(&win),
         || std::thread::sleep(READ_BACK_WAIT),
     ) else {
         return Ok(hidden(target));
     };
     if let Some(sent) = &target {
-        confirm_shown(&mut lock_or_recover(&guard(label).shown_on), sent, on.clone(), confirm);
+        confirm_shown(&mut lock_or_recover(&guard(label).shown_on), sent, on.clone(), true);
     }
     Ok(Placement {
-        chosen,
-        display: target,
-        index,
         on,
-        hidden: false,
+        ..placed(target)
     })
 }
 
@@ -421,6 +470,8 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &tauri::Win
         tauri::WindowEvent::Focused(true) if screen_name(window.label()).is_some() => {
             hand_back_focus(window);
         }
+        #[cfg(target_os = "linux")]
+        tauri::WindowEvent::Focused(true) if window.label() == MAIN_LABEL => wayland::keys_taken(),
         tauri::WindowEvent::CloseRequested { .. } if window.label() == MAIN_LABEL => {
             crate::quit::close_asked(window.app_handle());
         }

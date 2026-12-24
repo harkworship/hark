@@ -150,3 +150,5 @@ tokio-util = { version = "0.7", features = ["io"] }
 webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
 cairo-rs = "0.18.5"
 gdk-pixbuf = "0.18.5"
+# Puts a screen on its display on Wayland. Tauri's windows are made with it too.
+gtk = "0.18.2"

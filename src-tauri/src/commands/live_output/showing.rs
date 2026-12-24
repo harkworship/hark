@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use super::displays::Display;
 use super::STAGE_LABEL;
+use crate::state::lock_or_recover;
 
 /// Where the last show put a screen window, for a control window that
 /// reloads while the screen stays up. The display the show asked for and the
@@ -104,23 +105,15 @@ pub(super) const READ_BACK_TRIES: u32 = 10;
 /// The wait between read-backs, so about a second in all.
 pub(super) const READ_BACK_WAIT: Duration = Duration::from_millis(100);
 
-/// How many times a show reads the window's display back. Only a caller that
-/// checks where the window went, as a move back or a pick does, waits for it.
-/// A plain Show from a button doesn't look at it, so it reads nothing and
-/// returns at once.
-pub(super) const fn read_back_tries(confirm: bool) -> u32 {
-    if confirm {
-        READ_BACK_TRIES
-    } else {
-        0
-    }
-}
+/// How many times it is read back after a plain Show, about three seconds in
+/// all. Nobody waits for that one, so a slow computer gets longer.
+pub(super) const LANDING_TRIES: u32 = 30;
 
 /// Read the window's display until it reports `target`, at most `tries` times,
 /// calling `pause` between reads. On macOS and Linux a move is only queued, so
 /// the first read can still give the old display. Returns the last answer:
 /// `target` once it lands, or what the window reported last, or None when the
-/// system never says (Wayland).
+/// system never says.
 pub(super) fn read_back(
     target: Option<&Display>,
     tries: u32,
@@ -162,4 +155,21 @@ pub(super) fn read_back_unless_hidden(
     } else {
         Err(HiddenMeanwhile)
     }
+}
+
+/// After a plain Show was answered, read the window back until it reports the
+/// display it was sent to, and keep what it said. A desktop can ignore the
+/// move, and the room's screen is then open over the operator's own. A window
+/// that never says where it is, or was hidden meanwhile, counts as unchecked.
+pub(super) fn look_where_it_landed(
+    guard: &ShowGuard,
+    asked: u64,
+    sent: &Display,
+    read: impl FnMut() -> Option<Display>,
+    pause: impl FnMut(),
+) {
+    let on = read_back_unless_hidden(&guard.hides, asked, Some(sent), LANDING_TRIES, read, pause)
+        .unwrap_or(None);
+    let checked = on.is_some();
+    confirm_shown(&mut lock_or_recover(&guard.shown_on), sent, on, checked);
 }

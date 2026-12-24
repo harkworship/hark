@@ -1,9 +1,9 @@
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU32, AtomicU64};
 
 use serde_json::json;
 
 use super::displays::{is_own_name, match_display, Extent, Point};
-use super::showing::{read_back, HiddenMeanwhile, READ_BACK_TRIES};
+use super::showing::{read_back, HiddenMeanwhile, ShowGuard, LANDING_TRIES};
 use super::*;
 use crate::test_app::{ask, window, Hark};
 
@@ -439,37 +439,62 @@ fn the_read_back_gives_up_with_the_last_answer() {
     assert_eq!(reads, 3);
 }
 
-#[test]
-fn a_plain_show_reads_nothing_and_never_waits() {
-    // A compositor that ignores the move never reports the new display.
-    let old = display(Some("Built-in"), 0);
-    let new = display(Some("Epson"), 1920);
-    let (mut reads, mut waits) = (0, 0);
-    let on = read_back(
-        Some(&new),
-        read_back_tries(false),
+/// A screen just shown on `sent` by a plain Show, and what is known once it was
+/// read back. `read` gets the number of the look and the guard.
+fn landed(sent: &Display, read: impl Fn(u32, &ShowGuard) -> Option<Display>) -> (Shown, u32) {
+    let guard = ShowGuard::new();
+    *lock_or_recover(&guard.shown_on) = Some(Shown {
+        checked: false,
+        pending: true,
+        ..shown(sent, None)
+    });
+    let mut looks = 0;
+    look_where_it_landed(
+        &guard,
+        0,
+        sent,
         || {
-            reads += 1;
-            Some(old.clone())
+            looks += 1;
+            read(looks, &guard)
         },
-        || waits += 1,
+        || {},
     );
-    assert_eq!((on, reads, waits), (None, 0, 0));
+    let known = lock_or_recover(&guard.shown_on).clone().unwrap();
+    (known, looks)
 }
 
 #[test]
-fn a_show_that_is_checked_waits_for_the_read_back() {
+fn a_plain_show_that_lands_late_is_where_it_was_sent() {
     let old = display(Some("Built-in"), 0);
     let new = display(Some("Epson"), 1920);
-    let mut waits = 0;
-    let on = read_back(
-        Some(&new),
-        read_back_tries(true),
-        || Some(old.clone()),
-        || waits += 1,
-    );
-    assert_eq!(on, Some(old));
-    assert_eq!(waits, READ_BACK_TRIES - 1);
+    let known = landed(&new, |look, _| Some(if look < 5 { old.clone() } else { new.clone() }));
+    assert_eq!(known, (shown(&new, Some(new.clone())), 5));
+}
+
+#[test]
+fn a_plain_show_the_desktop_put_elsewhere_is_found_out() {
+    let old = display(Some("Built-in"), 0);
+    let new = display(Some("Epson"), 1920);
+    let known = landed(&new, |_, _| Some(old.clone()));
+    assert_eq!(known, (shown(&new, Some(old)), LANDING_TRIES));
+}
+
+#[test]
+fn a_plain_show_that_was_hidden_or_never_says_counts_as_unchecked() {
+    let old = display(Some("Built-in"), 0);
+    let new = display(Some("Epson"), 1920);
+    let unchecked = Shown {
+        checked: false,
+        ..shown(&new, None)
+    };
+    assert_eq!(landed(&new, |_, _| None).0, unchecked);
+    let hidden = landed(&new, |look, guard| {
+        if look == 2 {
+            guard.hides.fetch_add(1, Ordering::SeqCst);
+        }
+        Some(old.clone())
+    });
+    assert_eq!(hidden.0, unchecked);
 }
 
 #[test]
@@ -626,4 +651,14 @@ fn only_a_screen_apart_from_the_operators_display_gives_the_keys_back() {
     // One that can't be told may cover the operator's display, and Esc must hide it there.
     assert!(!apart(Some((0, 0)), None));
     assert!(!apart(None, Some((1920, 0))));
+}
+
+/// A desktop that hands them back to the screen each time must not be asked for ever.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_keys_are_asked_for_a_few_times_until_the_main_window_has_them() {
+    let rounds = super::wayland::Rounds(AtomicU32::new(0));
+    assert_eq!([(); 5].map(|()| rounds.another()), [true, true, true, false, false]);
+    rounds.start_over();
+    assert!(rounds.another());
 }

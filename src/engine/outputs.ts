@@ -152,7 +152,9 @@ async function placeUnpicked(screen: Screen) {
  * two displays match, rather than use whatever now sits at the saved index.
  * Settings saved before displays were kept have only the index, and use it.
  * With `confirm`, the backend waits until the window reports its display and
- * gives that as `on`. Without it, `on` is null and the reply comes at once.
+ * gives that as `on`. Without it, `on` is null and the reply comes at once. The
+ * backend is then asked how the read-back ended, so a room screen that opened
+ * over the operator's own display is said.
  * Resolves to where it went, or null when the window stays hidden: a hide
  * overtook it, or the room window didn't confirm it put up Program.
  */
@@ -200,6 +202,7 @@ async function show(screen: Screen, display?: Display, confirm = false): Promise
       unconfirmed:
         confirm && !!placed?.display && !(placed.on && sameDisplay(placed.on, placed.display)),
     })
+    if (placed?.checking) askLater(screen, changes[screen], PENDING_ASKS)
   }
   return placed ?? null
 }
@@ -334,6 +337,10 @@ function refresh() {
   for (const screen of ["live", "stage"] as const) ask(screen, changes[screen], PENDING_ASKS)
 }
 
+function askLater(screen: Screen, asked: number, left: number) {
+  setTimeout(() => ask(screen, asked, left), PENDING_WAIT_MS)
+}
+
 function ask(screen: Screen, asked: number, left: number) {
   void invoke<boolean>(commands[screen].isOpen)
     .then(async (open) => {
@@ -346,13 +353,11 @@ function ask(screen: Screen, asked: number, left: number) {
         chosen: shown.chosen,
         unconfirmed: shown.checked && !(shown.on && sameDisplay(shown.on, shown.display)),
       })
-      if (shown.pending && left > 1) {
-        setTimeout(() => ask(screen, asked, left - 1), PENDING_WAIT_MS)
-      }
+      if (shown.pending && left > 1) askLater(screen, asked, left - 1)
     })
     .catch((e: unknown) => {
       if (asked !== changes[screen]) return
-      if (left > 1) setTimeout(() => ask(screen, asked, left - 1), PENDING_WAIT_MS)
+      if (left > 1) askLater(screen, asked, left - 1)
       else console.error(`[outputs] could not ask whether ${screen} is open`, e)
     })
 }
