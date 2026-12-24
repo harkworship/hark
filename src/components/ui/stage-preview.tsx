@@ -10,7 +10,7 @@ import type { BroadcastTheme, VerseRenderData, MediaItem, Slide, CountdownState 
 import type { TransitionSpec } from "@/types/transition"
 import { mediaStyle } from "@/lib/media-frame"
 import { loopFromOut, loopFromStart, nativeLoop, reachedOut, seekToStart } from "@/lib/media-trim"
-import { playable } from "@/lib/playable"
+import { pause, playable } from "@/lib/playable"
 import { useVideoSync } from "@/hooks/use-video-sync"
 import { buildStartDelaySeconds } from "@/lib/transition"
 import { adaptThemeToScreen, fitScreen, type ScreenSize } from "@/lib/screen-geometry"
@@ -291,7 +291,7 @@ function PreviewVideo({ media }: { media: MediaItem }) {
     const v = videoRef.current
     if (!v || !reachedOut(v, media)) return
     if (media.loop) loopFromOut(v, media)
-    else v.pause()
+    else pause(v)
   }
 
   return (

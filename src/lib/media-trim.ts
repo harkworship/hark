@@ -1,4 +1,4 @@
-import { goTo, keepMoving, nativeLoopWorks, placeAt, playFrom } from "@/lib/playable"
+import { goTo, nativeLoopWorks, pause, placeAt, play, playFrom } from "@/lib/playable"
 import type { MediaItem } from "@/types"
 
 /**
@@ -25,13 +25,7 @@ export function nativeLoop(media: MediaItem): boolean {
 /** Seek to the in-point if playback is before it (e.g. on metadata load). */
 export function seekToStart(v: HTMLVideoElement, media: MediaItem): void {
   const start = trimStart(media)
-  if (start > 0 && v.currentTime < start - 0.05) {
-    try {
-      v.currentTime = start
-    } catch {
-      /* metadata not ready yet */
-    }
-  }
+  if (start > 0 && v.currentTime < start - 0.05) goTo(v, start)
 }
 
 /**
@@ -72,8 +66,7 @@ export function loopFromStart(v: HTMLVideoElement, media: MediaItem): boolean {
 
 /** Wrap a looping clip at its out-point. A paused one goes back too, and stays paused. */
 export function loopFromOut(v: HTMLVideoElement, media: MediaItem): void {
-  v.currentTime = trimStart(media)
-  keepMoving(v)
+  goTo(v, trimStart(media))
 }
 
 /** True once playback has reached the out-point. */
@@ -122,11 +115,11 @@ export function syncVideo(
   const restart = media.restartToken !== prev.restartToken && media.restartToken !== undefined
   const seek = media.seekToken !== prev.seekToken && media.seekToken !== undefined
   if (first || media.paused !== prev.paused) {
-    if (media.paused) v.pause()
+    if (media.paused) pause(v)
     // A player at its end or out-point stays on its last frame unless a seek
     // or restart moves it. `play()` there would start it again from 0 or play
     // trimmed footage. A looping clip goes back to its trim start.
-    else if (!atEnd(v, media) || restart || seek) void v.play().catch(() => {})
+    else if (!atEnd(v, media) || restart || seek) play(v)
     else if (media.loop) playFrom(v, trimStart(media))
   }
   if (restart) {

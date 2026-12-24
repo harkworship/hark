@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 const { handlers, emitted } = vi.hoisted(() => ({
   handlers: new Map<string, (e: { payload: unknown }) => void>(),
@@ -620,6 +620,9 @@ describe("live output media", () => {
 })
 
 it("says the service is starting when a countdown with no end message runs out", async () => {
+  // The clock stands still, or a slow computer reads 0:59.
+  vi.setSystemTime(Date.now())
+  onTestFinished(() => void vi.useRealTimers())
   const countdown = { endsAtEpochMs: Date.now() + 60_000, message: "Welcome", onZero: "message" }
   await push({ countdown })
   expect(host.textContent).toContain("Welcome")

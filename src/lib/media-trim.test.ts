@@ -192,12 +192,12 @@ describe("a looping player that never starts again", () => {
     vi.unstubAllGlobals()
   })
 
-  /** A player at its end, or playing past its out-point. */
+  /** A player that stopped at its end. */
   const player = () => {
     const v = {
       currentTime: 10,
       isConnected: true,
-      paused: false,
+      paused: true,
       play: vi.fn(() => Promise.resolve(void (v.paused = false))),
       pause: vi.fn(() => void (v.paused = true)),
     }
@@ -256,10 +256,12 @@ describe("a looping player that never starts again", () => {
   })
 
   it("is freed at an out-point too", () => {
-    const v = player()
+    const v = Object.assign(player(), { paused: false })
     loopFromOut(el(v), trimmed)
     expect(v.currentTime).toBe(2)
-    expect(v.play).not.toHaveBeenCalled()
+    expect(v.paused).toBe(false)
+    v.pause.mockClear()
+    v.play.mockClear()
     stands(1)
     expect(v.pause).toHaveBeenCalledTimes(1)
     expect(v.play).toHaveBeenCalledTimes(1)
@@ -277,6 +279,7 @@ describe("a looping player that never starts again", () => {
   it("is not touched when it plays on, however short the loop", () => {
     const v = player()
     for (let i = 0; i < 20; i++) {
+      v.paused = true
       loopFromStart(el(v), loop)
       plays(v, 0.5)
     }

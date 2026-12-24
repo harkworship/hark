@@ -40,7 +40,7 @@ import { LayeredTransition, BlackFrame } from "@/components/broadcast/transition
 import { verseFrames } from "@/components/broadcast/verse-frames"
 import { useNdiCapture } from "@/hooks/use-ndi-capture"
 import { NDI_OUTPUT_IDS } from "@/lib/ndi-status"
-import { goTo, keepMoving, playable, playFrom } from "@/lib/playable"
+import { goTo, keepMoving, pause, play, playable, playFrom } from "@/lib/playable"
 
 interface LivePayload {
   theme: BroadcastTheme
@@ -411,8 +411,7 @@ function OutputMedia({ media, take, rev = 0 }: { media: MediaItem; take?: number
     // A clip that held its last frame paused itself there. A seek back plays
     // it again unless the operator paused it.
     if (seeked && !media.paused && v.paused) {
-      void v.play().catch(() => {})
-      keepMoving(v)
+      play(v)
     }
     // Resumed at its end or out-point, the player stays there with nothing
     // left to play, so this is its end. A seek or restart moves it, though
@@ -433,8 +432,8 @@ function OutputMedia({ media, take, rev = 0 }: { media: MediaItem; take?: number
     if (!v || !reachedOut(v, media)) return
     if (media.loop) return loopFromOut(v, media)
     const playing = !v.paused
-    v.pause()
-    if (media.outPoint != null && v.currentTime > media.outPoint) v.currentTime = media.outPoint
+    pause(v)
+    if (media.outPoint != null && v.currentTime > media.outPoint) goTo(v, media.outPoint)
     if (playing) tellEnded(media.id, take, syncedRev.current)
   }
 

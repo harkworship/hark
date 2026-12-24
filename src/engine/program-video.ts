@@ -22,7 +22,7 @@ import { MEDIA_ENDED, MEDIA_STARTED, type MediaEnded, type MediaStarted } from "
 import { programEnded, setProgramEnded, setProgress } from "./program-progress"
 import { all, on } from "./tauri"
 import { mediaStyle } from "@/lib/media-frame"
-import { goTo, keepMoving, playable } from "@/lib/playable"
+import { goTo, keepMoving, pause, play, playable } from "@/lib/playable"
 import type { MediaItem } from "@/types"
 import type { TransitionSpec } from "@/types/transition"
 
@@ -139,7 +139,7 @@ function onOutputStarted({ id, take, rev, at }: MediaStarted) {
   if (rev !== currentMediaRev()) return
   if (!video || !media || Math.abs(video.currentTime - at) <= DRIFT_SECONDS) return
   goTo(video, at)
-  if (!media.paused) void video.play().catch(() => {})
+  if (!media.paused) play(video)
 }
 
 /**
@@ -204,7 +204,7 @@ function onTimeUpdate() {
   if (reachedOut(v, media)) {
     if (media.loop) loopFromOut(v, media)
     else {
-      v.pause()
+      pause(v)
       reachEnd()
     }
   }
@@ -245,8 +245,7 @@ function onSeeking() {
   goesOn()
   endEnding()
   if (video?.paused && media && !media.paused && hold === null) {
-    void video.play().catch(() => {})
-    keepMoving(video)
+    play(video)
   }
 }
 
@@ -258,7 +257,7 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
     endEnding()
     goesOn()
     if (media) {
-      v.pause()
+      pause(v)
       v.removeAttribute("src")
       v.load()
     }
@@ -303,7 +302,7 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
     // and the output plays on. Play on with it.
     if (ending !== null) {
       endEnding()
-      if (!next.paused && hold === null) void v.play().catch(() => {})
+      if (!next.paused && hold === null) play(v)
     }
   }
   if (next.paused || next.loop) endEnding()
