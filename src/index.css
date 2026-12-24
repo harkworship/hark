@@ -772,33 +772,27 @@
   }
 }
 
-/* The Slides strip fades the side that has more tiles to scroll to, far
-   enough that the count over it covers no text the operator can read. The
-   strip sets the two lengths. It scrolls sideways, or down when it wraps. */
-[data-slot="slide-strip"] {
-  --fade-before: 0px;
-  --fade-after: 0px;
-  mask-image: linear-gradient(
-    to right,
-    transparent,
-    #000 var(--fade-before),
-    #000 calc(100% - var(--fade-after)),
-    transparent
-  );
-}
-[data-slot="slide-strip"][data-more-before] {
-  --fade-before: 4rem;
-}
-[data-slot="slide-strip"][data-more-after] {
-  --fade-after: 4rem;
-}
-@container slides (min-height: 304px) {
-  [data-slot="slide-strip"] {
+/* A scrolling box fades the ends that hide more, instead of slicing a row off
+   flat. src/lib/fade-edges.ts marks them. A row brought into view stops clear
+   of the fade, which is shallow in a box little taller than one row. A list
+   that always stops with a whole row at the top sets --fade-top to 0. */
+@utility fade-edges {
+  --fade: clamp(0px, 100% - 34px, min(24px, 12%));
+  --fade-above: 0px;
+  --fade-below: 0px;
+  scroll-padding-block: var(--fade);
+  &[data-more-above] {
+    --fade-above: var(--fade-top, var(--fade));
+  }
+  &[data-more-below] {
+    --fade-below: var(--fade);
+  }
+  &:is([data-more-above], [data-more-below]) {
     mask-image: linear-gradient(
       to bottom,
       transparent,
-      #000 var(--fade-before),
-      #000 calc(100% - var(--fade-after)),
+      #000 var(--fade-above),
+      #000 calc(100% - var(--fade-below)),
       transparent
     );
   }

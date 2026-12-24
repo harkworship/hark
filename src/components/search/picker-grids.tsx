@@ -1,6 +1,7 @@
 import { Suspense, use, useDeferredValue } from "react"
 import { ChevronLeftIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { fadeEdges } from "@/lib/fade-edges"
 import { cn } from "@/lib/utils"
 import { chapterOf, retryChapter, useChapterFailed } from "@/search/data"
 import { bookLabel, rangeLabel, type PickerStep } from "@/lib/bible-reference"
@@ -304,34 +305,34 @@ export function VersesGrid({
         ))}
       </div>
       <div className={previewDock}>
-        <article
-          aria-label="Verse preview"
-          className="max-h-56 overflow-y-auto rounded-card bg-inset px-5 py-4"
-        >
-          <p className="pb-2 text-compact text-text-2">
-            <span className="font-display text-[22px] font-semibold text-text">
-              {pickName ?? name}
-            </span>{" "}
-            {abbreviation}
-          </p>
-          <div
-            className={cn(
-              "flex flex-col gap-2 text-[16px] leading-relaxed",
-              picked.length > 0 ? "text-text" : "text-text-2",
-            )}
-          >
-            {shown.map((v) => (
-              <p key={v.verse}>
-                <span className="pr-1.5 tabular-nums">{v.verse}</span>
-                {v.text}
-              </p>
-            ))}
-            {next && (
-              <p className="text-text-3">
-                <span className="pr-1.5 tabular-nums">{next.verse}</span>
-                {next.text}
-              </p>
-            )}
+        {/* The words scroll inside the padding, so none sit on the rounded edge. */}
+        <article aria-label="Verse preview" className="rounded-card bg-inset py-4">
+          <div ref={fadeEdges} className="max-h-48 fade-edges overflow-y-auto px-5">
+            <p className="pb-2 text-compact text-text-2">
+              <span className="font-display text-[22px] font-semibold text-text">
+                {pickName ?? name}
+              </span>{" "}
+              {abbreviation}
+            </p>
+            <div
+              className={cn(
+                "flex flex-col gap-2 text-[16px] leading-relaxed",
+                picked.length > 0 ? "text-text" : "text-text-2",
+              )}
+            >
+              {shown.map((v) => (
+                <p key={v.verse}>
+                  <span className="pr-1.5 tabular-nums">{v.verse}</span>
+                  {v.text}
+                </p>
+              ))}
+              {next && (
+                <p className="text-text-3">
+                  <span className="pr-1.5 tabular-nums">{next.verse}</span>
+                  {next.text}
+                </p>
+              )}
+            </div>
           </div>
         </article>
       </div>
