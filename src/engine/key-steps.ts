@@ -7,6 +7,7 @@
  */
 import type { ActionId } from "@/lib/hotkeys"
 import { actionFor } from "@/lib/hotkeys-live"
+import { waited } from "@/lib/pressed-at"
 import { sendTogether } from "@/stores/broadcast/output"
 import { scheduleActions } from "@/stores/schedule-store"
 
@@ -110,10 +111,11 @@ export function stepOnKey(action: ActionId, e: KeyboardEvent): boolean {
   const step = STEPS[action]
   if (!step) return false
   e.preventDefault()
-  // A held key steps as fast as Hark draws and no faster, so letting go stops it.
-  if (e.repeat && (drawing || pile.length > 0)) return true
-  const late = performance.now() - e.timeStamp
-  if (!e.repeat && late > LATE_MS) {
+  const late = waited(e)
+  // A held key steps as fast as Hark draws and no faster, and never for a
+  // repeat that waited in a queue, so letting go stops it.
+  if (e.repeat && (drawing || pile.length > 0 || late > LATE_MS)) return true
+  if (late > LATE_MS) {
     pileUp(step, late)
     return true
   }

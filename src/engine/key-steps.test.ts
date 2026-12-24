@@ -206,6 +206,26 @@ describe("a held arrow", () => {
     expect(onScreen()).toBe("s2")
   })
 
+  // They come one for each frame WebKit draws, long after the key came up.
+  it("does not run on through repeats that waited in a queue", () => {
+    down()
+    for (const ago of [1200, 1100, 1000, 900, 800]) {
+      vi.advanceTimersByTime(34)
+      held(ago)
+    }
+    expect(onScreen()).toBe("s2")
+    vi.advanceTimersByTime(34)
+    held(20)
+    expect(onScreen()).toBe("s3")
+  })
+
+  it("still steps where the webview gives presses a clock Hark can't read", () => {
+    down(1e9)
+    vi.advanceTimersByTime(100)
+    held(1e9)
+    expect(onScreen()).toBe("s3")
+  })
+
   it("still steps while the window is not being drawn", () => {
     vi.stubGlobal("requestAnimationFrame", () => 0)
     down()
