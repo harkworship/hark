@@ -13,6 +13,7 @@ import {
 import { liveText, patchSelected } from "../actions"
 import { KEY } from "../../keys"
 import { useStudioUi, studioUi } from "../studio-ui"
+import { toggleTextStyle } from "../text-style"
 import { FloatingBar, BarDivider, ToolButton, StudioPopover, Chip } from "../../shell"
 import { Stepper, SliderRow } from "../../fields"
 import { FontPicker } from "./font-picker"
@@ -38,18 +39,6 @@ const textOnly =
   (fn: (e: TextElement) => Partial<TextElement>) =>
   (e: SlideElement): Partial<SlideElement> | null =>
     e.type === "text" ? fn(e) : null
-
-/** Bold, italic or underline. Inside a text box they style the typed selection. */
-function toggleInline(kind: "bold" | "italic" | "underline", el: TextElement) {
-  if (liveText.current) {
-    liveText.current.exec(kind)
-    return
-  }
-  if (kind === "bold")
-    patchSelected(textOnly(() => ({ fontWeight: el.fontWeight >= 600 ? 400 : 700 })))
-  else if (kind === "italic") patchSelected(textOnly(() => ({ italic: !el.italic })))
-  else patchSelected(textOnly(() => ({ underline: !el.underline })))
-}
 
 export function TextBar({ el, editing }: { el: TextElement; editing: boolean }) {
   const inline = useStudioUi((s) => s.inline)
@@ -98,21 +87,21 @@ export function TextBar({ el, editing }: { el: TextElement; editing: boolean }) 
         tip={`Bold  ${KEY.bold}`}
         icon={BoldIcon}
         pressed={on.bold}
-        onClick={() => toggleInline("bold", el)}
+        onClick={() => toggleTextStyle("bold", el)}
       />
       <ToolButton
         label="Italic"
         tip={`Italic  ${KEY.italic}`}
         icon={ItalicIcon}
         pressed={on.italic}
-        onClick={() => toggleInline("italic", el)}
+        onClick={() => toggleTextStyle("italic", el)}
       />
       <ToolButton
         label="Underline"
         tip={`Underline  ${KEY.underline}`}
         icon={UnderlineIcon}
         pressed={on.underline}
-        onClick={() => toggleInline("underline", el)}
+        onClick={() => toggleTextStyle("underline", el)}
       />
       <ParagraphPopover el={el} />
       <Tail panels={[EFFECTS]} />

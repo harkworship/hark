@@ -10,6 +10,7 @@ import { usePresentationStore } from "@/stores/presentation-store"
 import { beforeTyping, currentElements, liveText, redo, stopEditing, undo } from "./actions"
 import type { LiveText, RunCss } from "./actions"
 import { studioUi } from "./studio-ui"
+import { textStyleKey } from "./text-style"
 import {
   boxDrawsUnderline,
   caretAt,
@@ -474,6 +475,16 @@ function takeTyping(box: OpenBox): () => void {
     saver.save()
   }
   const keyDown = (e: KeyboardEvent) => {
+    // The browser's own Ctrl+B tells the toolbar nothing, and WebKit on Linux
+    // has no Ctrl+U, so the keys do what the buttons do.
+    const style = textStyleKey(e)
+    if (style) {
+      e.preventDefault()
+      if (e.repeat) return
+      selection.remember()
+      liveText.current?.exec(style)
+      return
+    }
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return
     const z = isLetterKey(e, "z")
     const y = isLetterKey(e, "y")

@@ -7,6 +7,7 @@ import { canvasCommand } from "../keys"
 import { act, currentElements, runCanvasCommand } from "./actions"
 import { focusStops, withGroups } from "./ops"
 import { studioUi } from "./studio-ui"
+import { textStyleKey, toggleTextStyle } from "./text-style"
 
 /** What the canvas shows: its items in stacking order, and the ones picked. */
 type Shown = { elements: SlideElement[]; selectedIds: string[]; single: SlideElement | null }
@@ -16,6 +17,13 @@ export function onCanvasKey(e: ReactKeyboardEvent, { elements, selectedIds, sing
   const ui = studioUi.get()
   if (ui.crop) {
     handleCropKey(e)
+    return
+  }
+  const style = textStyleKey(e)
+  if (style && single?.type === "text" && !single.locked && !ui.templatePreview) {
+    e.preventDefault()
+    e.stopPropagation()
+    if (!e.repeat) toggleTextStyle(style, single)
     return
   }
   const cmd = canvasCommand(e)

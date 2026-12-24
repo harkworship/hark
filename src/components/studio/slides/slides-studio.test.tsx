@@ -3902,6 +3902,67 @@ describe("SlidesStudio", () => {
       })
     })
 
+    describe("the keys for bold, italic and underline", () => {
+      const pressed = (name: string) => get("button", name).getAttribute("aria-pressed")
+
+      it.each([
+        ["Bold", "b"],
+        ["Italic", "i"],
+        ["Underline", "u"],
+      ])("%s follows its key while typing", (name, letter) => {
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        // As WebKit has it: Ctrl+B and Ctrl+I restyle the words and Ctrl+U does nothing.
+        const on = new Set<string>()
+        const toggle = (cmd: string) => on.delete(cmd) || !!on.add(cmd)
+        const exec = vi.spyOn(document, "execCommand").mockImplementation(toggle)
+        const state = vi
+          .spyOn(document, "queryCommandState")
+          .mockImplementation((cmd) => on.has(cmd) || !!box.querySelector(`[style*=${cmd}]`))
+        const press = () => {
+          const ev = new KeyboardEvent("keydown", {
+            key: letter,
+            ctrlKey: true,
+            bubbles: true,
+            cancelable: true,
+          })
+          act(() => void box.dispatchEvent(ev))
+          if (ev.defaultPrevented || letter === "u") return
+          toggle(name.toLowerCase())
+          act(() => void box.dispatchEvent(new Event("input", { bubbles: true })))
+        }
+        try {
+          selectFrom([textNodes(box)[0], 0], [textNodes(box)[0], 5])
+          expect(pressed(name)).toBe("false")
+          press()
+          expect(pressed(name)).toBe("true")
+          press()
+          expect(pressed(name)).toBe("false")
+        } finally {
+          exec.mockRestore()
+          state.mockRestore()
+        }
+      })
+
+      it("do for a picked box what the buttons say they do", () => {
+        const c = focusCanvas()
+        act(() => ps().updateElement(text().id, { fontWeight: 400 }, false))
+        act(() => ps().setSelection([text().id]))
+        for (const [name, letter] of [
+          ["Bold", "b"],
+          ["Italic", "i"],
+          ["Underline", "u"],
+        ]) {
+          key(c, letter!, { ctrlKey: true })
+          expect(pressed(name!)).toBe("true")
+        }
+        expect(text()).toMatchObject({ fontWeight: 700, italic: true, underline: true })
+        expect(ps().past).toHaveLength(3)
+        act(() => ps().commitElements((list) => toggleLockEls(list, [text().id])))
+        key(c, "b", { ctrlKey: true })
+        expect(text().fontWeight).toBe(700)
+      })
+    })
+
     describe("underline in a box that draws it", () => {
       it("undoes a selection's underline change apart from the typing before it", () => {
         act(() => ps().updateElement(text().id, { underline: true }, false))
