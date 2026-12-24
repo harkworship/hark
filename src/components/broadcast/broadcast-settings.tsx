@@ -2,7 +2,13 @@ import { useState, type KeyboardEvent, type RefCallback } from "react"
 import { outputs } from "@/engine"
 import { identifyScreens, useIdentify } from "@/engine/identify"
 import { mainSwitch, useMainSwitch } from "@/engine/main-switch"
-import { SCREEN_NAMES, screenSummary, useScreenRows, type ScreenRow } from "@/engine/screen-status"
+import {
+  SCREEN_NAMES,
+  lostStatus,
+  screenSummary,
+  useScreenRows,
+  type ScreenRow,
+} from "@/engine/screen-status"
 import { type Monitor } from "@tauri-apps/api/window"
 import {
   Dialog,
@@ -327,7 +333,11 @@ function ScreenPicture({ screen, displays }: { screen: ScreensTab; displays: Dis
   const stageOpen = useOutputStore((s) => s.stageOpen)
   const feed = useNdiFeeds((s) => s.audience)
   return screen === "main" ? (
-    <MainPreview open={outputOpen} size={displays.main.at?.size} waitingFor={displays.main.lost} />
+    <MainPreview
+      open={outputOpen}
+      size={displays.main.at?.size}
+      trouble={displays.main.lost && lostStatus(displays.main.lost, displays.main.why)}
+    />
   ) : screen === "stage" ? (
     <StagePicture open={stageOpen} size={displays.stage.at?.size} />
   ) : (

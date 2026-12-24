@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/select"
 import { comingUp, useStageStore } from "@/lib/stage-sync"
 import { currentOf } from "@/lib/stage-text"
+import type { LostWhy } from "@/engine/island"
 import { displayKey } from "@/engine/screen-watch"
 import { isOnAir, pickThemeForKind, programTheme } from "@/stores/broadcast-store"
 import { useBroadcastStore, usePreviewHolds, useScheduleStore } from "@/stores"
@@ -33,9 +34,17 @@ import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
 import { cn } from "@/lib/utils"
 import { displayLabel, useDisplayLabels } from "@/lib/display-labels"
 
-/** What a display is called in the picker. A lone display is this computer's. */
-function displayName(m: DisplayInfo, index: number, count: number): string {
-  return count === 1 ? "This computer" : displayLabel(m.name, `Display ${index + 1}`)
+/**
+ * What each display is called in the picker. A lone display is this computer's.
+ * Displays of one model can share a name, so those are numbered.
+ */
+function displayNames(list: DisplayInfo[]): string[] {
+  if (list.length === 1) return ["This computer"]
+  const names = list.map((m, i) => displayLabel(m.name, `Display ${i + 1}`))
+  return names.map((name, i) => {
+    const nth = names.slice(0, i + 1).filter((n) => n === name).length
+    return nth > 1 || names.includes(name, i + 1) ? `${name} ${nth}` : name
+  })
 }
 
 const LOOK_AGAIN = "__look-again"
@@ -44,7 +53,8 @@ const LOOK_AGAIN = "__look-again"
  * The Display field of a screen. Its list is the connected displays
  * and a "Look for screens again" row, which reads the list again and changes
  * no choice. `value` is the chosen display's key, or empty while it is lost or
- * not in the list, and `missing` names a display to show as not found.
+ * not in the list. `missing` names a display to show as not found, or as not
+ * confirmed when `why` says it may be there.
  */
 export function DisplayPicker({
   screen,
@@ -53,6 +63,7 @@ export function DisplayPicker({
   unread,
   value,
   missing,
+  why = "missing",
   onPick,
   onLookAgain,
 }: {
@@ -64,22 +75,24 @@ export function DisplayPicker({
   unread: boolean
   value: string
   missing: string | null
+  why?: LostWhy
   onPick: (key: string) => void
   onLookAgain: () => void
 }) {
   useDisplayLabels() // names the backend learns redraw the list
   const index = monitors.findIndex((m) => displayKey(m) === value)
+  const names = displayNames(monitors)
   const none = monitors.length === 0 && !looking
   const label = none
     ? unread
       ? "Couldn't read the displays"
       : "No monitors detected"
     : missing
-      ? `${missing} not found`
+      ? `${missing} not ${why === "missing" ? "found" : "confirmed"}`
       : looking
         ? "Looking for screens"
         : index >= 0
-          ? `${displayName(monitors[index]!, index, monitors.length)} · ${screenSize(monitors[index]!.size)}`
+          ? `${names[index]} · ${screenSize(monitors[index]!.size)}`
           : "Choose a display"
   const trouble = none || !!missing
   return (
@@ -97,7 +110,7 @@ export function DisplayPicker({
         {monitors.map((m, i) => (
           <SelectItem key={i} value={displayKey(m)} className="*:[span]:last:flex-1">
             <span className="flex w-full items-center justify-between gap-6">
-              <span title={m.name ?? undefined}>{displayName(m, i, monitors.length)}</span>
+              <span title={m.name ?? undefined}>{names[i]}</span>
               <span className="text-text-3 tabular-nums">{screenSize(m.size)}</span>
             </span>
           </SelectItem>
@@ -217,29 +230,29 @@ function ScreenFrame({
 export function MainPreview({
   open,
   size,
-  waitingFor = null,
+  trouble = null,
   thumb = false,
 }: {
   open: boolean
   size?: ScreenSize
-  /** The name of the lost display, while Main waits for it. */
-  waitingFor?: string | null
+  /** What to say about its display while that is lost. */
+  trouble?: string | null
   thumb?: boolean
 }) {
   const onAir = useOnAir()
-  const live = open && onAir && !waitingFor
+  const live = open && onAir && !trouble
   return (
     <Monitor
       live={live}
-      warn={!!waitingFor}
+      warn={!!trouble}
       tag={
         !thumb &&
         (live ? (
           <OnAirTag />
         ) : (
-          waitingFor && (
+          trouble && (
             <span className="inline-flex h-6 items-center rounded-full bg-warning px-2.5 text-sm font-semibold text-ink">
-              Waiting for {waitingFor}
+              {trouble}
             </span>
           )
         ))

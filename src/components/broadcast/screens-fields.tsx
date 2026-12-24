@@ -1,3 +1,4 @@
+import type { LostWhy } from "@/engine/island"
 import { displayKey } from "@/engine/screen-watch"
 import {
   Select,
@@ -31,6 +32,17 @@ import { useNdiFeeds } from "@/stores/ndi-store"
 import type { TransitionType } from "@/types/transition"
 import { type ScreensTab } from "@/stores/ui-store"
 
+/** What to do about a display Hark lost, by why it is lost. */
+function lostNote(why: LostWhy, what: string) {
+  if (why === "unconfirmed") {
+    return `It's connected, but Hark couldn't confirm the ${what} is showing on it. Pick it again here to try again.`
+  }
+  if (why === "unsure") {
+    return `One of two displays with this name went, and Hark can't tell which. Check both, then pick one here.`
+  }
+  return "Not found. Plug it back in, or pick another display here. Hark puts the picture back when it returns."
+}
+
 /** Which display a screen goes to, and what to do when it can't be found. */
 export function DisplayField({
   screen,
@@ -40,7 +52,7 @@ export function DisplayField({
   displays: Displays
 }) {
   const { monitors, looking, unread, lookAgain, pick } = displays
-  const { at, missing } = displays[screen]
+  const { at, missing, why = "missing" } = displays[screen]
   const fit = screen === "main" ? screenFitNote(at?.size) : null
   return (
     <div className="flex flex-col gap-2">
@@ -52,13 +64,13 @@ export function DisplayField({
         unread={unread}
         value={at ? displayKey(at) : ""}
         missing={missing}
+        why={why}
         onPick={(key) => pick(screen === "main" ? "live" : "stage", key)}
         onLookAgain={lookAgain}
       />
       {missing && (
         <p className="text-compact text-warning">
-          Not found. Plug it back in, or pick another display here. Hark puts the picture back when
-          it returns.
+          {lostNote(why, screen === "main" ? "projector" : "stage screen")}
         </p>
       )}
       {fit && <p className="text-compact text-text-2">{fit}</p>}

@@ -25,8 +25,10 @@ export function useDisplays() {
   // A lost display shows as not found, not as the display that took its
   // place in the list, so picking any display moves the screen there.
   const lost = useIsland((s) => s.screenLost)
-  const liveLost = lost?.screens.find((l) => l.screen === "live")?.name ?? null
-  const stageLost = lost?.screens.find((l) => l.screen === "stage")?.name ?? null
+  const live = lost?.screens.find((l) => l.screen === "live")
+  const stage = lost?.screens.find((l) => l.screen === "stage")
+  const liveLost = live?.name ?? null
+  const stageLost = stage?.name ?? null
 
   const scan = useRef(0)
   const fetchMonitors = useCallback(async () => {
@@ -115,11 +117,13 @@ export function useDisplays() {
       at: displayAt(monitor, monitorIndex, liveLost),
       missing: missing(monitor, liveLost),
       lost: liveLost,
+      why: live?.why,
     },
     stage: {
       at: displayAt(stageMonitor, stageMonitorIndex, stageLost),
       missing: missing(stageMonitor, stageLost),
       lost: stageLost,
+      why: stage?.why,
     },
   }
   return { attach, displays }

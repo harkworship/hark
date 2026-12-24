@@ -553,6 +553,22 @@ describe("the Set up screens window", () => {
     expect(useOutputStore.getState().monitorIndex).toBe(1)
   })
 
+  it("numbers displays of one name, so two projectors alike can be told apart", async () => {
+    const EPSONS = [display("Epson Projector", 1920), display("Epson Projector", 3840)]
+    monitors.list = [display("Built-in Display", 0), ...EPSONS]
+    useOutputStore.setState({ outputOpen: false, monitorIndex: 2, monitor: EPSONS[1] })
+    await openScreens()
+    expect(roomPicker().textContent).toContain("Epson Projector 2 · ")
+    await act(async () => {
+      roomPicker().focus()
+      roomPicker().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    })
+    const names = [...document.querySelectorAll('[role="option"] [title]')].map(
+      (o) => o.textContent,
+    )
+    expect(names).toEqual(["Built-in Display", "Epson Projector 1", "Epson Projector 2"])
+  })
+
   it("reads the displays again from Look for screens again, without changing the choice", async () => {
     useOutputStore.setState({ outputOpen: false, monitorIndex: 1 })
     await openScreens()
@@ -622,6 +638,22 @@ describe("the Set up screens window", () => {
     ])
     await openScreens()
     expect(document.body.textContent).toContain("Not found. Plug it back in")
+  })
+
+  it.each([
+    ["unconfirmed", "It's connected, but Hark couldn't confirm the projector is showing on it."],
+    ["unsure", "One of two displays with this name went"],
+  ] as const)("never calls a connected display unplugged (%s)", async (why, note) => {
+    island.setScreenLost([
+      { screen: "live", name: "Epson Projector", onScreen: null, kept: false, why },
+    ])
+    await openScreens()
+    const text = document.body.textContent
+    expect(roomPicker().textContent).toContain("Epson Projector not confirmed")
+    expect(text).toContain(note)
+    expect(text).toContain("Check Epson Projector")
+    expect(text).not.toContain("Plug it back in")
+    expect(text).not.toContain("Waiting for Epson Projector")
   })
 
   it("keeps the default themes and the transition", async () => {
