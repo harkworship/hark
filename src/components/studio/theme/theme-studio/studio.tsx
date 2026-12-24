@@ -39,6 +39,7 @@ import { StudioTopBar, StudioRail } from "../../shell"
 import { ThemeDrawer } from "../drawers"
 import { ThemeSidePanel } from "../panels"
 import { bs } from "../actions/edit"
+import { refocusIfLost } from "../focus"
 import { startStudio, onStudioKey } from "./session"
 import { Stage } from "./stage-area"
 
@@ -59,6 +60,16 @@ const SONG_TABS: RailTab<ThemeTab>[] = [
   { id: "brand", label: "Brand", icon: PaletteIcon },
   { id: "layers", label: "Layers", icon: LayersIcon },
 ]
+
+/**
+ * The keys come in from the button behind that opened the studio, then to the
+ * slide once it is measured. Left behind, they would work the hidden desk.
+ */
+function takeKeys(e: Event) {
+  e.preventDefault()
+  ;(e.currentTarget as HTMLElement).focus()
+  refocusIfLost()
+}
 
 /**
  * Move to another kind of theme. Scripture and Song open their default theme
@@ -211,8 +222,7 @@ export function ThemeStudio({
           data-studio-root
           aria-describedby={undefined}
           className="fixed inset-0 z-50 flex flex-col bg-canvas text-text outline-none"
-          // The session starts in the body's ref callback, so focus stays put.
-          onOpenAutoFocus={(e) => e.preventDefault()}
+          onOpenAutoFocus={takeKeys}
           onEscapeKeyDown={(e) => e.preventDefault()}
           onCloseAutoFocus={onCloseAutoFocus}
           onKeyDown={onStudioKey}

@@ -2136,6 +2136,19 @@ describe("Theme Studio", () => {
     })
   })
 
+  it("takes the keys from the button that opened it, so Enter can't reach the desk behind", async () => {
+    act(() => bs().setDesignerOpen(false))
+    const behind = document.createElement("button")
+    document.body.appendChild(behind)
+    act(() => behind.focus())
+    act(() => bs().setDesignerOpen(true))
+    const studio = document.querySelector("[data-studio-root]")!
+    expect(studio.contains(document.activeElement)).toBe(true)
+    await frames()
+    expect(document.activeElement).toBe(slide())
+    behind.remove()
+  })
+
   describe("where the keys go when their control closes", () => {
     /** Press a control the way a mouse or the keyboard does: it holds focus first. */
     async function press(el: HTMLElement) {
