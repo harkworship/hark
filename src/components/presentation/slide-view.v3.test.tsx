@@ -87,6 +87,23 @@ describe("SlideView with version 3 elements", () => {
     expect(loud.querySelectorAll("[data-audio-icon]").length).toBe(1)
   })
 
+  it("loops a slide's sound by hand on Linux, where native loop cuts its end off", () => {
+    vi.stubGlobal("__HARK_MEDIA__", "http://127.0.0.1:41234/tok")
+    try {
+      const slide = structuredClone(FIXTURE_DECK.slides[4]!)
+      for (const el of slide.elements) if (el.type === "audio") el.loop = true
+      const sound = draw(slide, { playAudio: true }).querySelector("audio")!
+      const play = vi.spyOn(sound, "play").mockResolvedValue()
+      expect(sound.loop).toBe(false)
+      Object.defineProperty(sound, "currentTime", { value: 12, writable: true })
+      act(() => void sound.dispatchEvent(new Event("ended")))
+      expect(sound.currentTime).toBe(0)
+      expect(play).toHaveBeenCalledOnce()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it("mirrors a picture fill that asks for it", () => {
     const shape = (id: string, flip: { flipX?: boolean; flipY?: boolean }) => ({
       ...{ id, x: 0, y: 0, w: 200, h: 100, rotation: 0, opacity: 1, zIndex: 1 },

@@ -71,10 +71,10 @@ async function readImage(): Promise<string | null> {
   }
   const mime = mimeMap[extension] ?? "image/png"
 
-  let binary = ""
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte)
-  }
-  const base64 = btoa(binary)
-  return `data:${mime};base64,${base64}`
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result as string)
+    reader.onerror = () => reject(reader.error ?? new Error("Hark couldn't read this file."))
+    reader.readAsDataURL(new Blob([bytes], { type: mime }))
+  })
 }

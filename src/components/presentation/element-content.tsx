@@ -2,7 +2,7 @@ import { memo, useContext } from "react"
 import type { AudioElement, SlideElement } from "@/types/presentation"
 import { frameRadius, imageCropStyle, imageFilter, vignetteBackground } from "@/lib/element-look"
 import { fileUrl, mediaUrl } from "@/lib/media-ref"
-import { playable } from "@/lib/playable"
+import { loopProps, playable } from "@/lib/playable"
 import { loadLater } from "@/components/load-later"
 import { ShapeView } from "./shape-view"
 import { PlaysAudio, videoProps, type SlideVideos } from "./slide-media"
@@ -19,7 +19,7 @@ function AudioView({ el }: { el: AudioElement }) {
     <>
       {/* A click-started sound stays silent for now, so it isn't loaded either. */}
       {play && src && el.autoplay && (
-        <audio src={playable(src)} autoPlay loop={el.loop ?? false} preload="auto" />
+        <audio src={playable(src)} autoPlay {...loopProps(el.loop)} preload="auto" />
       )}
       {el.visible && (
         <svg

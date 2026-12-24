@@ -49,7 +49,7 @@ Install CMake and libclang:
 
 ```bash
 brew install cmake                                # macOS
-sudo apt install cmake clang libclang-dev patchelf # Debian, Ubuntu (patchelf for AppImage)
+sudo apt install cmake clang libclang-dev libasound2-dev patchelf # Debian, Ubuntu (patchelf for AppImage)
 sudo pacman -S llvm clang cmake patchelf          # Arch (patchelf for AppImage)
 ```
 

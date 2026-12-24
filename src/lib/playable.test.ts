@@ -86,15 +86,15 @@ function sources(dir: string): string[] {
   })
 }
 
-describe("every video goes through playable", () => {
+describe("every video and sound goes through playable", () => {
   const root = join(__dirname, "..")
 
-  it("wraps the src of each <video> element", () => {
+  it("wraps the src of each <video> and <audio> element", () => {
     const missed: string[] = []
     let seen = 0
     for (const file of sources(root)) {
       const text = readFileSync(file, "utf8")
-      for (const m of text.matchAll(/<video\b[^]*?\bsrc=\{/g)) {
+      for (const m of text.matchAll(/<(?:video|audio)\b[^]*?\bsrc=\{/g)) {
         seen++
         const after = text.slice(m.index + m[0].length)
         if (!after.startsWith("playable(")) {
@@ -104,17 +104,17 @@ describe("every video goes through playable", () => {
     }
     expect(missed).toEqual([])
     // Guards the scan itself: if the pattern stops matching, this fails.
-    expect(seen).toBeGreaterThanOrEqual(9)
+    expect(seen).toBeGreaterThanOrEqual(10)
   })
 
-  it("never sets a bare native loop on a <video>", () => {
+  it("never sets a bare native loop on a <video> or <audio>", () => {
     // Native loop cuts clips short on Linux (see nativeLoopWorks), so each
     // loop goes through nativeLoop, useNativeLoop or loopProps.
     const missed: string[] = []
     let seen = 0
     for (const file of sources(root)) {
       const text = readFileSync(file, "utf8")
-      for (const m of text.matchAll(/<video\s[^]*?\/>/g)) {
+      for (const m of text.matchAll(/<(?:video|audio)\s[^]*?\/>/g)) {
         for (const l of m[0].matchAll(/(?<=\s)loop(?=[=\s/])[^\n]*/g)) {
           seen++
           if (!/^loop=\{(nativeLoop\(|useNativeLoop\})/.test(l[0])) {

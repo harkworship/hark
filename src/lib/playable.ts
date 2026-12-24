@@ -10,7 +10,7 @@ declare global {
 const ASSET = "asset://localhost/"
 
 /**
- * The URL a `<video>` should load. WebKitGTK on Linux can't play media from
+ * The URL a `<video>` or `<audio>` should load. WebKitGTK on Linux can't play media from
  * `asset:` (GStreamer has no handler for it), so there Hark serves media files
  * on loopback and this points the element at that server. Everywhere else it
  * returns `src` unchanged. Saved items keep their `asset:` URL, because the
@@ -25,7 +25,7 @@ export function playable(src: string | undefined): string | undefined {
 }
 
 /**
- * Whether a `<video>` may use the native `loop` attribute. WebKitGTK loops
+ * Whether a player may use the native `loop` attribute. WebKitGTK loops
  * with a GStreamer segment seek, and over HTTP that segment ends when the last
  * bytes arrive, a few seconds before the last frame shows. A clip from the
  * loopback server then lost its last seconds on every pass after the first.
@@ -41,7 +41,7 @@ const MOVE_MS = 1000
 const MOVE_TRIES = 5
 
 /** The next look at each player that was sent back. */
-const looks = new WeakMap<HTMLVideoElement, ReturnType<typeof setTimeout>>()
+const looks = new WeakMap<HTMLMediaElement, ReturnType<typeof setTimeout>>()
 
 /**
  * Free a player that says it plays but stands still. WebKitGTK does this
@@ -49,7 +49,7 @@ const looks = new WeakMap<HTMLVideoElement, ReturnType<typeof setTimeout>>()
  * and only a pause and a play gets it going. So look once a second until the
  * picture moves, a few times at most. A paused or removed player is let go.
  */
-export function keepMoving(v: HTMLVideoElement): void {
+export function keepMoving(v: HTMLMediaElement): void {
   clearTimeout(looks.get(v))
   if (v.paused) return
   let at = v.currentTime
@@ -70,19 +70,19 @@ export function keepMoving(v: HTMLVideoElement): void {
 }
 
 /** Send a player that reached its end back to `start` and play it from there. */
-export function playFrom(v: HTMLVideoElement, start: number): void {
+export function playFrom(v: HTMLMediaElement, start: number): void {
   v.currentTime = start
   void v.play().catch(() => {})
   keepMoving(v)
 }
 
-/** Start a video that reached its end again from the top. */
-const replay = (e: SyntheticEvent<HTMLVideoElement>) => playFrom(e.currentTarget, 0)
+/** Start a video or sound that reached its end again from the top. */
+const replay = (e: SyntheticEvent<HTMLMediaElement>) => playFrom(e.currentTarget, 0)
 
-/** The `loop` props for a video background that loops the whole file and has no end behavior of its own. */
+/** The `loop` props for a video or sound that loops the whole file and has no end behavior of its own. */
 export function loopProps(loop: boolean | undefined): {
   loop: boolean
-  onEnded?: (e: SyntheticEvent<HTMLVideoElement>) => void
+  onEnded?: (e: SyntheticEvent<HTMLMediaElement>) => void
 } {
   if (!loop || nativeLoopWorks()) return { loop: !!loop }
   return { loop: false, onEnded: replay }
