@@ -722,6 +722,52 @@ describe("reading mode in hands-off mode", () => {
       expect(onAir()).toBe("John 3:16")
     })
 
+    it("offers a verse on its card while a song is on screen", () => {
+      useScheduleStore.getState().addSong(hymn)
+      scheduleActions.selectItem(useScheduleStore.getState().items[0].id)
+      scheduleActions.commitLive()
+      const song = onAir()
+      expect(useScheduleStore.getState().liveItem?.kind).toBe("song")
+
+      handleReadingAdvance(advance(18))
+      wait(5000)
+      expect(onAir()).toBe(song)
+      expect(heardTitles()).toEqual(["John 3:18"])
+    })
+
+    it("airs a verse of a passage named while the song was still up", async () => {
+      const show = () => {
+        scheduleActions.selectItem(useScheduleStore.getState().items[0].id)
+        scheduleActions.commitLive()
+        wait(5000)
+      }
+      useScheduleStore.getState().addSong(hymn)
+      show()
+      const song = onAir()
+      // "Turn to John 3" only opens a card, and the reading starts from there.
+      const named = handleDetections([{ ...detection(1), is_chapter_only: true }])
+      pending.get(1)!(verse(1))
+      await named
+      expect(onAir()).toBe(song)
+      handleReadingAdvance(advance(18))
+      expect(onAir()).toBe("John 3:18")
+
+      // The same song again, after the reading: its verses are its own.
+      show()
+      handleReadingAdvance(advance(19))
+      wait(5000)
+      expect(onAir()).toBe(song)
+    })
+
+    it("does not air the held verse over a song the operator showed", () => {
+      useScheduleStore.getState().addSong(hymn)
+      scheduleActions.selectItem(useScheduleStore.getState().items[0].id)
+      scheduleActions.commitLive()
+      const song = onAir()
+      wait(5000)
+      expect(onAir()).toBe(song)
+    })
+
     it("does not air the held verse after the screens were blanked and restored", () => {
       useBroadcastStore.getState().toggleBlack()
       useBroadcastStore.getState().toggleBlack()

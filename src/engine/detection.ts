@@ -167,6 +167,18 @@ function onAirAlready(verses: Place[], chapterOnly: boolean): boolean {
   return !!slide?.segments.some((s) => s.verseNumber === verses[0]?.verse)
 }
 
+/** What On screen held when a passage was last named, until a verse read from it goes on screen. */
+let namedOver: string | undefined
+
+/**
+ * A song went on screen after the passage being read was named, so a verse
+ * called now is more likely the song's: "Verse two, everybody."
+ */
+function songSinceNamed(): boolean {
+  const live = onAir()
+  return live?.kind === "song" && live.id !== namedOver
+}
+
 function songOnAir(d: SongDetectionResult): boolean {
   const live = onAir()
   return (
@@ -288,6 +300,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
   if (practicing()) return
   const direct = detections.filter(isStageable)
   const batch = direct.length > 0 ? ++heard : heard
+  if (direct.length > 0) namedOver = useScheduleStore.getState().liveItem?.id
   const session = transcription.session()
   const rev = currentProgramRevision()
   const groups = byChapter(direct)
@@ -567,9 +580,10 @@ function holdTake(ms: number, take: () => void): void {
 }
 
 /**
- * Reading mode moved to the next verse. Without hands-off mode, or while Blank
- * holds the screen, it goes to the heard card like any other hit, so it never
- * replaces what the operator cued in Preview. Hands-off mode follows it in the
+ * Reading mode moved to the next verse. Without hands-off mode, while Blank
+ * holds the screen, or over a song shown since the passage was named, it goes
+ * to the heard card like any other hit, so it never replaces what the operator
+ * cued in Preview. Hands-off mode follows it in the
  * Bible panel and takes it live under the same cooldown as any other hit, so a
  * quick run of verses does not flicker the screen. A verse read inside the
  * cooldown goes live when it ends, unless something newer was heard, anything
@@ -594,7 +608,7 @@ export function handleReadingAdvance(advance: ReadingAdvance): void {
   // Inside the passage on screen: the operator can page to it, so no card.
   // Hands-off mode steps the passage to it instead of replacing it.
   if (followLivePassage(verse, mayTake())) return
-  if (!mayTake()) {
+  if (!mayTake() || songSinceNamed()) {
     const title = `${advance.book_name} ${advance.chapter}:${advance.verse}`
     offerHeard(
       { verses: [verse], title, chapterOnly: false, confidence: 1, autoQueued: true },
@@ -604,6 +618,7 @@ export function handleReadingAdvance(advance: ReadingAdvance): void {
     return
   }
   if (autoTakes(true, currentProgramRevision())) {
+    namedOver = undefined
     bibleActions.showVerse(verse)
     return
   }
@@ -616,6 +631,7 @@ export function handleReadingAdvance(advance: ReadingAdvance): void {
       useBibleStore.getState().selectedVerse === verse
     if (!unchanged || !mayTake()) return
     lastAutoTake = Date.now()
+    namedOver = undefined
     scheduleActions.commitLive()
   })
 }
