@@ -607,3 +607,12 @@ fn a_show_that_can_not_be_read_shows_nothing() {
     let shown = hark.ask("show_live_output", json!({ "display": { "name": "Epson" } }));
     assert!(shown.is_err(), "{shown:?}");
 }
+
+#[test]
+fn only_a_screen_apart_from_the_operators_display_gives_the_keys_back() {
+    assert!(apart(Some((0, 0)), Some((1920, 0))));
+    assert!(!apart(Some((0, 0)), Some((0, 0))));
+    // One that can't be told may cover the operator's display, and Esc must hide it there.
+    assert!(!apart(Some((0, 0)), None));
+    assert!(!apart(None, Some((1920, 0))));
+}

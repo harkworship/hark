@@ -144,21 +144,44 @@ fn share_refusal(label: &str, displays: usize) -> &'static str {
     }
 }
 
+/// Where a display is, which no two that are on share.
+fn place(monitor: Option<&Monitor>) -> Option<(i32, i32)> {
+    monitor.map(|m| (m.position().x, m.position().y))
+}
+
+/// Whether a screen is on a display apart from the operator's. When it can't
+/// be told, the screen may cover the operator's display.
+fn apart(desk: Option<(i32, i32)>, screen: Option<(i32, i32)>) -> bool {
+    desk.is_some() && screen.is_some() && desk != screen
+}
+
+/// Give the keys back when a click or Alt+Tab lands on a screen window on a
+/// display of its own. There the operator's next Esc would turn the room's
+/// screen off, and no other key would do anything.
+fn hand_back_focus<R: Runtime>(screen: &tauri::Window<R>) {
+    let Some(main) = screen.app_handle().get_webview_window(MAIN_LABEL) else {
+        return;
+    };
+    if main.is_minimized().unwrap_or(true) {
+        return;
+    }
+    let desk = main.current_monitor().ok().flatten();
+    let on = screen.current_monitor().ok().flatten();
+    if apart(place(desk.as_ref()), place(on.as_ref())) {
+        let _ = main.set_focus();
+    }
+}
+
 /// Give focus to the window that needs the keys once a screen is shown.
 /// Operator keys live in the main window, so a screen on its own display hands
 /// focus straight back. One covering the operator's display keeps it, so Esc
 /// can hide it.
 fn settle_focus<R: Runtime>(app: &AppHandle<R>, win: &WebviewWindow<R>, monitor: Option<&Monitor>) {
     let main = app.get_webview_window(MAIN_LABEL);
-    let shares_display = match (&main, monitor) {
-        (Some(main), Some(m)) => main
-            .current_monitor()
-            .ok()
-            .flatten()
-            .is_some_and(|cur| cur.position() == m.position()),
-        _ => true,
-    };
-    if shares_display {
+    let desk = main
+        .as_ref()
+        .and_then(|main| main.current_monitor().ok().flatten());
+    if !apart(place(desk.as_ref()), place(monitor)) {
         let _ = win.set_focus();
         return;
     }
@@ -387,12 +410,15 @@ fn hide_screen<R: Runtime>(app: &AppHandle<R>, label: &str) -> Result<(), String
 /// Keep the screen windows alive when the OS asks to close them (Alt+F4, the
 /// window menu). A destroyed window cannot be shown again, so hide it instead.
 /// Closing the main window quits Hark, so hidden screens and the microphone
-/// never outlive the operator's window.
+/// never outlive the operator's window. The keys stay with the main window.
 pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &tauri::WindowEvent) {
     match event {
         tauri::WindowEvent::CloseRequested { api, .. } if screen_name(window.label()).is_some() => {
             api.prevent_close();
             let _ = hide_screen(window.app_handle(), window.label());
+        }
+        tauri::WindowEvent::Focused(true) if screen_name(window.label()).is_some() => {
+            hand_back_focus(window);
         }
         tauri::WindowEvent::CloseRequested { .. } if window.label() == MAIN_LABEL => {
             crate::quit::close_asked(window.app_handle());
