@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, type ReactNode } from "react"
 import { AnimatePresence, useReducedMotion } from "motion/react"
 import type { TargetAndTransition, Variants } from "motion/react"
-import { animate } from "motion"
 import { renderVerse } from "@/lib/verse-renderer"
 import { ensureThemeImages } from "@/lib/theme-images"
 import { ensureThemeFonts } from "@/lib/theme-fonts"
 import { ThemeVideoBackground } from "@/components/broadcast/theme-video-background"
 import { MotionDiv } from "@/components/ui/motion-div"
+import { useTextReveal } from "./use-text-reveal"
 import {
   animatePresenceMode,
   buildVariants,
@@ -243,30 +243,16 @@ export function CanvasFrame({
       repaint,
       layer === "foreground" ? "foreground" : "all",
     )
-    if (!revealActive) {
-      progressRef.current = 1
-      draw()
-      return () => {
-        alive = false
-      }
-    }
-    // A motion tween drives the reveal and redraws the canvas each frame.
-    progressRef.current = 0
-    draw()
-    const controls = animate(0, 1, {
-      duration: (theme.textReveal?.durationMs ?? 1200) / 1000,
-      ease: "linear",
-      delay: revealDelaySeconds,
-      onUpdate: (p) => {
-        progressRef.current = p
-        draw()
-      },
-    })
     return () => {
       alive = false
-      controls.stop()
     }
-  }, [draw, theme, layer, revealActive, revealDelaySeconds])
+  }, [draw, theme, layer])
+
+  useTextReveal(draw, progressRef, {
+    active: revealActive,
+    seconds: (theme.textReveal?.durationMs ?? 1200) / 1000,
+    delaySeconds: revealDelaySeconds,
+  })
 
   // The foreground sits over the background layer, so it is always transparent.
   const transparent =
