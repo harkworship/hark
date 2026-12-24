@@ -173,7 +173,7 @@ describe("Mono focus", () => {
       new RegExp(`--shadow-focus: 0 0 0 2px #0b0b0b, 0 0 0 4px ${chalk};`),
     )
     expect(css).toMatch(
-      /:focus-visible \{\s*outline: 2px solid var\(--color-focus\);\s*outline-offset: 2px;\s*box-shadow: 0 0 0 2px var\(--color-ink\);/,
+      /:focus-visible:where\(:not\(\.outline-none\)\) \{\s*outline: 2px solid var\(--color-focus\);\s*outline-offset: 2px;\s*box-shadow: 0 0 0 2px var\(--color-ink\);/,
     )
   })
 })
