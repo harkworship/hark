@@ -1,22 +1,19 @@
 //! A listening session as the page sees it. No microphone opens and no speech model loads.
 
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use hark_bible::{NewHymnal, NewSong, NewSongSection};
 use hark_detection::early::EarlyQuotes;
 use hark_detection::{DirectDetector, ReadingMode};
-use hark_stt::{SttProvider, TranscriptEvent, WhisperProvider};
+use hark_stt::TranscriptEvent;
 use serde_json::{json, Value};
 use tauri::Manager;
 
 use super::listener::Listener;
 use super::meaning::{run_early_quotes, run_semantic_detection};
-use super::provider::run_provider;
 use super::reading::{check_reading_mode, reset_reading};
-use super::session::{reserve_session, Live, STOPPED_WHILE_STARTING};
-use crate::commands::whisper_model;
+use super::session::{reserve_session, Live};
 use crate::state::{lock_or_recover, AppState};
 use crate::test_app::Hark;
 
@@ -73,8 +70,12 @@ fn open_library_to_quote(hark: &Hark) -> hark_bible::testing::TempDb {
     library
 }
 
+#[cfg(feature = "whisper")]
 #[test]
 fn a_start_that_fails_or_comes_too_late_leaves_hark_ready_for_the_next() {
+    use super::session::STOPPED_WHILE_STARTING;
+    use crate::commands::whisper_model;
+
     let hark = Hark::new();
     // With a model here, a start would open this computer's microphone.
     if whisper_model::find_model(hark.app.handle()).is_some() {
@@ -122,17 +123,19 @@ fn a_stop_ends_its_own_session_and_says_which_bible_is_on() {
 #[cfg(feature = "whisper")]
 #[test]
 fn a_session_that_ends_by_itself_says_so_and_a_stopped_one_does_not() {
+    use hark_stt::{SttProvider, WhisperProvider};
+
     let hark = Hark::new();
     let state = hark.app.state::<Mutex<AppState>>();
     lock_or_recover(&state).apply_switch(4, 2);
     let ended = hark.listen("stt_ended");
     let run = |live: Live, audio| {
         // Whisper ends at once: there's no such model.
-        let provider = SttProvider::Whisper(WhisperProvider::new(PathBuf::from("no-model"), None, 1, false));
+        let provider = SttProvider::Whisper(WhisperProvider::new("no-model".into(), None, 1, false));
         let (_mic, frames) = tokio::sync::mpsc::channel(1);
         let (words, _heard) = tokio::sync::mpsc::channel(1);
         let app = hark.app.handle().clone();
-        tauri::async_runtime::block_on(run_provider(app, live, audio, provider, frames, words));
+        tauri::async_runtime::block_on(super::provider::run_provider(app, live, audio, provider, frames, words));
     };
 
     let (live, audio) = listening(&hark, 1);
