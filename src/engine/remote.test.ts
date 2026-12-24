@@ -1690,7 +1690,13 @@ describe("remote v2", () => {
     const s0 = useScheduleStore.getState()
     onTestFinished(() => useScheduleStore.setState(s0, true))
     const song = (id: string, number: number | null) =>
-      ({ id, kind: "song", title: "Amazing Grace", number, sections: [] }) as unknown as ScheduleItem
+      ({
+        id,
+        kind: "song",
+        title: "Amazing Grace",
+        number,
+        sections: [],
+      }) as unknown as ScheduleItem
     useScheduleStore.setState({ items: [song("a", 108), song("b", null)] })
     expect(snapshot().schedule!.items).toEqual([
       { id: "a", kind: "hymn", title: "Amazing Grace", number: 108, state: null },
