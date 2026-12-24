@@ -57,6 +57,12 @@ describe("canvasCommand", () => {
     expect(ctrl("G", { shiftKey: true })).toEqual({ kind: "ungroup" })
     expect(ctrl("L", { shiftKey: true })).toEqual({ kind: "lock" })
     expect(ctrl("l")).toBeNull()
+    // A German keyboard swaps Y and Z. The letter printed on the key counts.
+    expect(ctrl("y", { code: "KeyZ" })).toEqual({ kind: "redo" })
+    expect(ctrl("z", { code: "KeyY" })).toEqual({ kind: "undo" })
+    // A Russian one has no Latin letters, so there the place of the key counts.
+    expect(ctrl("я", { code: "KeyZ" })).toEqual({ kind: "undo" })
+    expect(ctrl("н", { code: "KeyY" })).toEqual({ kind: "redo" })
     expect(ctrl("]")).toEqual({ kind: "forward" })
     expect(ctrl("[")).toEqual({ kind: "backward" })
     expect(canvasCommand({ key: "c", metaKey: true })).toEqual({ kind: "copy" })

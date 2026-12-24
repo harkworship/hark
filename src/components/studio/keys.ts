@@ -2,7 +2,7 @@
  * Studio keyboard commands. One pure function turns a key press into a
  * command so the canvas and the tests agree on every shortcut.
  */
-import { isTab, MOD, SHIFT } from "@/lib/keys"
+import { isLetterKey, isTab, MOD, SHIFT } from "@/lib/keys"
 
 export type CanvasCommand =
   | { kind: "nudge"; dx: number; dy: number }
@@ -65,9 +65,7 @@ export function canvasCommand(e: KeyLike): CanvasCommand | null {
     return null
   }
   if (!mod) return null
-  // Letters match on the code too, so a non-English layout still works.
-  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key
-  const is = (letter: string) => k === letter || e.code === `Key${letter.toUpperCase()}`
+  const is = (letter: string) => isLetterKey(e, letter)
   if (is("z")) return shift ? { kind: "redo" } : { kind: "undo" }
   if (is("y")) return { kind: "redo" }
   if (is("c") && !shift) return { kind: "copy" }
@@ -117,8 +115,8 @@ export function gridCommand(e: KeyLike, columns: number): GridCommand | null {
   if (e.key === " ") return { kind: "toggle" }
   if (e.key === "Delete" || e.key === "Backspace") return { kind: "delete" }
   if (e.key === "Escape") return { kind: "escape" }
-  if (mod && (e.key.toLowerCase() === "d" || e.code === "KeyD")) return { kind: "duplicate" }
-  if (mod && (e.key.toLowerCase() === "a" || e.code === "KeyA")) return { kind: "selectAll" }
+  if (mod && isLetterKey(e, "d")) return { kind: "duplicate" }
+  if (mod && isLetterKey(e, "a")) return { kind: "selectAll" }
   return null
 }
 

@@ -4,6 +4,7 @@
  */
 import type { FocusEvent, KeyboardEvent as ReactKeyboardEvent } from "react"
 import { redo, refocusIfLost, stopEditing, undo } from "./actions"
+import { isLetterKey } from "@/lib/keys"
 import { stepZoom, studioUi } from "./studio-ui"
 
 export function isTextField(t: EventTarget | null): boolean {
@@ -46,14 +47,14 @@ export const makeStudioKey = (a: StudioKeyActions) => (e: ReactKeyboardEvent<HTM
   if (e.defaultPrevented) return
   const mod = e.ctrlKey || e.metaKey
   const key = e.key.toLowerCase()
-  if (mod && (key === "z" || e.code === "KeyZ")) {
+  if (mod && isLetterKey(e, "z")) {
     e.preventDefault()
     if (e.shiftKey) a.redo()
     else a.undo()
-  } else if (mod && (key === "y" || e.code === "KeyY")) {
+  } else if (mod && isLetterKey(e, "y")) {
     e.preventDefault()
     a.redo()
-  } else if (mod && key === "s" && a.save) {
+  } else if (mod && isLetterKey(e, "s") && a.save) {
     e.preventDefault()
     a.save()
   } else if (mod && (key === "=" || key === "+")) {

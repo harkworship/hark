@@ -4,6 +4,7 @@
  */
 import type { TextElement } from "@/types/presentation"
 import { effectiveParagraphs } from "@/lib/rich-text"
+import { isLetterKey } from "@/lib/keys"
 import { buildHtml, markParagraphs, serialize, setHtml } from "@/lib/rich-text-dom"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { beforeTyping, currentElements, liveText, redo, stopEditing, undo } from "./actions"
@@ -474,8 +475,8 @@ function takeTyping(box: OpenBox): () => void {
   }
   const keyDown = (e: KeyboardEvent) => {
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return
-    const z = e.key.toLowerCase() === "z" || e.code === "KeyZ"
-    const y = e.key.toLowerCase() === "y" || e.code === "KeyY"
+    const z = isLetterKey(e, "z")
+    const y = isLetterKey(e, "y")
     if (!z && !y) return
     e.preventDefault()
     if (z && !e.shiftKey) history.undo()
