@@ -291,8 +291,9 @@ describe("sermon.toggle after a failed stop", () => {
     expect(useSermonSummaryStore.getState().enabled).toBe(false)
     expect(calls).not.toContain("start_transcription")
     expect(notify.error).toHaveBeenCalledWith("Hark couldn't stop listening", {
-      detail: "IPC bridge closed",
+      detail: "Listening may still be on. IPC bridge closed",
       id: "stop-failed",
+      action: { label: "Try again", run: expect.any(Function) },
     })
 
     // Once a stop goes through, Sermon starts listening.
