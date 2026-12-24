@@ -11,19 +11,21 @@ import { actionFor } from "@/lib/hotkeys-live"
 import type { ActionId } from "@/lib/hotkeys"
 import { showTopHeard } from "./heard-today"
 import { island } from "./island"
-import { forgetTabbed, isField, keyGoesTo, noteKey, OWNS_KEYS, watchKeyFocus } from "./key-focus"
+import {
+  forgetTabbed,
+  isField,
+  keyGoesTo,
+  MODAL_OPEN,
+  noteKey,
+  OWNS_KEYS,
+  watchKeyFocus,
+} from "./key-focus"
 import { startKeySteps, stepOnKey } from "./key-steps"
+import { isTyping, overtaken, watchStrayKeys } from "./stray-keys"
 import { sermon } from "./sermon"
 
 /** Open dialogs and popovers. */
 const DIALOGS = '[role="dialog"],[role="alertdialog"]'
-
-/**
- * A modal dialog is open. Only modal ones draw an overlay. A key can come from
- * outside it: its menus portal out, and focus can drop to the page.
- */
-const MODAL_OPEN =
-  '[aria-modal="true"],[data-slot="dialog-overlay"][data-state="open"],[data-slot="sheet-overlay"][data-state="open"]'
 
 /**
  * Operator keys, bound once on the main window. These are the defaults. All
@@ -66,10 +68,13 @@ const MODAL_OPEN =
  * it or on its backdrop, or to the control focus lands on if the opener has
  * left the page. When a control goes away under the operator, keepFocus moves
  * focus to one that stays, and it keeps the keys if they had them. Held keys
- * don't repeat Take or the blank key. The finder, Bible and Library keys
- * work from a text field while they have ⌘ or Ctrl in them. No other key does, wherever the
- * operator has put it, so typing a B never blanks the screens. Shift does not
- * matter to a key that has no modifier, so ↓ with Shift held still steps.
+ * don't repeat Take or the blank key. A key made before a click that was
+ * handled first does nothing if the click took away what it was for, and
+ * neither do Space and Enter in the middle of words typed at the page. The
+ * finder, Bible and Library keys work from a text field while they have ⌘ or
+ * Ctrl in them. No other key does, wherever the operator has put it, so typing
+ * a B in a field never blanks the screens. Shift does not matter to a key that
+ * has no modifier, so ↓ with Shift held still steps.
  */
 function onKeyDown(e: KeyboardEvent): void {
   const last = noteKey(e)
@@ -113,6 +118,11 @@ function onKeyDown(e: KeyboardEvent): void {
 
   if (isField(el)) return
   if (el?.closest(OWNS_KEYS)) return
+  const shows = !action && (e.code === "Space" || e.key === "Enter")
+  if (isTyping(e, action !== null) || overtaken(e, shows)) {
+    e.preventDefault()
+    return
+  }
 
   // A key with a modifier is bound by what it does, not by what it types.
   if (action === "editDesk") {
@@ -209,11 +219,13 @@ function onContextMenu(e: MouseEvent): void {
 export function startKeymap(): () => void {
   const stopFocus = watchKeyFocus()
   const stopSteps = startKeySteps()
+  const stopStray = watchStrayKeys()
   window.addEventListener("keydown", onKeyDown)
   window.addEventListener("contextmenu", onContextMenu)
   return () => {
     stopFocus()
     stopSteps()
+    stopStray()
     window.removeEventListener("keydown", onKeyDown)
     window.removeEventListener("contextmenu", onContextMenu)
   }

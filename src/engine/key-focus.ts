@@ -17,6 +17,13 @@ export const OWNS_KEYS =
  */
 const BACKDROP = '[data-slot="dialog-overlay"],[data-slot="sheet-overlay"]'
 
+/**
+ * A modal dialog is open. Only modal ones draw an overlay. A key can come from
+ * outside it: its menus portal out, and focus can drop to the page.
+ */
+export const MODAL_OPEN =
+  '[aria-modal="true"],[data-slot="dialog-overlay"][data-state="open"],[data-slot="sheet-overlay"][data-state="open"]'
+
 /** Controls that Space and Enter activate. */
 const PRESSABLE =
   'button,a[href],summary,[role="button"],[role="link"],[role="checkbox"],[role="switch"],[role="menuitem"],[role="option"],[role="tab"]'

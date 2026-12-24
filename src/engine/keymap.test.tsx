@@ -392,7 +392,7 @@ describe("operator keys", () => {
     const b = button()
     tabTo(b)
     press(b, { code: "Space", key: " " })
-    press(b, { key: "a", code: "KeyA" })
+    press(b, { key: "F6", code: "F6" })
     b.remove()
     press(document.body, { code: "Space", key: " " })
     expect(take).toHaveBeenCalledTimes(1)
