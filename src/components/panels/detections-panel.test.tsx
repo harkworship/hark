@@ -15,6 +15,17 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
 
+/** The rows drawn, by the reference each menu is named after. */
+const drawn = vi.hoisted(() => vi.fn<(title?: string) => void>())
+vi.mock("@/components/ui/menu", async (load) => {
+  const real = await load<typeof import("@/components/ui/menu")>()
+  const StudioContextMenu: typeof real.StudioContextMenu = (props) => (
+    drawn(props.title),
+    real.StudioContextMenu(props)
+  )
+  return { ...real, StudioContextMenu }
+})
+
 import { startHeardShown } from "@/engine/heard-shown"
 import { startKeymap } from "@/engine/keymap"
 import { notify } from "@/engine/notify"
@@ -116,6 +127,13 @@ describe("Heard today rows", () => {
     expect(meta("John 3:16").className).toContain("text-hear")
     expect(meta("John 3:3").textContent).toMatch(/^10:42 · KJV$/)
     expect(meta("John 3:3").className).toContain("text-text-2")
+  })
+
+  it("draws the new row and the one it takes Just now from, not every row", () => {
+    drawn.mockClear()
+    act(() => useDetectionStore.getState().addDetections([detection("John 3:17", 17)]))
+    expect(rows()).toHaveLength(3)
+    expect([...new Set(drawn.mock.calls.flat())].sort()).toEqual(["John 3:16", "John 3:17"])
   })
 
   it("stops saying Just now a minute after the verse was heard", () => {

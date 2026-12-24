@@ -158,9 +158,20 @@ function Lines() {
   return shown.map((seg) => <Line key={seg.id} text={seg.text} />)
 }
 
+/** How fresh the summary is, apart from the rest of the piece: it redraws with every line heard. */
+function SummaryAge() {
+  const { status, lastUpdatedAt } = useSermonSummary()
+  const wordsHeard = useWordsHeard()
+  const isTranscribing = useTranscriptStore((s) => s.isTranscribing)
+  const words = `${wordsHeard.toLocaleString()} words heard`
+  if (status === "updating") return "updating…"
+  if (lastUpdatedAt) return `updated ${formatAgo(lastUpdatedAt)} · ${words}`
+  if (wordsHeard > 0) return words
+  return isTranscribing ? "listening…" : "not listening"
+}
+
 export function TranscriptPanel() {
   const sermon = useSermonSummary()
-  const wordsHeard = useWordsHeard()
   // The Sermon summary piece shows the points in full, so this short version
   // only shows on a desk without it.
   const summaryOnDesk = useDesks((s) => shownLayout(s).summary !== undefined)
@@ -239,15 +250,7 @@ export function TranscriptPanel() {
               Sermon summary
             </span>
             <span className="flex-1 truncate text-2xs text-text-3">
-              {sermon.status === "updating"
-                ? "updating…"
-                : sermon.lastUpdatedAt
-                  ? `updated ${formatAgo(sermon.lastUpdatedAt)} · ${wordsHeard.toLocaleString()} words heard`
-                  : wordsHeard > 0
-                    ? `${wordsHeard.toLocaleString()} words heard`
-                    : isTranscribing
-                      ? "listening…"
-                      : "not listening"}
+              <SummaryAge />
             </span>
             {sermon.status === "error" && (
               <span className="text-2xs text-warning">failed, will retry</span>

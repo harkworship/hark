@@ -193,9 +193,9 @@ function resume(now: number) {
 export function hear(item: Heard) {
   if (item.seq < (newestSeq.get(item.key) ?? -Infinity)) return
   newestSeq.set(item.key, item.seq)
-  const until = notNow.get(item.key)
-  if (until !== undefined) {
-    if (until > Date.now()) return
+  const quietUntil = notNow.get(item.key)
+  if (quietUntil !== undefined) {
+    if (quietUntil > Date.now()) return
     notNow.delete(item.key)
   }
   const shown = onScreen(state)

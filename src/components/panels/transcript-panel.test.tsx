@@ -25,6 +25,15 @@ vi.mock("@/lib/verse-refs", async (load) => {
   return { ...real, splitVerseRefs: (text: string) => (drawn(text), real.splitVerseRefs(text)) }
 })
 
+/** Counts how often the piece itself redraws, which its header always does with it. */
+const headerDrawn = vi.hoisted(() => vi.fn())
+vi.mock("@/components/ui/panel-header", async (load) => {
+  const real = await load<typeof import("@/components/ui/panel-header")>()
+  const PanelHeader: typeof real.PanelHeader = (props) => (headerDrawn(), real.PanelHeader(props))
+  return { ...real, PanelHeader }
+})
+
+import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import type { TranscriptSegment } from "@/types"
 import { TranscriptPanel } from "./transcript-panel"
@@ -75,6 +84,27 @@ describe("transcript lines", () => {
 
     act(() => root.unmount())
     useTranscriptStore.setState({ segments: [] })
+  })
+})
+
+describe("the short sermon summary under the transcript", () => {
+  it("counts each line heard and leaves the rest of the piece alone", async () => {
+    const root = createRoot(document.body.appendChild(document.createElement("div")))
+    const line = (id: string, text: string) =>
+      ({ id, text, timestamp: 1 }) as unknown as TranscriptSegment
+    useTranscriptStore.setState({ segments: [line("a", "Let us pray")] })
+    useSermonSummaryStore.setState({ enabled: true, firstSegment: 0, wordsAtStop: null })
+    await act(async () => root.render(<TranscriptPanel />))
+    expect(document.body.textContent).toContain("3 words heard")
+
+    headerDrawn.mockClear()
+    await act(async () => useTranscriptStore.getState().addSegment(line("b", "Amen and amen")))
+    expect(document.body.textContent).toContain("6 words heard")
+    expect(headerDrawn).not.toHaveBeenCalled()
+
+    act(() => root.unmount())
+    useTranscriptStore.setState({ segments: [] })
+    useSermonSummaryStore.setState({ enabled: false })
   })
 })
 

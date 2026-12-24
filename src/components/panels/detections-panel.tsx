@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type WheelEvent } from "react"
+import { memo, useCallback, useEffect, useRef, useState, type WheelEvent } from "react"
 import { PanelHeader, TITLE_GIVES_WAY } from "@/components/ui/panel-header"
 import { BAND_SLIM_COLUMN, PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
@@ -48,10 +48,11 @@ function howHeard(source: string, confidence: number): string {
   return `${SOURCE_LABEL[source] ?? source} · ${Math.round(confidence * 100)}% sure`
 }
 
+const CLOCK = new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit" })
+
 /** Time heard as "10:42", without AM or PM (Figma "Heard row"). */
 function clock(at: number): string {
-  return new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit" })
-    .formatToParts(at)
+  return CLOCK.formatToParts(at)
     .filter((p) => p.type !== "dayPeriod")
     .map((p) => p.value)
     .join("")
@@ -209,7 +210,14 @@ function useTranslationAbbr(translationId: number): string {
   })
 }
 
-function DetectionRow({ detection, newest }: { detection: DetectionResult; newest: boolean }) {
+/** A verse heard. Rows are kept as they are when another is heard. */
+const DetectionRow = memo(function DetectionRow({
+  detection,
+  newest,
+}: {
+  detection: DetectionResult
+  newest: boolean
+}) {
   const heardAt = useDetectionStore((s) => s.heardAt[detection.verse_ref])
   const shown = useDetectionStore((s) => s.shownAt[detection.verse_ref] !== undefined)
   const onAir = useBroadcastStore((s) => verseOnAir(detection, s.program))
@@ -230,9 +238,9 @@ function DetectionRow({ detection, newest }: { detection: DetectionResult; newes
       onRemove={() => useDetectionStore.getState().removeDetection(detection.verse_ref)}
     />
   )
-}
+})
 
-function SongDetectionRow({
+const SongDetectionRow = memo(function SongDetectionRow({
   detection,
   newest,
 }: {
@@ -271,7 +279,7 @@ function SongDetectionRow({
       onRemove={() => useSongDetectionStore.getState().removeSongDetection(key)}
     />
   )
-}
+})
 
 /** Verses and songs together, newest heard first. */
 function useEntries(): HeardEntry[] {
