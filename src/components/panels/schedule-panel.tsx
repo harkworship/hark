@@ -259,24 +259,33 @@ const ScheduleRow = memo(function ScheduleRow({
           />
         )}
         {roomOff ? (
-          // Amber can't be read on the light fill of a selected row.
-          <RoomOffTag brief className={isActive ? "bg-control" : undefined} />
+          // Its two words take most of a row in a side column, so there it is an amber dot.
+          // Amber can't be read on the light fill of a selected row, so both get a dark edge.
+          <RoomOffTag
+            brief
+            className={cn(
+              "@max-[270px]/piece:size-2.5 @max-[270px]/piece:bg-warning @max-[270px]/piece:p-0 @max-[270px]/piece:[&>span]:sr-only",
+              isActive &&
+                "bg-control @max-[270px]/piece:size-4 @max-[270px]/piece:border-3 @max-[270px]/piece:border-control",
+            )}
+          />
         ) : isLive ? (
-          // In a narrow piece only the red dot stays while Remove shows, so the title keeps its room.
+          // In a narrow piece only the red dot stays, so the title keeps its room.
           <Badge
             variant="live"
             data-slot="on-air-tag"
-            className={cn(
-              "forced-color-adjust-none",
-              "piece-narrow:group-[&:is(:hover,:has(button:focus-visible))]:size-2.5 piece-narrow:group-[&:is(:hover,:has(button:focus-visible))]:p-0",
-            )}
+            title="On air"
+            className="forced-color-adjust-none piece-narrow:size-2.5 piece-narrow:p-0"
           >
-            <span className="piece-narrow:group-[&:is(:hover,:has(button:focus-visible))]:sr-only">
-              On air
-            </span>
+            <span className="piece-narrow:sr-only">On air</span>
           </Badge>
         ) : (
-          isNext && <Badge data-slot="next-tag">Next</Badge>
+          // Preview says it too, and in a narrow piece the title needs the room more.
+          isNext && (
+            <Badge data-slot="next-tag" className="piece-narrow:sr-only">
+              Next
+            </Badge>
+          )
         )}
         {/* Takes no room until the pointer is in the row or Tab gets to it. */}
         <Button

@@ -579,6 +579,11 @@
     white-space: pre;
     user-select: none;
   }
+  /* A double click on a row shows it, so it marks no word there. */
+  [data-row],
+  [data-slot="heard-row"] {
+    @apply select-none;
+  }
   /* One focus look everywhere: an ink gap, then a chalk ring, so it shows on
      the grey canvas and on black cards. Controls take this outline off and
      draw both as shadow-focus. A bare field in a bar of its own takes it off

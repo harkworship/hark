@@ -113,7 +113,7 @@ export const ROOM_OFF_WHY =
 export function RoomOffTag({ brief, className }: { brief?: boolean; className?: string }) {
   return (
     <Badge data-slot="monitor-tag" variant="destructive" title={ROOM_OFF_WHY} className={className}>
-      {brief ? "Screen off" : "Room screen off"}
+      <span>{brief ? "Screen off" : "Room screen off"}</span>
     </Badge>
   )
 }

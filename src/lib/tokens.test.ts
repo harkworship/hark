@@ -282,6 +282,12 @@ describe("Mono row hover", () => {
   })
 })
 
+describe("Mono rows", () => {
+  it("marks no word in a row that is double clicked to show it", () => {
+    expect(css).toMatch(/\[data-row\],\s*\[data-slot="heard-row"\] \{\s*@apply select-none;/)
+  })
+})
+
 describe("Mono row actions", () => {
   it("shows hidden row actions on keyboard focus, not on hover alone", () => {
     const utils = readFileSync(join(here, "utils.ts"), "utf8")
