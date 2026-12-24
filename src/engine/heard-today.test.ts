@@ -127,7 +127,7 @@ describe("showTopHeard", () => {
       text: "For God so loved the world, that he gave his only begotten Son",
     }
     invoke.mockResolvedValue(full)
-    useDetectionStore.getState().addDetection(verse("John 3:16", "For God"))
+    useDetectionStore.getState().addDetections([verse("John 3:16", "For God")])
 
     const info = vi.spyOn(notify, "info").mockImplementation(() => {})
     expect(showTopHeard()).toBe(false)
@@ -143,7 +143,7 @@ describe("showTopHeard", () => {
   it("keeps the screen and says so when the full verse cannot be loaded", async () => {
     const warn = vi.spyOn(notify, "warn").mockImplementation(() => {})
     invoke.mockRejectedValue(new Error("no database"))
-    useDetectionStore.getState().addDetection(verse("John 3:16", "For God"))
+    useDetectionStore.getState().addDetections([verse("John 3:16", "For God")])
     vi.setSystemTime(Date.now() + SETTLE_MS)
     showTopHeard()
     await flush()
@@ -154,7 +154,7 @@ describe("showTopHeard", () => {
   it("keeps the screen when the translation has no such verse", async () => {
     const warn = vi.spyOn(notify, "warn").mockImplementation(() => {})
     invoke.mockResolvedValue(null)
-    useDetectionStore.getState().addDetection(verse("John 3:16", "For God"))
+    useDetectionStore.getState().addDetections([verse("John 3:16", "For God")])
     vi.setSystemTime(Date.now() + SETTLE_MS)
     showTopHeard()
     await flush()
@@ -165,7 +165,7 @@ describe("showTopHeard", () => {
   it("shows the newest of a verse and a song, here the song from its first stanza", async () => {
     const amazing = { id: 108, title: "Amazing Grace" } as Song
     invoke.mockResolvedValue(amazing)
-    useDetectionStore.getState().addDetection(verse("John 3:16"))
+    useDetectionStore.getState().addDetections([verse("John 3:16")])
     vi.setSystemTime(Date.now() + 1000)
     useSongDetectionStore.getState().addSongDetections([song(108)])
     vi.setSystemTime(Date.now() + SETTLE_MS)
@@ -184,7 +184,7 @@ describe("showTopHeard", () => {
         ? new Promise((r) => (answer = r as typeof answer))
         : Promise.resolve(undefined),
     )
-    useDetectionStore.getState().addDetection(verse("John 3:16"))
+    useDetectionStore.getState().addDetections([verse("John 3:16")])
     vi.setSystemTime(Date.now() + SETTLE_MS)
     showTopHeard()
     useBroadcastStore.getState().take()
@@ -201,7 +201,7 @@ describe("showTopHeard", () => {
         : Promise.resolve(undefined),
     )
     useBroadcastStore.getState().clearProgram()
-    useDetectionStore.getState().addDetection(verse("John 3:16"))
+    useDetectionStore.getState().addDetections([verse("John 3:16")])
     vi.setSystemTime(Date.now() + SETTLE_MS)
     showTopHeard()
     useBroadcastStore.getState().toggleBlack()
@@ -212,7 +212,7 @@ describe("showTopHeard", () => {
 
   it("shows the loaded verse when nothing else happened meanwhile", async () => {
     invoke.mockImplementation((cmd) => Promise.resolve(cmd === "get_verse" ? FULL : undefined))
-    useDetectionStore.getState().addDetection(verse("John 3:16"))
+    useDetectionStore.getState().addDetections([verse("John 3:16")])
     vi.setSystemTime(Date.now() + SETTLE_MS)
     showTopHeard()
     await flush()
@@ -284,7 +284,7 @@ describe("showTopHeard after Try it", () => {
     const showVerse = vi.spyOn(bibleActions, "showVerse").mockImplementation(() => {})
     const info = vi.spyOn(notify, "info").mockImplementation(() => {})
 
-    useDetectionStore.getState().addDetection(verse("John 3:16"))
+    useDetectionStore.getState().addDetections([verse("John 3:16")])
     markPracticeHeard()
     vi.setSystemTime(Date.now() + SETTLE_MS)
     expect(showTopHeard()).toBe(false)
@@ -292,7 +292,7 @@ describe("showTopHeard after Try it", () => {
     await flush()
     expect(showVerse).not.toHaveBeenCalled()
 
-    useDetectionStore.getState().addDetection(verse("Romans 8:28"))
+    useDetectionStore.getState().addDetections([verse("Romans 8:28")])
     vi.setSystemTime(Date.now() + SETTLE_MS)
     expect(showTopHeard()).toBe(true)
     await flush()

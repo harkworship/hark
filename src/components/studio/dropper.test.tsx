@@ -3,13 +3,7 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { SlideGradient } from "@/types/presentation"
-import {
-  cssColourHex,
-  gradientHexAt,
-  setSlideSampler,
-  stopReadingVideo,
-  videoHexAt,
-} from "./dropper"
+import { cssColour, gradientHexAt, setSlideSampler, stopReadingVideo, videoHexAt } from "./dropper"
 import { ColourPicker } from "./colour-picker"
 import { editorGradient, themeGradient } from "./theme/actions"
 
@@ -28,11 +22,11 @@ const blackToWhite = (type: SlideGradient["type"], angle: number): SlideGradient
 
 describe("reading colours", () => {
   it("reads the browser's rgb and leaves out what can't be seen", () => {
-    expect(cssColourHex("rgb(255, 59, 48)")).toBe("#ff3b30")
-    expect(cssColourHex("rgba(56, 214, 255, 0.5)")).toBe("#38d6ff")
-    expect(cssColourHex("rgb(1 2 3 / 50%)")).toBe("#010203")
-    expect(cssColourHex("rgba(0, 0, 0, 0)")).toBeNull()
-    expect(cssColourHex("none")).toBeNull()
+    expect(cssColour("rgb(255, 59, 48)")).toEqual({ hex: "#ff3b30", alpha: 1 })
+    expect(cssColour("rgba(56, 214, 255, 0.5)")).toEqual({ hex: "#38d6ff", alpha: 0.5 })
+    expect(cssColour("rgb(1 2 3 / 50%)")).toEqual({ hex: "#010203", alpha: 0.5 })
+    expect(cssColour("rgba(0, 0, 0, 0)")).toBeNull()
+    expect(cssColour("none")).toBeNull()
   })
 
   it("reads a linear gradient the way CSS draws it", () => {

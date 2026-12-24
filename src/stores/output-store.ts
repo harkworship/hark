@@ -68,13 +68,9 @@ export interface OutputState {
    * again.
    */
   picked: { live: boolean; stage: boolean }
-  setMonitorIndex: (monitorIndex: number) => void
-  setOutputOpen: (outputOpen: boolean) => void
-  setStageMonitorIndex: (stageMonitorIndex: number) => void
-  setStageOpen: (stageOpen: boolean) => void
 }
 
-export const useOutputStore = create<OutputState>((set) => ({
+export const useOutputStore = create<OutputState>(() => ({
   monitorIndex: 0,
   monitor: null,
   outputOpen: false,
@@ -87,10 +83,6 @@ export const useOutputStore = create<OutputState>((set) => ({
   retainedTitle: null,
   retainedKept: true,
   picked: { live: false, stage: false },
-  setMonitorIndex: (monitorIndex) => set({ monitorIndex }),
-  setOutputOpen: (outputOpen) => set({ outputOpen }),
-  setStageMonitorIndex: (stageMonitorIndex) => set({ stageMonitorIndex }),
-  setStageOpen: (stageOpen) => set({ stageOpen }),
 }))
 
 /** The room screen is open and the backend's frame there has something in it. */

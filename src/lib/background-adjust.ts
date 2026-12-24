@@ -74,11 +74,6 @@ export function placePicture(
   return { x: (w - dw) * focus.x, y: (h - dh) * focus.y, w: dw, h: dh }
 }
 
-export function isAdjusted(a: ThemeBackgroundAdjust | null | undefined): boolean {
-  if (!a) return false
-  return (Object.keys(NO_ADJUST) as (keyof ThemeBackgroundAdjust)[]).some((k) => a[k] !== 0)
-}
-
 /**
  * The canvas filter for a background image. `legacyBlur` and
  * `legacyBrightness` are the older image fields, kept so old themes look the

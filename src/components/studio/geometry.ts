@@ -420,13 +420,3 @@ export function distribute<T extends RotBox & { id: string }>(
   }
   return out
 }
-
-/** Nudge distance for an arrow key: 1 px, or 10 px with Shift. */
-export function nudgeDelta(key: string, shift: boolean): [number, number] | null {
-  const n = shift ? 10 : 1
-  if (key === "ArrowLeft") return [-n, 0]
-  if (key === "ArrowRight") return [n, 0]
-  if (key === "ArrowUp") return [0, -n]
-  if (key === "ArrowDown") return [0, n]
-  return null
-}

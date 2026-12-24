@@ -24,7 +24,6 @@ export interface BibleState {
   currentChapter: Verse[]
 
   setTranslations: (translations: Translation[]) => void
-  setActiveTranslation: (id: number) => void
   /**
    * Apply a translation from the backend, unless one with a newer revision
    * was already applied. Replies and events arrive out of order, so a late
@@ -43,7 +42,6 @@ export const useBibleStore = create<BibleState>((set) => ({
   currentChapter: [],
 
   setTranslations: (translations) => set({ translations }),
-  setActiveTranslation: (activeTranslationId) => set({ activeTranslationId }),
   followTranslation: (active) =>
     set((s) =>
       active.revision > s.translationRevision

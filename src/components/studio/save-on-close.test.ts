@@ -177,7 +177,7 @@ describe("saveOnClose", () => {
     useBroadcastStore.setState({ songThemeId: other })
     usePresentationStore.setState({ defaultPresentationThemeId: "mine" })
     useBrandStore.getState().addColour("#38d6ff")
-    useBibleStore.getState().setActiveTranslation(7)
+    useBibleStore.setState({ activeTranslationId: 7 })
 
     await closeWindow()
     expect(disk.saved["media-library.json"]).toMatchObject({ leftovers: ["/old.mp4"] })

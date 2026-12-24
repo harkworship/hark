@@ -20,7 +20,6 @@ import {
   filterOf,
   focusOf,
   imageFilter,
-  isAdjusted,
   NO_ADJUST,
   objectPosition,
   placePicture,
@@ -205,9 +204,6 @@ describe("background adjust", () => {
   it("only applies to photos and videos", () => {
     expect(adjustOf(photo)?.darken).toBe(30)
     expect(adjustOf({ ...photo, background: { ...photo.background, type: "solid" } })).toBeNull()
-    expect(isAdjusted(NO_ADJUST)).toBe(false)
-    expect(isAdjusted(null)).toBe(false)
-    expect(isAdjusted({ ...NO_ADJUST, warmth: 5 })).toBe(true)
   })
 
   it("builds the same blur for the canvas and the video", () => {

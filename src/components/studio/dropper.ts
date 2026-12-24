@@ -67,11 +67,6 @@ type Rgba = [number, number, number, number]
 
 const hex2 = (n: number) => Math.round(n).toString(16).padStart(2, "0")
 
-/** `rgb()` or `rgba()` as the browser computes it, as hex. Null when it is see-through. */
-export function cssColourHex(css: string): string | null {
-  return cssColour(css)?.hex ?? null
-}
-
 /** A computed CSS colour and how opaque it is, or null when it's fully clear. */
 export function cssColour(css: string): { hex: string; alpha: number } | null {
   const m = css.match(

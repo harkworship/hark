@@ -96,19 +96,19 @@ describe("useDetectionStore.addDetections", () => {
   })
 })
 
-describe("useDetectionStore.addDetection", () => {
+describe("a verse heard on its own", () => {
   it("adds a single detection to the front", () => {
     const store = useDetectionStore.getState()
     store.addDetections([det("John 3:16", 1.0)])
-    store.addDetection(det("Matt 5:14", 0.72))
+    store.addDetections([det("Matt 5:14", 0.72)])
     const refs = useDetectionStore.getState().detections.map((d) => d.verse_ref)
     expect(refs[0]).toBe("Matt 5:14")
   })
 
-  it("re-detected verse moves to front via addDetection", () => {
+  it("moves a verse heard again to the front", () => {
     const store = useDetectionStore.getState()
     store.addDetections([det("Matt 5:14", 0.95), det("John 3:16", 0.9)])
-    store.addDetection(det("John 3:16", 0.72))
+    store.addDetections([det("John 3:16", 0.72)])
     const refs = useDetectionStore.getState().detections.map((d) => d.verse_ref)
     expect(refs[0]).toBe("John 3:16")
     expect(refs).toHaveLength(2)
@@ -129,25 +129,6 @@ describe("useDetectionStore other actions", () => {
     useDetectionStore.getState().clearDetections()
     expect(useDetectionStore.getState().detections).toEqual([])
   })
-
-  it("setDetections replaces the list wholesale", () => {
-    useDetectionStore.getState().addDetections([det("John 3:16", 0.9)])
-    useDetectionStore.getState().setDetections([det("Matt 5:14", 0.72)])
-    const { detections } = useDetectionStore.getState()
-    expect(detections).toHaveLength(1)
-    expect(detections[0].verse_ref).toBe("Matt 5:14")
-  })
-
-  it("setAutoMode toggles the flag", () => {
-    expect(useDetectionStore.getState().autoMode).toBe(false)
-    useDetectionStore.getState().setAutoMode(true)
-    expect(useDetectionStore.getState().autoMode).toBe(true)
-  })
-
-  it("setConfidenceThreshold updates the threshold", () => {
-    useDetectionStore.getState().setConfidenceThreshold(0.65)
-    expect(useDetectionStore.getState().confidenceThreshold).toBe(0.65)
-  })
 })
 
 describe("heard and shown times", () => {
@@ -161,7 +142,7 @@ describe("heard and shown times", () => {
     vi.setSystemTime(1_000)
     useDetectionStore.getState().addDetections([det("Matt 5:14", 0.7)])
     vi.setSystemTime(2_000)
-    useDetectionStore.getState().addDetection(det("Matt 5:16", 0.7))
+    useDetectionStore.getState().addDetections([det("Matt 5:16", 0.7)])
     expect(useDetectionStore.getState().heardAt).toEqual({ "Matt 5:14": 1_000, "Matt 5:16": 2_000 })
 
     vi.setSystemTime(3_000)

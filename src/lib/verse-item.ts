@@ -1,12 +1,4 @@
 import { useBibleStore } from "@/stores/bible-store"
-import type { Verse, VerseRenderData } from "@/types"
-
-export function toVerseRenderData(verse: Verse, translation: string): VerseRenderData {
-  return {
-    reference: `${verse.book_name} ${verse.chapter}:${verse.verse} (${translation})`,
-    segments: [{ verseNumber: verse.verse, text: verse.text }],
-  }
-}
 
 /** The abbreviation of a translation on this computer, or undefined if it isn't here. */
 export function knownTranslationAbbrev(id: number | undefined): string | undefined {

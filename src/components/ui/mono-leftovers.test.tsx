@@ -9,7 +9,6 @@ vi.mock("@/lib/settings-dialog", () => ({ openSettings }))
 
 import { pass } from "@/test/clock"
 import { ApiKeyPrompt } from "./api-key-prompt"
-import { ConfidenceDot } from "./confidence-dot"
 import { Slider } from "./slider"
 
 declare global {
@@ -42,18 +41,6 @@ function render(ui: ReactNode) {
   act(() => root!.render(ui))
   return host
 }
-
-describe("ConfidenceDot", () => {
-  it("has no coloured glow, so nothing red shows off air", () => {
-    for (const confidence of [0.9, 0.6, 0.1]) {
-      const el = render(<ConfidenceDot confidence={confidence} />).firstElementChild!
-      expect(el.className).not.toMatch(/shadow|oklch/)
-      act(() => root!.unmount())
-      host!.remove()
-      root = host = null
-    }
-  })
-})
 
 describe("Slider thumbs", () => {
   const thumbs = (el: HTMLElement) => el.querySelectorAll('[data-slot="slider-thumb"]').length

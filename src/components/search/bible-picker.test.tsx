@@ -1010,13 +1010,13 @@ describe("Bible picker", () => {
     })
     await open("John 3:16")
     // The transcription engine sets the store when it hears "read in RVR".
-    await act(async () => useBibleStore.getState().setActiveTranslation(32))
+    await act(async () => useBibleStore.setState({ activeTranslationId: 32 }))
     await settle()
     expect(field().value).toBe("Juan 3:16")
     expect(tileText(true)).toEqual(["16"])
     // A slow switch is overtaken by a quick one. The slow one lands last and changes nothing.
-    await act(async () => useBibleStore.getState().setActiveTranslation(31))
-    await act(async () => useBibleStore.getState().setActiveTranslation(1))
+    await act(async () => useBibleStore.setState({ activeTranslationId: 31 }))
+    await act(async () => useBibleStore.setState({ activeTranslationId: 1 }))
     await settle()
     expect(field().value).toBe("John 3:16")
     release()

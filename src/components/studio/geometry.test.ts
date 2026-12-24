@@ -6,7 +6,6 @@ import {
   distanceChips,
   distribute,
   marqueeHits,
-  nudgeDelta,
   normalizeDeg,
   pointerAngle,
   rectFromPoints,
@@ -284,13 +283,5 @@ describe("align and distribute", () => {
       { id: "c", x: 0, y: 90, w: 10, h: 10 },
     ]
     expect(distribute(col, "y").b).toEqual({ x: 5, y: 45 })
-  })
-})
-
-describe("nudgeDelta", () => {
-  it("moves 1 px, or 10 with Shift", () => {
-    expect(nudgeDelta("ArrowLeft", false)).toEqual([-1, 0])
-    expect(nudgeDelta("ArrowDown", true)).toEqual([0, 10])
-    expect(nudgeDelta("a", false)).toBeNull()
   })
 })

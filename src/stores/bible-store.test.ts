@@ -139,7 +139,7 @@ describe("bible store persistence", () => {
       const { initBiblePersistence, useBibleStore } = await import("./bible-store")
 
       await initBiblePersistence()
-      useBibleStore.getState().setActiveTranslation(3)
+      useBibleStore.setState({ activeTranslationId: 3 })
 
       await vi.advanceTimersByTimeAsync(500)
 
@@ -153,11 +153,11 @@ describe("bible store persistence", () => {
       const { initBiblePersistence, useBibleStore } = await import("./bible-store")
 
       await initBiblePersistence()
-      useBibleStore.getState().setActiveTranslation(2)
+      useBibleStore.setState({ activeTranslationId: 2 })
       await vi.advanceTimersByTimeAsync(200)
-      useBibleStore.getState().setActiveTranslation(3)
+      useBibleStore.setState({ activeTranslationId: 3 })
       await vi.advanceTimersByTimeAsync(200)
-      useBibleStore.getState().setActiveTranslation(4)
+      useBibleStore.setState({ activeTranslationId: 4 })
       await vi.advanceTimersByTimeAsync(500)
 
       expect(mockSet).toHaveBeenCalledTimes(1)
@@ -173,7 +173,7 @@ describe("bible store persistence", () => {
       try {
         const { initBiblePersistence, useBibleStore } = await import("./bible-store")
         await initBiblePersistence()
-        useBibleStore.getState().setActiveTranslation(3)
+        useBibleStore.setState({ activeTranslationId: 3 })
         await vi.advanceTimersByTimeAsync(500)
         vi.useRealTimers()
         await new Promise((r) => setTimeout(r, 0))

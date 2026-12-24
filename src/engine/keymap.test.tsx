@@ -990,7 +990,7 @@ describe("show the top of Heard today", () => {
     take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
     useBroadcastStore.setState({ isDesignerOpen: false })
     useDetectionStore.getState().clearDetections()
-    useDetectionStore.getState().addDetection(heard)
+    useDetectionStore.getState().addDetections([heard])
     vi.setSystemTime(Date.now() + SETTLE_MS)
     stop = startKeymap()
   })

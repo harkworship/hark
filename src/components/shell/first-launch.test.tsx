@@ -1009,7 +1009,9 @@ describe("first launch setup", () => {
     it("shows the first verse Hark detects, and a sample of Heard today", async () => {
       await toTry()
       expect(host.textContent).toContain("Waiting for a verse")
-      await act(async () => useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)")))
+      await act(async () =>
+        useDetectionStore.getState().addDetections([detection("John 3:16 (KJV)")]),
+      )
       const found = host.querySelector('[data-slot="setup-found"]')!
       expect(found.textContent).toContain("Hark found it")
       expect(found.textContent).toContain("John 3:16")
@@ -1020,7 +1022,7 @@ describe("first launch setup", () => {
       )
       // A later detection doesn't replace the first.
       await act(async () =>
-        useDetectionStore.getState().addDetection(detection("Psalm 23:1 (KJV)", "The Lord")),
+        useDetectionStore.getState().addDetections([detection("Psalm 23:1 (KJV)", "The Lord")]),
       )
       expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:16")
     })
@@ -1052,7 +1054,9 @@ describe("first launch setup", () => {
             { ...detection("John 3:17 (KJV)", "For God sent not"), confidence: 0.6 },
           ]),
       )
-      await act(async () => useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)")))
+      await act(async () =>
+        useDetectionStore.getState().addDetections([detection("John 3:16 (KJV)")]),
+      )
       await act(async () => {
         listening()
         answer()
@@ -1067,20 +1071,26 @@ describe("first launch setup", () => {
     it("gives a guess from meaning way to a reference said after it", async () => {
       await toTry()
       await act(async () =>
-        useDetectionStore.getState().addDetection({
-          ...detection("John 3:1 (KJV)", "There was a man of the Pharisees"),
-          source: "vector",
-        }),
+        useDetectionStore.getState().addDetections([
+          {
+            ...detection("John 3:1 (KJV)", "There was a man of the Pharisees"),
+            source: "vector",
+          },
+        ]),
       )
       expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:1")
-      await act(async () => useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)")))
+      await act(async () =>
+        useDetectionStore.getState().addDetections([detection("John 3:16 (KJV)")]),
+      )
       expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:16")
       // Another guess after the reference changes nothing.
       await act(async () =>
-        useDetectionStore.getState().addDetection({
-          ...detection("Psalm 23:1 (KJV)", "The Lord is my shepherd"),
-          source: "vector",
-        }),
+        useDetectionStore.getState().addDetections([
+          {
+            ...detection("Psalm 23:1 (KJV)", "The Lord is my shepherd"),
+            source: "vector",
+          },
+        ]),
       )
       expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:16")
     })
@@ -1088,10 +1098,12 @@ describe("first launch setup", () => {
     it("gives a verse found without words way to the same verse with them", async () => {
       await toTry()
       await act(async () =>
-        useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)", "")),
+        useDetectionStore.getState().addDetections([detection("John 3:16 (KJV)", "")]),
       )
       expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:16")
-      await act(async () => useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)")))
+      await act(async () =>
+        useDetectionStore.getState().addDetections([detection("John 3:16 (KJV)")]),
+      )
       expect(host.querySelector('[data-slot="setup-preview"]')?.textContent).toContain(
         "For God so loved the world",
       )
@@ -1107,7 +1119,7 @@ describe("first launch setup", () => {
       )
       try {
         await act(async () =>
-          useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)", "")),
+          useDetectionStore.getState().addDetections([detection("John 3:16 (KJV)", "")]),
         )
         await act(async () => Promise.resolve())
       } finally {
@@ -1123,7 +1135,7 @@ describe("first launch setup", () => {
       await act(async () => button("Skip setup for now")!.click())
       invoke.mockClear()
       await act(async () =>
-        useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)", "")),
+        useDetectionStore.getState().addDetections([detection("John 3:16 (KJV)", "")]),
       )
       expect(invoke.mock.calls.some(([c]) => c === "get_verse")).toBe(false)
     })
@@ -1136,11 +1148,11 @@ describe("first launch setup", () => {
       )
       try {
         await act(async () =>
-          useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)", "")),
+          useDetectionStore.getState().addDetections([detection("John 3:16 (KJV)", "")]),
         )
         act(() => button("Show")!.click())
         await act(async () =>
-          useDetectionStore.getState().addDetection(detection("Psalm 23:1 (KJV)", "The Lord")),
+          useDetectionStore.getState().addDetections([detection("Psalm 23:1 (KJV)", "The Lord")]),
         )
       } finally {
         invoke.mockImplementation(usual)
@@ -1173,7 +1185,9 @@ describe("first launch setup", () => {
 
     it("shows a found verse on the practice screen, and nowhere else", async () => {
       await toTry()
-      await act(async () => useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)")))
+      await act(async () =>
+        useDetectionStore.getState().addDetections([detection("John 3:16 (KJV)")]),
+      )
       expect(host.textContent).toContain("Only you can see this")
       act(() => button("Show")!.click())
       expect(button("Shown")!.disabled).toBe(true)
