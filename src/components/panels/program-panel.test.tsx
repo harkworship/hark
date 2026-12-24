@@ -394,6 +394,17 @@ describe("On screen piece", () => {
     expect(fills()).toEqual(["bg-control"])
   })
 
+  it("keeps a slide that wipes or pushes in under the tag and the ring", async () => {
+    // Those transitions lift their layer. jsdom draws nothing, so this checks
+    // that the picture keeps its layers to itself.
+    useOutputStore.setState({ outputOpen: true })
+    scheduleActions.cueVerse(VERSE, "John 3:16")
+    scheduleActions.commitLive()
+    await act(async () => root.render(<ProgramPanel />))
+    const picture = document.querySelector('[data-slot="monitor"]')!.firstElementChild!
+    expect(picture.classList).toContain("isolate")
+  })
+
   it("rings the monitor in live red with an On air tag only while something is on air", async () => {
     useOutputStore.setState({ outputOpen: true })
     scheduleActions.cueVerse(VERSE, "John 3:16")

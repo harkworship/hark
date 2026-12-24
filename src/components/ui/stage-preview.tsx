@@ -100,9 +100,11 @@ export function StagePreview({
   )
   const silentSlide = useMemo(() => muteSlide(slide), [slide])
   const boxStyle = screenSize ? fitScreen(screenSize) : undefined
+  // isolate: a wipe or a push lifts its layer, and the monitor's tag and ring
+  // must stay in front of it.
   const frameClass = screenSize
-    ? "relative shrink-0 overflow-hidden rounded-md bg-black"
-    : "relative aspect-video w-full overflow-hidden rounded-md bg-black"
+    ? "relative isolate shrink-0 overflow-hidden rounded-md bg-black"
+    : "relative isolate aspect-video w-full overflow-hidden rounded-md bg-black"
 
   // The Program monitor mirrors the live output's transitions.
   if (transition && backgroundKey) {
