@@ -6,6 +6,7 @@ mod meaning_model;
 #[cfg(target_os = "linux")]
 mod media_http;
 mod memstats;
+mod one_copy;
 mod quit;
 mod saved_files;
 mod state;
@@ -75,6 +76,13 @@ pub fn run() {
     // Before anything else, while no other thread can read the environment.
     #[cfg(target_os = "linux")]
     media_http::tune_download_buffer();
+    let context = tauri::generate_context!();
+    // Before anything opens a file in the data folder.
+    let Some(claim) = one_copy::claim(&context.config().identifier) else {
+        return;
+    };
+    let unlocked = claim.as_ref().err().map(ToString::to_string);
+    let mut lock = claim.ok();
     // Keys for development: src-tauri/.env first, then ../.env from the project root. An
     // installed Hark reads no file from whichever folder it was started in.
     #[cfg(debug_assertions)]
@@ -105,16 +113,21 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .invoke_handler(keep_screens_to_their_own(commands_for_the_windows()))
-        .setup(|app| {
+        .setup(move |app| {
+            if let Some(why) = unlocked {
+                log::warn!("Nothing stops a second Hark from opening: {why}");
+            }
             setup(app.handle());
             Ok(())
         })
         .on_window_event(commands::live_output::on_window_event)
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while running tauri application")
-        .run(|_, event| {
+        .run(move |_, event| {
             // The plugins heard of it first, so every file is saved (see saved_files.rs).
             if matches!(event, tauri::RunEvent::Exit) {
+                // Another Hark can open from here on, however long this one takes to go.
+                drop(lock.take());
                 end_now();
             }
         });
