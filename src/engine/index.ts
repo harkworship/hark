@@ -9,6 +9,7 @@ import { startHeardShown } from "./heard-shown"
 import { startKeymap } from "./keymap"
 import { startMicWatch } from "./mic"
 import { startOutputEvents } from "./outputs"
+import { startPressAfterDrag } from "./press-after-drag"
 import { startProgramVideo } from "./program-video"
 import { startRemote } from "./remote"
 import { startScreenWatch } from "./screen-watch"
@@ -43,6 +44,7 @@ const parts: Record<string, () => () => void> = {
   // The summary deck in the schedule follows each rewrite and edit of its points.
   "summary deck": startSummaryDeck,
   keys: startKeymap,
+  "presses after a drag": startPressAfterDrag,
   remote: startRemote,
   outputs: startOutputEvents,
   "lost screens": startScreenWatch,

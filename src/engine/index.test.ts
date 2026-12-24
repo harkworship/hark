@@ -26,6 +26,7 @@ vi.mock("./sermon-timer", () => ({ sermonTimer: {} }))
 vi.mock("./detection", () => ({ startDetectionEvents: () => detectionOff }))
 vi.mock("./sermon", () => ({ sermon: {}, startSermonLoop: part("sermon") }))
 vi.mock("./keymap", () => ({ startKeymap: part("keys") }))
+vi.mock("./press-after-drag", () => ({ startPressAfterDrag: part("presses after a drag") }))
 vi.mock("./remote", () => ({ startRemote: part("remote") }))
 vi.mock("./outputs", () => ({ outputs: {}, startOutputEvents: part("outputs") }))
 vi.mock("./screen-watch", () => ({ startScreenWatch: part("lost screens") }))
@@ -67,6 +68,7 @@ describe("startEngine", () => {
       "mic",
       "outputs",
       "pptx-changed",
+      "presses after a drag",
       "program video",
       "remote",
       "sermon",
