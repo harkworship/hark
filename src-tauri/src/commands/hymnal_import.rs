@@ -23,6 +23,7 @@ mod openlyrics;
 mod text;
 mod xml;
 
+use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -158,8 +159,8 @@ fn file_label(path: &Path) -> String {
 
 /// The text of a hymnal file, without the byte order mark some editors put in front.
 fn read_text(path: &Path) -> std::io::Result<String> {
-    let text = std::fs::read_to_string(path)?;
-    Ok(text.strip_prefix('\u{feff}').map(str::to_owned).unwrap_or(text))
+    let bytes = std::fs::read(path)?;
+    xml::text_of(&bytes).map(Cow::into_owned).map_err(std::io::Error::other)
 }
 
 /// What to say when a hymnal file or its folder can't be read.

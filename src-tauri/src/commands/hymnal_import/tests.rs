@@ -570,6 +570,49 @@ fn txt_folder_skips_unparseable_files() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// Songs people type themselves have headings and no title line.
+#[test]
+fn a_song_that_starts_with_a_heading_is_named_after_its_file() {
+    let dir = temp_dir();
+    let words = "Verse 1\nCome and sing\n\nChorus:\nSing it out\n\nVerse 2\nCome again\n";
+    std::fs::write(dir.join("012 - Come And Sing.txt"), words).unwrap();
+    std::fs::write(dir.join("013.txt"), "1\nWe walk by faith\nand not by sight\n").unwrap();
+    std::fs::write(dir.join("Morning Song.txt"), "\n[no heading]\nLight\n").unwrap();
+
+    let (songs, errors) = parse_txt_folder(&dir).unwrap();
+    assert_eq!(errors, Vec::<String>::new());
+    let named: Vec<_> = songs.iter().map(|s| (s.number, s.title.as_str())).collect();
+    assert_eq!(named, [(Some(12), "Come And Sing"), (Some(13), "We walk by faith"), (None, "[no heading]")]);
+    let sections = |song: usize| -> Vec<_> {
+        songs[song].sections.iter().map(|s| (s.label.as_str(), s.kind.as_str(), s.text.as_str())).collect()
+    };
+    assert_eq!(
+        sections(0),
+        [("Verse 1", "verse", "Come and sing"), ("Chorus", "chorus", "Sing it out"), ("Verse 2", "verse", "Come again")]
+    );
+    assert_eq!(sections(1), [("Verse 1", "verse", "We walk by faith\nand not by sight")]);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Old Notepad files are in the computer's own letters, and "Unicode" ones in UTF-16.
+#[test]
+fn a_text_song_in_other_letters_is_read_or_told_plainly() {
+    let dir = temp_dir();
+    let song = "Père éternel\n1\nÉcoute\n";
+    let wide: Vec<u8> = format!("\u{feff}{song}").encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let old: Vec<u8> = song.chars().map(|c| u8::try_from(u32::from(c)).unwrap()).collect();
+    std::fs::write(dir.join("1.txt"), wide).unwrap();
+    std::fs::write(dir.join("2.txt"), old).unwrap();
+
+    let (songs, errors) = parse_txt_folder(&dir).unwrap();
+    assert_eq!(songs.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["Père éternel"]);
+    assert_eq!(
+        errors,
+        ["2.txt: Hark can't read some of its letters. Save it as UTF-8, then import it again."]
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 // ── ImportResult serde ───────────────────────────────────────────
 
 #[test]

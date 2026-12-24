@@ -108,9 +108,9 @@ fn node_from(e: &BytesStart) -> Result<XmlNode, String> {
     Ok(XmlNode::element(name, attrs))
 }
 
-/// The text of an XML file. One that isn't UTF-8 or UTF-16 is read in the encoding its
-/// first line names. A guess would put the wrong letters on screen.
-pub(super) fn xml_text(bytes: &[u8]) -> Result<Cow<'_, str>, String> {
+/// The text of a hymnal file. One that isn't UTF-8 or UTF-16 is read in the encoding its
+/// first line names, as XML can. A guess would put the wrong letters on screen.
+pub(super) fn text_of(bytes: &[u8]) -> Result<Cow<'_, str>, String> {
     let found = detect_encoding(bytes).unwrap_or(DetectedEncoding::AsciiCompatible);
     let bytes = &bytes[found.bom_len()..];
     let as_named = || match Reader::from_reader(bytes).read_event_into(&mut Vec::new()) {

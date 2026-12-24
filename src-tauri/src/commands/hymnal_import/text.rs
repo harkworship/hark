@@ -1,4 +1,5 @@
-//! The Seventh-day Adventist text layout: a folder with one hymn in each `NNN.txt`.
+//! A folder of text files with one song in each. The layout is the Seventh-day Adventist
+//! one, `NNN.txt`, and the "Verse 1" headings people type themselves work too.
 
 use std::path::{Path, PathBuf};
 
@@ -7,11 +8,12 @@ use hark_decks::disk_reason;
 
 use super::{capitalize, file_label, read_text, song_sort_key, unread};
 
-/// Words that start a non-stanza section, optionally followed by a number. The
-/// list is fixed so a short lyric line like "Alleluia!" is never read as a
-/// header. Same list as `WORD_MARKER` in `data/download-hymnal.ts`.
+/// Words that start a section, optionally followed by a number. The list is fixed so
+/// a short lyric line like "Alleluia!" is never read as a header. It is `WORD_MARKER`
+/// in `data/download-hymnal.ts` and "verse", which that hymnal never writes.
 fn match_word_marker(line: &str) -> Option<(String, Option<String>)> {
     const WORDS: &[&str] = &[
+        "verse",
         "refrain",
         "chorus",
         "bridge",
@@ -45,6 +47,7 @@ fn match_word_marker(line: &str) -> Option<(String, Option<String>)> {
 /// `kind` for a word marker, matching `markerKind` in the TS source.
 fn marker_kind(word: &str) -> &'static str {
     match word {
+        "verse" => "verse",
         "refrain" => "refrain",
         "chorus" => "chorus",
         "bridge" => "bridge",
@@ -81,10 +84,20 @@ struct TxtSection {
     pub(super) lines: Vec<String>,
 }
 
+/// Whether a line starts a section: a bare number or a word such as "Chorus 2".
+fn is_marker(line: &str) -> bool {
+    is_number(line) || match_word_marker(line).is_some()
+}
+
+fn is_number(line: &str) -> bool {
+    !line.is_empty() && line.chars().all(|c| c.is_ascii_digit())
+}
+
 /// Parse one raw hymn file into `(number, title, sections)`. Ported from
-/// `parseHymn` in `data/download-hymnal.ts`. `fallback_number` comes from the
-/// file name and is used only when the title line has no leading number.
-fn parse_txt_hymn(raw: &str, fallback_number: Option<i64>) -> (Option<i64>, String, Vec<NewSongSection>) {
+/// `parseHymn` in `data/download-hymnal.ts`. `file` is the file's name without
+/// its ending. Its number is used only when the title line has none, and its
+/// words only when the file starts with a section, so has no title line.
+fn parse_txt_hymn(raw: &str, file: &str) -> (Option<i64>, String, Vec<NewSongSection>) {
     let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
     let lines: Vec<&str> = normalized.split('\n').collect();
 
@@ -94,12 +107,18 @@ fn parse_txt_hymn(raw: &str, fallback_number: Option<i64>) -> (Option<i64>, Stri
         i += 1;
     }
     let title_line = lines.get(i).map_or("", |l| l.trim());
-    i += 1;
-
-    let (mut number, mut title) = (fallback_number, title_line.to_string());
-    if let Some((n, t)) = parse_title_line(title_line) {
-        number = Some(n);
-        title = t;
+    let (mut number, words) = split_number(file);
+    let mut title = title_line.to_string();
+    if is_marker(title_line) {
+        // "012.txt" names no title either. Its first line sung is how people know it.
+        let sung = || lines[i..].iter().map(|l| l.trim()).find(|l| !l.is_empty() && !is_marker(l));
+        title = Some(words).filter(|w| !w.is_empty()).or_else(sung).unwrap_or_default().to_string();
+    } else {
+        i += 1;
+        if let Some((n, t)) = parse_title_line(title_line) {
+            number = Some(n);
+            title = t;
+        }
     }
 
     let mut sections: Vec<TxtSection> = Vec::new();
@@ -112,7 +131,7 @@ fn parse_txt_hymn(raw: &str, fallback_number: Option<i64>) -> (Option<i64>, Stri
         }
 
         // A bare number starts a stanza (verse).
-        if !t.is_empty() && t.chars().all(|c| c.is_ascii_digit()) {
+        if is_number(t) {
             let n: i64 = t.parse().unwrap_or(0);
             sections.push(TxtSection {
                 label: format!("Verse {n}"),
@@ -165,11 +184,11 @@ fn parse_txt_hymn(raw: &str, fallback_number: Option<i64>) -> (Option<i64>, Stri
     (number, title, out)
 }
 
-/// Leading-number fallback from a `NNN.txt` file name, if any.
-fn number_from_filename(path: &Path) -> Option<i64> {
-    let stem = path.file_stem().and_then(|s| s.to_str())?;
-    let digits: String = stem.chars().take_while(char::is_ascii_digit).collect();
-    digits.parse::<i64>().ok()
+/// The number a file's name starts with, if any, and the words after it.
+fn split_number(file: &str) -> (Option<i64>, &str) {
+    let words = file.trim_start_matches(|c: char| c.is_ascii_digit());
+    let number = file[..file.len() - words.len()].parse().ok();
+    (number, words.trim_start_matches(|c: char| !c.is_alphanumeric()).trim_end())
 }
 
 /// Parse a folder of `NNN.txt` hymn files in the SDA raw-text layout.
@@ -202,8 +221,8 @@ pub(super) fn parse_txt_folder(dir: &Path) -> Result<(Vec<NewSong>, Vec<String>)
                 continue;
             }
         };
-        let fallback = number_from_filename(&path);
-        let (number, title, sections) = parse_txt_hymn(&raw, fallback);
+        let file = path.file_stem().unwrap_or_default().to_string_lossy();
+        let (number, title, sections) = parse_txt_hymn(&raw, &file);
         if title.is_empty() {
             errors.push(format!("{label}: missing title"));
             continue;
