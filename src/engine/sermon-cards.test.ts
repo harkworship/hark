@@ -10,6 +10,7 @@ import { useTranscriptStore } from "@/stores/transcript-store"
 import { RESUME_WITHIN_MS } from "@/lib/sermon-timer"
 import { freeAccount } from "@/test/cloud-account"
 import { island } from "./island"
+import { currentSermon } from "./remote-sermon"
 import {
   LONG_SERMON_MS,
   OFF_GRACE_MS,
@@ -456,6 +457,30 @@ describe("the window to resume", () => {
 
 describe("asking to sign in", () => {
   beforeEach(() => useCloudStore.setState({ phase: "signedOut", email: null, account: null }))
+
+  it.each(["signedOut", "signingIn"] as const)(
+    "promises no summary on the phone, before End or after it (%s)",
+    async (phase) => {
+      useCloudStore.setState({ phase })
+      useSermonSummaryStore.setState({ paragraphs: [] })
+      expect(currentSermon().after_end).toBe("timer")
+      sermon.toggle()
+      await endSermon()
+      expect(currentSermon().banner).toMatchObject({
+        title: expect.stringMatching(/^Sermon ended at/),
+        detail: "Resume sermon works for 10 minutes.",
+      })
+    },
+  )
+
+  it("says the timer carries on, not the summary, when the sermon is picked up again", async () => {
+    await endSermon()
+    await listenAgain()
+    expect(notice()).toMatchObject({
+      title: "Sermon picked up again",
+      detail: expect.stringMatching(/^The timer carries on from/),
+    })
+  })
 
   it("asks once a sermon, with Sign in as the primary and Timer only beside it", async () => {
     manyWords()

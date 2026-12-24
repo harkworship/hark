@@ -13,6 +13,7 @@ const facts = (over: Partial<SermonFacts> = {}): SermonFacts => ({
   didntStart: false,
   summariesOn: true,
   autoSave: false,
+  begun: true,
   signedOut: false,
   accountOffline: false,
   cloudProblem: null,
@@ -78,6 +79,30 @@ describe("the Sermon block a phone reads", () => {
     expect(at(ENDED_BANNER_MS).resume).toEqual({ minutes: 34 })
   })
 
+  it("never says a summary is being written when none can be", () => {
+    const resume = { minutes: 34, stoppedAt: 1_000_000 }
+    const ended = (over: Partial<SermonFacts>) =>
+      sermonBlock(facts({ resume, ...over })).banner!.detail
+    const only = "Resume sermon works for 10 minutes."
+    expect(ended({ signedOut: true })).toBe(only)
+    expect(ended({ cloudProblem: "free_hour_used" })).toBe(only)
+    expect(ended({ cloudProblem: "allowance_used" })).toBe(only)
+    expect(ended({ accountOffline: true })).toBe(only)
+    // Ended before there were words enough for one.
+    expect(ended({ begun: false })).toBe(only)
+  })
+
+  it("says End only ends the timer when there is no summary and none can be written", () => {
+    const end = (over: Partial<SermonFacts>) =>
+      sermonBlock(facts({ ...running, autoSave: true, ...over })).after_end
+    expect(end({ signedOut: true, begun: false })).toBe("timer")
+    expect(end({ cloudProblem: "free_hour_used", begun: false })).toBe("timer")
+    // The part written before the trouble is still saved.
+    expect(end({ cloudProblem: "free_hour_used" })).toBe("save")
+    // Early in a sermon the summary is still to come.
+    expect(end({ begun: false })).toBe("save")
+  })
+
   it("drops the ended banner when the resume window closes early", () => {
     expect(sermonBlock(facts({ resume: null })).banner).toBeUndefined()
   })
@@ -94,6 +119,10 @@ describe("the Sermon block a phone reads", () => {
     const b = sermonBlock(facts({ ...running, micProblem: true, signedOut: true })).banner!
     expect(b).toMatchObject({ title: "Hark can't hear the sermon", tone: "problem" })
     expect(b.detail).toContain("Fix the mic on the computer")
+    // Signed out, no summary is waiting for the mic.
+    expect(b.detail).not.toContain("summary")
+    const signedIn = sermonBlock(facts({ ...running, micProblem: true })).banner!
+    expect(signedIn.detail).toContain("the summary waits for the mic")
   })
 
   it("draws asks and news grey and cloud trouble amber, each while it lasts", () => {
