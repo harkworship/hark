@@ -547,6 +547,11 @@ it("says the service is starting when a countdown with no end message runs out",
 
   await push({ countdown: { ...countdown, endsAtEpochMs: Date.now() - 1000 } })
   expect(host.textContent).toBe("Starting now")
+
+  // The next countdown counts. It doesn't open on the last one's end message.
+  await push({ countdown })
+  expect(host.textContent).not.toContain("Starting now")
+  expect(host.textContent).toContain("1:00")
 })
 
 describe("a slide with a picture behind it", () => {

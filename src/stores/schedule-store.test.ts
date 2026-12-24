@@ -923,6 +923,18 @@ describe("bilingual display snapshot", () => {
     expect(item.pairedLabel).toBe("Twi Hymnal")
   })
 
+  it("keeps each chosen stanza beside its own translation when only some are used", () => {
+    const [verse2, refrain] = [2, 1]
+    scheduleActions.cueSong(SONG, 0, {
+      displayMode: "both",
+      sibling: SIBLING,
+      only: [refrain, verse2],
+    })
+    const cued = useScheduleStore.getState().cuedItem as SongScheduleItem
+    expect(cued.sections).toEqual([SONG.sections[refrain], SONG.sections[verse2]])
+    expect(cued.pairedSections?.map((s) => s?.text ?? null)).toEqual(["twi ref", null])
+  })
+
   it("mode 'primary' leaves the bilingual fields absent (undefined, not null)", () => {
     scheduleActions.cueSong(SONG, 0, { displayMode: "primary", sibling: SIBLING })
     const cued = useScheduleStore.getState().cuedItem as SongScheduleItem

@@ -132,6 +132,33 @@ it("keeps a short verse at full size", async () => {
   expect(words).toMatchObject([{ text: "Jesus wept.", size: 88 }])
 })
 
+it("fits the words on the stage page again each time they change", async () => {
+  // A box 1,000 wide and 400 high, in letters 80 high at most.
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1000)
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(400)
+  vi.spyOn(Element.prototype, "scrollWidth", "get").mockReturnValue(1000)
+  vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+    const size = parseFloat((this as HTMLElement).style.fontSize)
+    return Math.ceil(((this.textContent ?? "").length * size * 0.52) / 1000) * size
+  })
+  vi.spyOn(window, "getComputedStyle").mockReturnValue({ fontSize: "80px" } as CSSStyleDeclaration)
+  const sizeOnPage = (text: string) =>
+    [...page.querySelectorAll("p")].find((p) => p.textContent === text)!.style.fontSize
+  const show = (text: string) =>
+    act(async () =>
+      state.heard.get("live-output-changed")!({
+        payload: { verse: { reference: "Esther 8:9", segments: [{ text }] }, theme: {} },
+      }),
+    )
+
+  await lines("Jesus wept.")
+  expect(sizeOnPage("Jesus wept.")).toBe("80px")
+  await show(LONGEST)
+  expect(parseFloat(sizeOnPage(LONGEST))).toBeLessThan(45)
+  await show("Jesus wept.")
+  expect(sizeOnPage("Jesus wept.")).toBe("80px")
+})
+
 describe("the line for what comes next", () => {
   const line = async (stage: object) => {
     state.live = null

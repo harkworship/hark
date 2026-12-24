@@ -201,6 +201,27 @@ describe("schedule row content", () => {
     expect(row(1).className).toContain("bg-sel")
   })
 
+  it("tags a clip and a slide in Preview Next too, not only words", async () => {
+    const deck = {
+      id: "d1",
+      kind: "presentation",
+      source: "manual",
+      presentationId: "deck",
+      title: "Notices",
+      master: { elements: [] },
+      slides: [{ id: "one", background: { type: "solid", color: "#000" }, elements: [] }],
+    } as unknown as ScheduleItem
+    await act(async () => useScheduleStore.setState({ items: [...rows, deck] }))
+    for (const [id, i] of [
+      ["v1", 2],
+      ["d1", 4],
+    ] as const) {
+      await act(async () => scheduleActions.selectItem(id))
+      expect(row(i).querySelector('[data-slot="next-tag"]')?.textContent, id).toBe("Next")
+      expect(document.querySelectorAll('[data-slot="next-tag"]')).toHaveLength(1)
+    }
+  })
+
   it("swaps Next for On air when the row is taken", async () => {
     await act(async () => scheduleActions.takeItem("s1"))
     expect(row(0).querySelector('[data-slot="on-air-tag"]')?.textContent).toBe("On air")
