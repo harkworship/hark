@@ -1783,8 +1783,8 @@ describe("Theme Studio", () => {
       act(() => {
         slide().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))
       })
-      const mover = get("application", "Move the photo")
-      expect(hints()).toContain("Move the photo inside")
+      const mover = get("application", "Move the video")
+      expect(hints()).toContain("Move the video inside")
       const before = d()
       const past = themeUi.get().past.length
 
@@ -1809,7 +1809,7 @@ describe("Theme Studio", () => {
       expect(d().background.focus ?? null).toBeNull()
 
       key(mover, "Escape")
-      expect(all("application", "Move the photo")).toHaveLength(0)
+      expect(all("application", "Move the video")).toHaveLength(0)
     })
 
     it("starts a new photo or video centred, wherever the last one was moved to", () => {
@@ -1836,6 +1836,24 @@ describe("Theme Studio", () => {
       expect(d().background.focus ?? null).toBeNull()
     })
 
+    it("calls a video a video in every tool that changes it", () => {
+      useVideo()
+      click(get("button", "Background"))
+      click(get("button", "Adjust video"))
+      const panel = get("complementary", "Adjust video")
+      expect(get("button", "Reset video")).toBeTruthy()
+      expect(panel.textContent).not.toMatch(/photo/i)
+
+      click(get("button", "Filters"))
+      expect(get("complementary", "Filters").textContent).toContain("Adjust video sits on top")
+      click(get("button", "Background colour"))
+      expect(get("complementary", "Background").textContent).toContain("the place of the video")
+
+      key(get("button", "Position"), "Enter")
+      expect(all("menuitem", /photo/)).toHaveLength(0)
+      expect(get("menuitem", "Centre the video")).toBeTruthy()
+    })
+
     it("takes the video off with Del, as its hint and menu say", () => {
       useVideo()
       pointer(slide(), "pointerdown")
@@ -1858,7 +1876,7 @@ describe("Theme Studio", () => {
       act(() => {
         slide().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))
       })
-      const mover = get("application", "Move the photo")
+      const mover = get("application", "Move the video")
       expect(document.activeElement).toBe(mover)
       const y = () => d().background.focus!.y
       // Down brings the picture down, which shows more of its top.
@@ -1879,7 +1897,7 @@ describe("Theme Studio", () => {
       act(() => {
         slide().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))
       })
-      const mover = get("application", "Move the photo")
+      const mover = get("application", "Move the video")
       pointer(mover, "pointerdown", { clientX: 100, clientY: 100 })
       pointer(window, "pointermove", { clientX: 124, clientY: 124 })
       pointer(window, "pointerup", { clientX: 124, clientY: 124 })
@@ -1894,7 +1912,7 @@ describe("Theme Studio", () => {
         slide().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))
       })
       const before = d()
-      pointer(get("application", "Move the photo"), "pointerdown", { clientX: 100, clientY: 100 })
+      pointer(get("application", "Move the video"), "pointerdown", { clientX: 100, clientY: 100 })
       pointer(window, "pointermove", { clientX: 100, clientY: 160 })
       expect(video.style.objectPosition).not.toBe("50% 50%")
       act(() => {

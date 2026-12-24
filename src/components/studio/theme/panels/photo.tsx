@@ -1,4 +1,4 @@
-/** What changes the background's photo or video: Filters and Adjust photo. */
+/** What changes the background's photo or video: Filters and Adjust. */
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { useBroadcastStore } from "@/stores"
@@ -7,7 +7,7 @@ import { FILTER_NAMES, filterCss } from "@/lib/element-look"
 import { Helper, Section, SidePanel } from "../../shell"
 import { SliderRow, SwitchRow } from "../../fields"
 import { themeUi, useThemeUi } from "../studio-ui"
-import { edit, setAdjust, setFilter, step } from "../actions"
+import { edit, pictureWord, setAdjust, setFilter, step } from "../actions"
 
 /**
  * Filter presets for the photo or video. They are CSS filters, worked out by
@@ -16,6 +16,7 @@ import { edit, setAdjust, setFilter, step } from "../actions"
 export function FiltersPanel() {
   const filter = useBroadcastStore((s) => s.draftTheme?.background.filter ?? null)
   const bg = useBroadcastStore((s) => s.draftTheme?.background)
+  const word = useBroadcastStore((s) => pictureWord(s.draftTheme))
   const picture = bg?.type === "image" || bg?.type === "video"
   const photo = bg?.type === "image" ? (bg.image?.url ?? null) : null
   const type = filter?.type ?? "none"
@@ -71,7 +72,7 @@ export function FiltersPanel() {
               onChange={(strength) => setFilter({ ...filter, strength }, false)}
             />
           )}
-          <Helper>The output shows the same filter. Adjust photo sits on top of it.</Helper>
+          <Helper>The output shows the same filter. Adjust {word} sits on top of it.</Helper>
         </>
       )}
     </SidePanel>
@@ -81,6 +82,7 @@ export function FiltersPanel() {
 export function AdjustPanel() {
   const adjust = useBroadcastStore((s) => s.draftTheme?.background.adjust) ?? NO_ADJUST
   const type = useBroadcastStore((s) => s.draftTheme?.background.type)
+  const word = useBroadcastStore((s) => pictureWord(s.draftTheme))
   const compare = useThemeUi((s) => s.compare)
   const picture = type === "image" || type === "video"
   const row = (
@@ -102,13 +104,13 @@ export function AdjustPanel() {
     />
   )
   return (
-    <SidePanel title="Adjust photo" onClose={themeUi.closePanel}>
+    <SidePanel title={`Adjust ${word}`} onClose={themeUi.closePanel}>
       {!picture ? (
         <Helper>Add a photo or video to the background to adjust it.</Helper>
       ) : (
         <>
           <p className="text-[14px] text-text-2">
-            Soften and darken the photo so the words stay easy to read.
+            Soften and darken the {word} so the words stay easy to read.
           </p>
           <Section title="Keep words readable">
             {row("blur", "Blur", [0, 100])}
@@ -116,7 +118,7 @@ export function AdjustPanel() {
             {row("vignette", "Vignette", [0, 100])}
           </Section>
           <Section
-            title="Photo"
+            title={word === "video" ? "Video" : "Photo"}
             action={
               <Button
                 variant="link"
@@ -125,7 +127,7 @@ export function AdjustPanel() {
                   edit((t) => ({ ...t, background: { ...t.background, adjust: null } }))
                 }
               >
-                Reset photo
+                Reset {word}
               </Button>
             }
           >

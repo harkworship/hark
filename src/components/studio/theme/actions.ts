@@ -22,6 +22,7 @@ export {
   setFocus,
   darkenPhoto,
   hasPicture,
+  pictureWord,
 } from "./actions/background"
 export { dropPicks, pickPhoto, pickVideo, pickLogo, releasePhotos } from "./actions/uploads"
 export {

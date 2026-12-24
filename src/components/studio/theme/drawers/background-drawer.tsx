@@ -12,6 +12,7 @@ import {
   draft,
   setBackgroundGradient,
   themeGradientCss,
+  pictureWord,
 } from "../actions"
 import { useBroadcastStore } from "@/stores"
 import { useThemeUi, themeUi } from "../studio-ui"
@@ -68,6 +69,7 @@ function setVideo(path: string) {
 export function BackgroundDrawer() {
   const bg = useBroadcastStore((s) => s.draftTheme?.background)
   const uploads = useThemeUi((s) => s.uploads)
+  const word = useBroadcastStore((s) => pictureWord(s.draftTheme))
   const brandColours = useBrandStore((s) => s.colours)
   const [adding, setAdding] = useState(false)
   if (!bg) return null
@@ -148,7 +150,7 @@ export function BackgroundDrawer() {
             onClick={() => themeUi.set({ sel: "background", panel: "adjust" })}
           >
             <SlidersHorizontalIcon />
-            Adjust photo
+            Adjust {word}
           </Button>
         )}
       </Section>

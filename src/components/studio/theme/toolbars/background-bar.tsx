@@ -12,6 +12,7 @@ import { themeUi, useThemeUi } from "../studio-ui"
 import {
   editorGradient,
   pickPhoto,
+  pictureWord,
   removePicture,
   setFocus,
   setPhoto,
@@ -33,6 +34,7 @@ function useBackgroundFill(): string | null {
 
 export function BackgroundBar() {
   const type = useBroadcastStore((s) => s.draftTheme?.background.type)
+  const word = useBroadcastStore((s) => pictureWord(s.draftTheme))
   const fill = useBackgroundFill()
   const panel = useThemeUi((s) => s.panel)
   const compare = useThemeUi((s) => s.compare)
@@ -80,7 +82,7 @@ export function BackgroundBar() {
       <ToolButton
         label="Adjust"
         icon={SlidersHorizontalIcon}
-        tip={picture ? "Adjust photo" : "Adjust works on a photo or video"}
+        tip={picture ? `Adjust ${word}` : "Adjust works on a photo or video"}
         disabled={!picture}
         pressed={panel === "adjust"}
         onClick={() => themeUi.togglePanel("adjust")}
@@ -93,18 +95,24 @@ export function BackgroundBar() {
         trigger={
           <ToolButton
             label="Position"
-            tip={picture ? "Photo position" : "Position works on a photo or video"}
+            tip={
+              picture
+                ? type === "video"
+                  ? "Video position"
+                  : "Photo position"
+                : "Position works on a photo or video"
+            }
             icon={MoveIcon}
             disabled={!picture}
           />
         }
         spec={[
           {
-            label: "Move the photo",
+            label: `Move the ${word}`,
             hint: "Double-click",
             onSelect: () => themeUi.set({ movePhoto: true, panel: null, compare: false }),
           },
-          { label: "Centre the photo", onSelect: () => setFocus(null) },
+          { label: `Centre the ${word}`, onSelect: () => setFocus(null) },
         ]}
       />
       <ToolButton
@@ -130,7 +138,7 @@ export function BackgroundBar() {
           picture
             ? [
                 {
-                  label: type === "video" ? "Remove video" : "Remove photo",
+                  label: `Remove ${word}`,
                   hint: "Del",
                   onSelect: removePicture,
                 },

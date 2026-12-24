@@ -141,6 +141,11 @@ export function darkenPhoto(): void {
   setAdjust({ darken: Math.min(90, now + 20) })
 }
 
+/** What the tools call the picture behind the words. */
+export function pictureWord(t: BroadcastTheme | null): "photo" | "video" {
+  return t?.background.type === "video" ? "video" : "photo"
+}
+
 /** A photo or video sits behind the words, so Darken photo can help. */
 export function hasPicture(t: BroadcastTheme | null): boolean {
   return t?.background.type === "image" || t?.background.type === "video"

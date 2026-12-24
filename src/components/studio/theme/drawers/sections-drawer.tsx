@@ -17,6 +17,7 @@ import { MoreColours } from "../more-colours"
 import {
   colourEdit,
   draft,
+  pictureWord,
   resetChorus,
   setAdjust,
   setChorus,
@@ -131,6 +132,7 @@ export function SectionsDrawer() {
   const bgType = useBroadcastStore((s) => s.draftTheme?.background.type)
   const darken = useBroadcastStore((s) => s.draftTheme?.background.adjust?.darken ?? 0)
   const colours = useChorusColours()
+  const word = useBroadcastStore((s) => pictureWord(s.draftTheme))
   const picture = bgType === "image" || bgType === "video"
   const same = !chorus
   const onChorus = part === "chorus"
@@ -201,7 +203,7 @@ export function SectionsDrawer() {
           <Section title="Background darkness">
             {picture ? (
               <SliderRow
-                label={onChorus && chorus ? "Darken photo on choruses" : "Darken photo"}
+                label={onChorus && chorus ? `Darken ${word} on choruses` : `Darken ${word}`}
                 value={onChorus && chorus ? (chorus.darkness ?? darken) : darken}
                 min={0}
                 max={90}

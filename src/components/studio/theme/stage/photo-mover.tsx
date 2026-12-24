@@ -1,7 +1,8 @@
 import { useCallback } from "react"
 import { focusOf } from "@/lib/background-adjust"
+import { useBroadcastStore } from "@/stores"
 import { useThemeUi } from "../studio-ui"
-import { draft, setFocus } from "../actions"
+import { draft, pictureWord, setFocus } from "../actions"
 import { startPhotoDrag } from "./draw"
 
 /** Arrow keys nudge the photo while it is ready to move. */
@@ -25,6 +26,7 @@ function onPhotoKey(e: React.KeyboardEvent<HTMLElement>) {
 /** Covers the slide while the photo is ready to move. */
 export function PhotoMover({ k }: { k: number }) {
   const on = useThemeUi((s) => s.movePhoto)
+  const word = useBroadcastStore((s) => pictureWord(s.draftTheme))
   const focusRef = useCallback((node: HTMLDivElement | null) => {
     node?.focus()
   }, [])
@@ -33,8 +35,8 @@ export function PhotoMover({ k }: { k: number }) {
     <div
       ref={focusRef}
       role="application"
-      aria-label="Move the photo"
-      aria-roledescription="Photo position"
+      aria-label={`Move the ${word}`}
+      aria-roledescription={word === "video" ? "Video position" : "Photo position"}
       tabIndex={0}
       onPointerDown={(e) => startPhotoDrag(e, k)}
       onKeyDown={onPhotoKey}

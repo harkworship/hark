@@ -3,7 +3,7 @@ import type { ThemePanel } from "../studio-ui"
 import { keysToSlideWhenGone } from "../focus"
 import { useThemeUi, themeUi, chorusOnShow } from "../studio-ui"
 import { useBroadcastStore } from "@/stores"
-import { hasPicture, darkenPhoto, edit } from "../actions"
+import { hasPicture, pictureWord, darkenPhoto, edit } from "../actions"
 import { KEY } from "../../keys"
 import { HintRow, Chip } from "../../shell"
 import { Button } from "@/components/ui/button"
@@ -47,11 +47,11 @@ function useHints(): Hint[] {
   const layouts = useThemeUi((s) => s.mode === "song" && s.tab === "layouts" && s.drawerOpen)
   const song = useThemeUi((s) => s.mode === "song")
   const picture = useBroadcastStore((s) => hasPicture(s.draftTheme))
-  const video = useBroadcastStore((s) => s.draftTheme?.background.type === "video")
+  const word = useBroadcastStore((s) => pictureWord(s.draftTheme))
   if (menuOpen) return [["Esc", "Close"]]
   if (movePhoto)
     return [
-      ["Drag", "Move the photo inside"],
+      ["Drag", `Move the ${word} inside`],
       ["Arrow keys", "Nudge, Shift for more"],
       ["Esc", "Done"],
     ]
@@ -81,8 +81,8 @@ function useHints(): Hint[] {
     ]
   if (sel === "background" && picture)
     return [
-      ["Double-click", "Move the photo inside"],
-      ["Del", video ? "Remove video" : "Remove photo"],
+      ["Double-click", `Move the ${word} inside`],
+      ["Del", `Remove ${word}`],
       ["Esc", "Clear the pick"],
     ]
   if (sel === "background" || sel === "shade")

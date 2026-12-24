@@ -9,6 +9,7 @@ import {
   colourEdit,
   draft,
   editorGradient,
+  pictureWord,
   setBackground,
   setBackgroundGradient,
   themeColours,
@@ -45,7 +46,7 @@ export function ColourPanel() {
       {(picture || bg.type === "transparent") && (
         <Helper>
           {picture
-            ? "A colour or gradient takes the place of the photo. Undo puts it back."
+            ? `A colour or gradient takes the place of the ${pictureWord(draft())}. Undo puts it back.`
             : "A colour or gradient covers the camera. Undo puts it back."}
         </Helper>
       )}
