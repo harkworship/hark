@@ -32,42 +32,13 @@ export const lookEdits: Part<LookState> = (set, get) => ({
     get().snapshot()
     set({ draft: { ...draft, master: change(draft.master) } })
   },
-  updateTransition: (patch, history = true) => {
-    const { draft, activeSlideId, masterMode } = get()
+  updateMasterTransition: (patch, history) => {
+    const { draft } = get()
     if (!draft) return
     if (history) get().snapshot()
-    if (masterMode) {
-      set({
-        draft: {
-          ...draft,
-          master: {
-            ...draft.master,
-            transition: {
-              ...(draft.master.transition ?? useSettingsStore.getState().defaultTransition),
-              ...patch,
-            },
-          },
-        },
-      })
-      return
-    }
+    const base = draft.master.transition ?? useSettingsStore.getState().defaultTransition
     set({
-      draft: {
-        ...draft,
-        slides: draft.slides.map((s) =>
-          s.id === activeSlideId
-            ? {
-                ...s,
-                transition: {
-                  ...(s.transition ??
-                    draft.master.transition ??
-                    useSettingsStore.getState().defaultTransition),
-                  ...patch,
-                },
-              }
-            : s,
-        ),
-      },
+      draft: { ...draft, master: { ...draft.master, transition: { ...base, ...patch } } },
     })
   },
   setSlidesTransition: (ids, spec, history = true) => {

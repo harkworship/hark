@@ -70,6 +70,10 @@ describe("readability maths", () => {
     expect(parseColour("#fff")).toEqual([255, 255, 255])
     expect(parseColour("#102030")).toEqual([16, 32, 48])
     expect(parseColour("rgb(1, 2, 3)")).toEqual([1, 2, 3])
+    expect(parseColour("rgba(1, 2, 3, 0.5)")).toEqual([1, 2, 3])
+    // One it can't read counts as white, a part it can't read too.
+    expect(parseColour("tomato")).toEqual([255, 255, 255])
+    expect(parseColour("rgb(1, x, 3)")).toEqual([255, 255, 255])
   })
 
   it("takes the worst tenth of the pixels, and reads see-through as black", () => {

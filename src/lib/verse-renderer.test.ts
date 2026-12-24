@@ -168,6 +168,23 @@ describe("part of a long verse", () => {
     )
   })
 
+  it("puts the reference over the verse or under it, whichever the theme asks", () => {
+    const verse = { reference: "John 3:16", segments: [{ text: "For God so loved the world" }] }
+    const at = (position: "above" | "below" | "inline") => {
+      const t = { ...theme, reference: { ...theme.reference, position } }
+      const m = computeVerseLayoutMetrics(measuringContext(), t, verse)
+      const [ref, words] = [m.referenceRect!, m.verseRect!]
+      return { ref, words }
+    }
+    const above = at("above")
+    expect(above.ref.y + above.ref.height).toBeLessThanOrEqual(above.words.y)
+    const below = at("below")
+    expect(below.words.y + below.words.height).toBeLessThan(below.ref.y)
+    // Straight after the verse, with no gap of its own.
+    const inline = at("inline")
+    expect(inline.words.y + inline.words.height).toBe(inline.ref.y)
+  })
+
   it("still shrinks when it doesn't fit at that size", () => {
     const words = Array.from({ length: 400 }, () => "word").join(" ")
     const part = { reference: "John 3:16", segments: [{ text: words }], textScale: 0.75 }

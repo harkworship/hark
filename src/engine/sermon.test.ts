@@ -7,7 +7,7 @@ import { RESUME_WITHIN_MS } from "@/lib/sermon-timer"
 import { island } from "./island"
 import { notify } from "./notify"
 import { startMicWatch } from "./mic"
-import { resetSermonState, sermon, startSermonLoop } from "./sermon"
+import { resetSermonState, sermon, showSummaryProblem, startSermonLoop } from "./sermon"
 import { sermonTimer } from "./sermon-timer"
 import { startTranscriptionEvents, transcription } from "./transcription"
 
@@ -1169,6 +1169,20 @@ describe("Sermon off and on with the mic left on", () => {
     expect(offers().at(-1)![1]!.detail).toBe(
       "It's from before this sermon started. Save it to keep it.",
     )
+
+    sermonOn(false)
+    useTranscriptStore.setState({ isTranscribing: false })
+  })
+
+  it("takes down the last sermon's failure when a new one starts", () => {
+    startLoop()
+    preachThenOff()
+    showSummaryProblem("offline")
+    const failures = () => island.get().errors.map((n) => n.title)
+    expect(failures()).toEqual(["Sermon summary isn't updating"])
+    later()
+    sermonOn(true)
+    expect(failures()).toEqual([])
 
     sermonOn(false)
     useTranscriptStore.setState({ isTranscribing: false })

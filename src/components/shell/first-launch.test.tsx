@@ -945,6 +945,8 @@ describe("first launch setup", () => {
       )
       expect(tried()).toBe("4 of 9 tried")
       expect(tile("take").getAttribute("data-tried")).toBe("true")
+      expect(tile("take").querySelector('[aria-label="Tried"]')).not.toBeNull()
+      expect(tile("heard").querySelector('[aria-label="Tried"]')).toBeNull()
       expect(tile("heard").textContent).toContain("Try it now")
       // Nothing reached the room, and nothing was asked of the backend.
       expect(useBroadcastStore.getState().program).toBeNull()

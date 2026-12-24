@@ -1875,6 +1875,21 @@ describe("Theme Studio", () => {
     })
   })
 
+  it("sizes the logo from its bar, keeping its shape", async () => {
+    picked.image = PHOTO
+    click(get("button", "Text"))
+    await act(async () => {
+      get("button", "Add the logo").click()
+      await Promise.resolve()
+    })
+    const logo = () => d().overlays!.find((o) => o.type === "image" && o.role === "logo")!
+    const start = { ...logo() }
+    click(get("button", /^See-through /))
+    nudgeSlider("Size", 20)
+    expect(logo().w).toBe(start.w + 20)
+    expect(logo().h).toBe(Math.round((start.h / start.w) * (start.w + 20)))
+  })
+
   it("resizes the logo from a corner, keeping its shape with Shift", async () => {
     picked.image = PHOTO
     click(get("button", "Text"))
@@ -2232,6 +2247,22 @@ describe("Theme Studio", () => {
       const [, inTheDrawer] = all("button", "Undo")
       click(inTheDrawer!)
       expect(d().reference.color).toBe(before)
+    })
+
+    it("offers the theme's own font only when it isn't one Hark comes with", () => {
+      const offered = (font: string) => {
+        act(() => bs().updateDraft({ verseText: { ...d().verseText, fontFamily: font } }))
+        const row = get("button", /^Verse font: /)
+        key(row, "Enter")
+        const own = all("menuitemcheckbox", /this theme/).concat(all("menuitem", /this theme/))
+        const names = own.map(nameOf)
+        if (own[0]) click(own[0])
+        else key(document.activeElement!, "Escape")
+        return names
+      }
+      expect(offered("Geist Variable")).toEqual([])
+      expect(offered("Papyrus")).toEqual(["Papyrus (this theme)"])
+      expect(useBrandStore.getState().fonts.verse).toBe("Papyrus")
     })
 
     it("offers no Undo when the theme had it already, which would take back something else", () => {

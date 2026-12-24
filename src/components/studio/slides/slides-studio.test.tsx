@@ -232,11 +232,12 @@ function focusCanvas() {
   return c
 }
 
-/** Drag a slide's tile to one side of another and let go. jsdom has no sizes, so 0 is the middle. */
+/** Drag a tile or row to one side of another and let go. jsdom has no sizes, so 0 is the middle. */
 function dragSlide(from: Element, to: Element, side: "before" | "after", letGo = "drop") {
   const send = (el: Element, type: string) => {
     const e = new Event(type, { bubbles: true, cancelable: true })
-    Object.assign(e, { dataTransfer: {}, clientX: side === "before" ? -1 : 1 })
+    const at = side === "before" ? -1 : 1
+    Object.assign(e, { dataTransfer: {}, clientX: at, clientY: at })
     act(() => void el.dispatchEvent(e))
   }
   send(from, "dragstart")
@@ -629,6 +630,11 @@ describe("SlidesStudio", () => {
             cy + 100,
           )
           pointer(window, "pointermove", cx - 100, cy, { shiftKey: true })
+          // The frame turns with the item while it is still held.
+          const handle = document.querySelector("[data-studio-handle][title=Rotate]")!
+          expect(handle.closest<HTMLElement>("[style*=rotate]")!.style.transform).toBe(
+            "rotate(90deg)",
+          )
           pointer(window, "pointerup", cx - 100, cy, { shiftKey: true })
           expect(shape().rotation).toBe(90)
           expect(ps().past).toHaveLength(1)
@@ -1689,6 +1695,23 @@ describe("SlidesStudio", () => {
       expect(get("status", "Moved 2 slides to position 2")).toBeTruthy()
       dragSlide(tile(1), tile(2), "after")
       expect(order()).toEqual([ids[0], ids[2], ids[1]])
+    })
+
+    it("shows one landing line, before the next tile or after the last one", () => {
+      const tile = (n: number) => get("option", new RegExp(`^Slide ${n},`))
+      openGrid()
+      const lines = () =>
+        [1, 2, 3].map((n) => {
+          const line = tile(n).closest("li")!.querySelector("span.bg-action")
+          if (!line) return null
+          return line.className.includes("-left-") ? "before" : "after"
+        })
+      dragSlide(tile(3), tile(1), "after", "dragover")
+      expect(lines()).toEqual([null, "before", null])
+      dragSlide(tile(1), tile(3), "after", "dragover")
+      expect(lines()).toEqual([null, null, "after"])
+      dragSlide(tile(1), tile(3), "after", "dragend")
+      expect(lines()).toEqual([null, null, null])
     })
 
     it("moves and deletes only the slide with focus when it isn't one of those picked", () => {
@@ -4018,6 +4041,32 @@ describe("SlidesStudio", () => {
       expect(ps().selectedIds).toEqual([text, rect])
       click(row(text!), { shiftKey: true })
       expect(ps().selectedIds).toEqual([rect])
+    })
+
+    it("drags a row to its landing line, above the next row or under the last", () => {
+      act(() => addShape("circle"))
+      const ids = els().map((e) => e.id)
+      const [text, rect, circle] = ids as [string, string, string]
+      click(get("button", "Layers"))
+      // Top first: circle, rect, text.
+      const li = (id: string) => row(id).closest("li")!
+      const lines = () =>
+        [circle, rect, text].map((id) => {
+          const line = li(id).querySelector("span.bg-action")
+          if (!line) return null
+          return line.className.includes("-top-") ? "above" : "under"
+        })
+      dragSlide(li(text), li(circle), "after", "dragover")
+      expect(lines()).toEqual([null, "above", null])
+      dragSlide(li(circle), li(text), "after", "dragover")
+      expect(lines()).toEqual([null, null, "under"])
+      dragSlide(li(circle), li(text), "after")
+      expect(lines()).toEqual([null, null, null])
+      expect([...els()].sort((a, b) => b.zIndex - a.zIndex).map((e) => e.id)).toEqual([
+        rect,
+        text,
+        circle,
+      ])
     })
 
     it("moves between rows with the arrows, and goes back to the canvas once the last is gone", async () => {

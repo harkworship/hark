@@ -121,7 +121,7 @@ export class Rotation {
 }
 
 /** The frames a role may use, and `scripture-long` frames too when the verse is long. */
-export function candidatesFor(kit: Kit, role: FrameRole, long = false): Frame[] {
+export function candidatesFor(kit: Kit, role: FrameRole, long: boolean): Frame[] {
   const own = framesOf(kit, role)
   if (role === "scripture" && long) {
     const more = framesOf(kit, "scripture-long")

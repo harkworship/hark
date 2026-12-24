@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
 vi.mock("@tauri-apps/api/event", () => ({
@@ -8,14 +8,17 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
+import { usePresentationStore } from "@/stores/presentation-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSongDetectionStore } from "@/stores/song-detection-store"
-import type { DetectionResult, MediaItem, SongDetectionResult } from "@/types"
+import type { DetectionResult, MediaItem, Presentation, SongDetectionResult } from "@/types"
 import { island } from "./island"
 import { clearHeardToday, clearSchedule } from "./undo-clear"
 
 const picture = (id: string): MediaItem =>
   ({ id, kind: "image", src: "", path: `/${id}.png`, name: id, fit: "cover" }) as MediaItem
+
+const deck = (id: string) => ({ id, title: id, slides: [{ id: `${id}-1` }] }) as Presentation
 
 const add = (...ids: string[]) =>
   ids.forEach((id) => useScheduleStore.getState().addMedia(picture(id)))
@@ -75,6 +78,19 @@ describe("clearing the schedule", () => {
     expect(useBroadcastStore.getState().programSource).toBe(air)
     expect(useBroadcastStore.getState().previewMedia).toBe(previewMedia)
     expect(useScheduleStore.getState().cuedItem).toMatchObject({ media: { id: "new" } })
+  })
+
+  it("leaves out a deck deleted since the clear", () => {
+    const before = usePresentationStore.getState()
+    onTestFinished(() => usePresentationStore.setState(before, true))
+    for (const d of [deck("kept"), deck("deleted")]) {
+      usePresentationStore.setState((s) => ({ items: [...s.items, d] }))
+      useScheduleStore.getState().addPresentation(d)
+    }
+    clearSchedule()
+    usePresentationStore.setState((s) => ({ items: s.items.filter((d) => d.id !== "deleted") }))
+    undo()
+    expect(useScheduleStore.getState().items).toMatchObject([{ presentationId: "kept" }])
   })
 
   it("says nothing when there was nothing to clear", () => {

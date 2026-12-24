@@ -736,12 +736,13 @@ describe("slide strip scroll", () => {
 
   beforeEach(() => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-    // Rows 30 tall in a list that shows three.
+    // Rows 30 tall in a list that shows three and starts 40 down the page.
     Object.defineProperties(HTMLElement.prototype, {
       offsetTop: {
         configurable: true,
         get(this: HTMLElement) {
-          return this.tagName === "LI" ? [...this.parentElement!.children].indexOf(this) * 30 : 0
+          const row = this.tagName === "LI" ? [...this.parentElement!.children].indexOf(this) : 0
+          return 40 + row * 30
         },
       },
       offsetHeight: { configurable: true, get: () => 30 },

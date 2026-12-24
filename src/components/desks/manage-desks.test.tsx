@@ -381,6 +381,27 @@ describe("ManageDesksDialog", () => {
       expect(names()[0]).toBe("Desk 10")
     })
 
+    it("shows one line where the desk will land, and none once it is let go", () => {
+      const grip = byLabel("Move Worship")
+      const line = () => {
+        const [one, ...more] = document.querySelectorAll(".h-0\\.5.bg-action")
+        expect(more).toEqual([])
+        if (!one) return null
+        const row = one.closest<HTMLElement>("[data-desk-row]")
+        return row ? desks.get().desks.find((d) => d.id === row.dataset.deskRow)!.name : "the end"
+      }
+      const first = names()[0]
+      expect(names().indexOf("Worship")).toBeGreaterThan(0)
+      pointer(grip, "pointerdown", TOP + 60)
+      pointer(grip, "pointermove", TOP + 1)
+      expect(line()).toBe(first)
+      list.scrollTop = 10 * ROW - BOX
+      pointer(grip, "pointermove", TOP + BOX - 1)
+      expect(line()).toBe("the end")
+      pointer(grip, "pointercancel", TOP + BOX - 1)
+      expect(line()).toBeNull()
+    })
+
     it("drops where the pointer is in the list as it is scrolled now", () => {
       const grip = byLabel("Move Main")
       pointer(grip, "pointerdown", TOP + 20)

@@ -259,6 +259,14 @@ describe("screen watch", () => {
     expect(matchDisplay([LAPTOP, twin], saved)).toBe(-1)
   })
 
+  it("stops trusting the saved name at once when a twin is there as the screen opens", async () => {
+    // One Epson at the pick, and a second one connected since.
+    useOutputStore.setState({ monitor: { ...PROJECTOR, nameUnique: true } })
+    monitors.list = [LAPTOP, PROJECTOR, display("Epson Projector", 3840)]
+    await openScreen()
+    expect(useOutputStore.getState().monitor).toMatchObject({ nameUnique: false })
+  })
+
   it("finds a display with a name of its own after it moves in the layout", () => {
     const watched = { name: "Epson Projector", place: "1920,0 1920x1080", twins: 1, lookalikes: 1 }
     expect(findDisplay([LAPTOP, display("Epson Projector", -1920)], watched)).toBe(1)

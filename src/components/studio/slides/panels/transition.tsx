@@ -45,7 +45,7 @@ export function TransitionPanel() {
   const own = themeMode ? master.transition : (shown.transition ?? master.transition)
   const spec: TransitionSpec = own ?? globalTransition
   const set = (patch: Partial<TransitionSpec>, history = true) => {
-    if (themeMode) ps().updateTransition(patch, history)
+    if (themeMode) ps().updateMasterTransition(patch, history)
     else ps().setSlidesTransition([shown.id], { ...spec, ...patch }, history)
     if (history) setToken((t) => t + 1)
   }

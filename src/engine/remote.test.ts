@@ -1664,7 +1664,8 @@ describe("remote v2", () => {
       usePresentationStore.getState().upsert(d)
       useScheduleStore.getState().addPresentation(d)
     }
-    scheduleActions.takeItem(useScheduleStore.getState().items[0]!.id)
+    const [opening, message] = useScheduleStore.getState().items
+    scheduleActions.takeItem(opening!.id)
     expect(snapshot().next).toMatchObject({ title: "Opening", slide_index: 1 })
     // On the last slide, Next stays put, so the sermon is not offered.
     scheduleActions.nextSlide()
@@ -1672,6 +1673,17 @@ describe("remote v2", () => {
     expect(snapshot().next).toBeNull()
     scheduleActions.nextSlide()
     expect(useBroadcastStore.getState().programSlide?.id).toBe("a2")
+    // The rows say which is on screen and which is in Preview.
+    scheduleActions.selectItem(message!.id)
+    expect(snapshot().schedule).toMatchObject({
+      items: [
+        { id: opening!.id, state: "on_screen" },
+        { id: message!.id, state: "preview" },
+      ],
+      index: 0,
+    })
+    useBroadcastStore.getState().setPreview(null)
+    expect(snapshot().schedule!.items.map((r) => r.state)).toEqual(["on_screen", null])
   })
 
   it("leaves text hidden in the Studio out of what a phone shows", () => {
@@ -1808,6 +1820,12 @@ describe("remote v2", () => {
     const { send } = await running()
     send("cue_item", '{"id":"nope"}')
     expect(lastLog()).toMatchObject({ outcome: "refused", reason: "Not in the schedule" })
+  })
+
+  it("refuses a command whose words are not JSON, and goes on", async () => {
+    const { send } = await running()
+    expect(() => send("cue_item", "not json")).not.toThrow()
+    expect(lastLog()).toMatchObject({ command: "cue_item", outcome: "refused" })
   })
 
   it("logs a pad's command as a pad and a script's as a script", async () => {

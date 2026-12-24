@@ -207,6 +207,24 @@ describe("SlideView with version 3 elements", () => {
     expect(h.getAttribute("height")).toBe("1")
   })
 
+  it.each(["rect", "ellipse", "path"])("draws a dashed outline on a %s", (shape) => {
+    const el = draw({
+      ...FIXTURE_DECK.slides[0],
+      elements: [
+        { type: "shape", shape, path: "M 0 0 L 200 0 L 0 90 Z", id: "a", zIndex: 1 },
+        { type: "shape", shape, path: "M 0 0 L 200 0 L 0 90 Z", id: "b", zIndex: 2, dash: "dash" },
+      ].map((e) => ({
+        ...e,
+        ...{ x: 40, y: 40, w: 200, h: 90, rotation: 0, opacity: 1, fill: "#102030" },
+        ...{ stroke: "#ffffff", strokeWidth: 4 },
+      })),
+    } as Slide)
+    const [solid, dashed] = [...el.querySelectorAll(`svg ${shape}`)]
+    expect(solid.getAttribute("stroke-dasharray")).toBeNull()
+    expect(dashed.getAttribute("stroke-dasharray")).toBe("16 12")
+    expect(dashed.getAttribute("stroke")).toBe("#ffffff")
+  })
+
   it("sizes a paragraph's line by its own text when the converter says so", () => {
     const el = draw({
       ...FIXTURE_DECK.slides[0],

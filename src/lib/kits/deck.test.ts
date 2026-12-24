@@ -56,7 +56,7 @@ describe("Rotation", () => {
   for (const id of KIT_IDS) {
     it(`never repeats a frame in a row and caps a background run in ${id}`, () => {
       const kit = KITS[id]
-      const cands = candidatesFor(kit, "point")
+      const cands = candidatesFor(kit, "point", false)
       const rot = new Rotation()
       const picks = Array.from({ length: 24 }, () => rot.next(cands))
       for (let i = 1; i < picks.length; i++) {
@@ -79,7 +79,7 @@ describe("Rotation", () => {
 describe("candidatesFor", () => {
   it("falls back to point for a statement when the kit has no statement frame", () => {
     for (const id of KIT_IDS) {
-      expect(candidatesFor(KITS[id], "statement").length).toBeGreaterThan(0)
+      expect(candidatesFor(KITS[id], "statement", false).length).toBeGreaterThan(0)
     }
   })
 })

@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest"
-import { ENDED_BANNER_MS, sermonBlock, type SermonFacts } from "./remote-sermon"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
+import { useSettingsStore } from "@/stores/settings-store"
+import { ENDED_BANNER_MS, sermonBlock, watchSermon, type SermonFacts } from "./remote-sermon"
+import { sermonTimer } from "./sermon-timer"
 
 const facts = (over: Partial<SermonFacts> = {}): SermonFacts => ({
   on: false,
@@ -117,5 +120,42 @@ describe("the Sermon block a phone reads", () => {
     expect(
       sermonBlock(facts({ ...running, summariesOn: false, signedOut: true })).banner,
     ).toBeUndefined()
+  })
+})
+
+describe("telling the phones about Sermon", () => {
+  const push = vi.fn()
+  let stop = () => {}
+  beforeEach(() => {
+    vi.useFakeTimers()
+    push.mockClear()
+  })
+  afterEach(() => {
+    stop()
+    sermonTimer.reset()
+    useSermonSummaryStore.setState({ enabled: false })
+    useSettingsStore.setState({ summaryFolder: "" })
+    vi.useRealTimers()
+  })
+
+  it("sends a timer that was already running every ten seconds", () => {
+    useSermonSummaryStore.setState({ enabled: true })
+    sermonTimer.start()
+    stop = watchSermon(push)
+    expect(push).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(30_000)
+    expect(push).toHaveBeenCalledTimes(3)
+
+    stop()
+    vi.advanceTimersByTime(30_000)
+    expect(push).toHaveBeenCalledTimes(3)
+  })
+
+  it("sends a new summary folder, which changes what End says, and no other setting", () => {
+    stop = watchSermon(push)
+    useSettingsStore.setState({ gain: 1.3 })
+    expect(push).not.toHaveBeenCalled()
+    useSettingsStore.setState({ summaryFolder: "/sermons" })
+    expect(push).toHaveBeenCalledTimes(1)
   })
 })

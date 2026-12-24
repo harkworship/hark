@@ -134,10 +134,10 @@ export interface LookState {
   /** Change the master as a whole, as one undo step. */
   replaceMaster: (change: (master: SlideMaster) => SlideMaster) => void
   /**
-   * Merge a patch into the master's (master mode) or active slide's transition.
-   * A slider passes `history` false after taking one snapshot when its drag starts.
+   * Merge a patch into the master's transition. A slider passes `history` false
+   * after taking one snapshot when its drag starts.
    */
-  updateTransition: (patch: Partial<TransitionSpec>, history?: boolean) => void
+  updateMasterTransition: (patch: Partial<TransitionSpec>, history: boolean) => void
   /** Set the transition on some slides, or on every slide when `ids` is null. */
   setSlidesTransition: (ids: string[] | null, spec: TransitionSpec, history?: boolean) => void
   setSlideBackground: (bg: SlideBackground, history?: boolean) => void

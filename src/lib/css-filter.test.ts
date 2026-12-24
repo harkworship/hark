@@ -39,11 +39,12 @@ describe("CSS filters by hand", () => {
   })
 
   it("blurs an edge evenly, and fades a photo's sides without darkening them", () => {
-    // A red band, 20 px wide, with 20 clear px on each side.
+    // A band of one colour, 20 px wide, with 20 clear px on each side.
+    const colour = [255, 180, 90] as const
     const size = 60
     const px = new Uint8ClampedArray(size * size * 4)
     for (let y = 0; y < size; y++) {
-      for (let x = 20; x < 40; x++) px.set([255, 0, 0, 255], (y * size + x) * 4)
+      for (let x = 20; x < 40; x++) px.set([...colour, 255], (y * size + x) * 4)
     }
     filterPixels(px, size, size, [{ kind: "blur", px: 3 }])
     const row = (size / 2) * size * 4
@@ -54,5 +55,9 @@ describe("CSS filters by hand", () => {
     expect(alpha[9]).toBeLessThan(2)
     for (let i = 0; i < 30; i++) expect(Math.abs(alpha[i]! - alpha[59 - i]!)).toBeLessThanOrEqual(2)
     for (let x = 14; x < 46; x++) expect(px[row + x * 4]).toBeGreaterThan(240)
+    // Every part of the colour comes through, not only the red.
+    for (let x = 18; x < 42; x++) {
+      colour.forEach((c, i) => expect(Math.abs(px[row + x * 4 + i]! - c)).toBeLessThanOrEqual(4))
+    }
   })
 })
