@@ -549,7 +549,7 @@ it("says the service is starting when a countdown with no end message runs out",
 })
 
 describe("a screen window that can't get what it should show", () => {
-  const troubles = (what: "content" | "media" | "ndi" = "content") =>
+  const troubles = (what: "content" | "media" | "theme" | "ndi" = "content") =>
     emitted
       .filter((e) => e.event === "screen-trouble")
       .map((e) => e.payload)
@@ -610,14 +610,14 @@ describe("a screen window that can't get what it should show", () => {
         img.dispatchEvent(new Event("error"))
       }),
     )
-    expect(troubles("media")).toEqual([])
+    expect(troubles("theme")).toEqual([])
 
     await act(async () => push({ theme, verse, backgroundKey: "a", foregroundKey: "b" }))
-    expect(troubles("media")).toEqual([{ screen: "live", what: "media" }])
+    expect(troubles("theme")).toEqual([{ screen: "live", what: "theme" }])
 
     // The next verse in the same look is not news.
     await act(async () => push({ theme, verse, backgroundKey: "a", foregroundKey: "c" }))
-    expect(troubles("media")).toHaveLength(1)
+    expect(troubles("theme")).toHaveLength(1)
   })
 
   it.each(views)("asks for changes when the %s screen can't listen for them", async (_, view) => {

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NDI_FEED_OFF, useNdiFeeds } from "@/stores/ndi-store"
+import type { ScreenTrouble } from "@/lib/screens"
 import { useOutputStore } from "@/stores/output-store"
 import { island } from "./island"
 import { APPLY_WAIT_MS, outputs, PENDING_WAIT_MS, startOutputEvents } from "./outputs"
@@ -501,7 +502,7 @@ describe("pressing Show again while a show is out", () => {
 })
 
 describe("a screen window that can't keep up", () => {
-  const trouble = (screen: "live" | "stage", what: "content" | "ndi" | "media" | "hide") =>
+  const trouble = (screen: "live" | "stage", what: ScreenTrouble["what"]) =>
     handlers.get("screen-trouble")!({ payload: { screen, what } })
   const said = () => island.get().errors.map((e) => e.title)
   let stop: () => void
@@ -551,6 +552,39 @@ describe("a screen window that can't keep up", () => {
     handlers.get("screen-hidden")!({ payload: "live" })
     expect(said()).toEqual([])
   })
+
+  it("stops saying a file won't show once something else is on, not when it is paused", () => {
+    const frame = (backgroundKey: string, at = 0) =>
+      handlers.get("live-output-changed")!({ payload: { backgroundKey, at } })
+    frame("media:clip")
+    trouble("live", "media")
+    trouble("stage", "media")
+    trouble("live", "theme")
+    frame("media:clip", 5)
+    expect(said()).toHaveLength(3)
+
+    frame("theme:grace")
+    expect(said()).toEqual(["The theme's picture won't show on the room screen"])
+  })
+
+  it.each(["live", "stage"] as const)(
+    "stops saying the %s screen couldn't change once it does",
+    async (screen) => {
+      const hide = screen === "live" ? "hide_live_output" : "hide_stage_display"
+      useOutputStore.setState({ outputOpen: true, stageOpen: true })
+      const failing = outputs.toggle(screen)
+      refusals.get(hide)!("the window is gone")
+      await failing
+      expect(said()).toEqual([
+        screen === "live" ? "Could not change the output" : "Could not change the stage display",
+      ])
+
+      const again = outputs.toggle(screen)
+      replies.get(hide)!(null)
+      await again
+      expect(said()).toEqual([])
+    },
+  )
 
   it("speaks up about NDI only for a feed that is in use", () => {
     trouble("live", "ndi")

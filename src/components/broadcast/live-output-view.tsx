@@ -164,7 +164,7 @@ export function LiveOutputView() {
     // One being tried again isn't broken until that fails too, and was told already.
     if (!broken || broken === brokenRef.current) return
     brokenRef.current = broken
-    tellOperator({ screen: "live", what: "media" }, broken)
+    tellOperator({ screen: "live", what: "theme" }, broken)
   }, [])
 
   const themeImageCame = useCallback(() => {

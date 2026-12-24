@@ -63,6 +63,9 @@ function apply(screen: Screen, open: boolean, on?: Display | null, as?: ShownAs)
 
 function setOpen(screen: Screen, open: boolean, on?: Display | null, as?: ShownAs) {
   changes[screen]++
+  // It did what was asked, so an older "couldn't" no longer holds.
+  notify.clear(`change-${screen}`)
+  if (screen === "live") notify.clear("room-still-hidden")
   apply(screen, open, on, as)
 }
 
@@ -356,9 +359,7 @@ function toggle(screen: Screen): Promise<void> {
     (e: unknown) => {
       notify.error(
         screen === "live" ? "Could not change the output" : "Could not change the stage display",
-        {
-          detail: String(e),
-        },
+        { id: `change-${screen}`, detail: String(e) },
       )
       refresh()
     },
@@ -400,6 +401,14 @@ function sayTrouble({ screen, what }: ScreenTrouble) {
     })
     return
   }
+  if (what === "theme") {
+    notify.error(`The theme's picture won't show on the ${live ? "room" : "stage"} screen`, {
+      id: `theme-${screen}`,
+      detail:
+        "Its file may have moved, or it can't be read. The words still show. Choose another theme, or add the picture again in Theme designer.",
+    })
+    return
+  }
   if (what === "hide") {
     notify.error(`The ${live ? "room" : "stage"} screen didn't hide`, {
       id: `hide-${screen}`,
@@ -428,7 +437,10 @@ export function startOutputEvents(): () => void {
   held = { keys: frameKeys(undefined, null), kept: true }
   useOutputStore.setState({ retainedKept: true })
   const unfollow = followState<Frame>("live-output-changed", "get_live_output", (p, changed) => {
-    held = { keys: frameKeys(p?.backgroundKey, p?.foregroundKey), kept: held.kept && !changed }
+    const keys = frameKeys(p?.backgroundKey, p?.foregroundKey)
+    // What wouldn't show has left the screens. Pausing it or seeking in it keeps its keys.
+    if (keys !== held.keys) for (const id of ["media-live", "media-stage"]) notify.clear(id)
+    held = { keys, kept: held.kept && !changed }
     useOutputStore.setState({
       retainedOnAir: hasContent(p),
       retainedTitle: titleOf(p),

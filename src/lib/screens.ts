@@ -132,15 +132,16 @@ export interface MediaEnded {
 
 /**
  * Sent by a screen window that couldn't read or draw what it should show
- * (`content`), couldn't load or play a file in it (`media`), couldn't give
- * NDI its picture (`ndi`), or stayed up after Esc (`hide`). The room must
- * never see an error, so the main window tells the operator.
+ * (`content`), couldn't load or play a file in it (`media`) or the picture of
+ * its theme (`theme`), couldn't give NDI its picture (`ndi`), or stayed up
+ * after Esc (`hide`). The room must never see an error, so the main window
+ * tells the operator.
  */
 export const SCREEN_TROUBLE = "screen-trouble"
 
 export interface ScreenTrouble {
   screen: Screen
-  what: "content" | "media" | "ndi" | "hide"
+  what: "content" | "media" | "theme" | "ndi" | "hide"
 }
 
 /** Called from inside a fullscreen window, to have the main window say what went wrong. */
