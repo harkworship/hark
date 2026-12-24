@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 const { mockInvoke, mockError, mockWarn, mockClear } = vi.hoisted(() => ({
   mockInvoke: vi.fn(),
@@ -12,6 +12,7 @@ vi.mock("@/engine/notify", () => ({
   notify: { error: mockError, warn: mockWarn, clear: mockClear },
 }))
 
+import { startSongs } from "@/engine/songs"
 import { openSong, songActions } from "./songs"
 import { useSongStore } from "@/stores/song-store"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -206,6 +207,47 @@ describe("searching for a song", () => {
       expect(found()).toEqual([2])
       expect(useSongStore.getState().failed).toBe(false)
     }
+  })
+})
+
+describe("the songs at startup", () => {
+  const h = (slug: string) => ({ slug, name: slug, family: null }) as HymnalInfo
+  const asked = (cmd: string) =>
+    mockInvoke.mock.calls.filter(([c]) => c === cmd).map(([, args]) => args as unknown)
+
+  /** Hark starts. The hymnals land when the test gives them, and the rest answers at once. */
+  function startUp(selectedHymnal: string | null) {
+    useSongStore.setState({ query: "", answered: "", results: [], listed: false, selectedHymnal })
+    const hymnals = later<HymnalInfo[]>()
+    mockInvoke.mockImplementation((cmd: string) =>
+      cmd === "list_hymnals"
+        ? hymnals.answer
+        : Promise.resolve([{ id: 7, title: "Give Me the Bible" } as SongSummary]),
+    )
+    onTestFinished(startSongs())
+    return hymnals
+  }
+
+  it("lists every song of the hymnal once the hymnals are in", async () => {
+    const hymnals = startUp("sda")
+    expect(useSongStore.getState().listed).toBe(false)
+    hymnals.give([h("sda")])
+    await vi.waitFor(() => expect(useSongStore.getState().listed).toBe(true))
+    expect(useSongStore.getState().results.map((s) => s.title)).toEqual(["Give Me the Bible"])
+    expect(asked("list_songs")).toMatchObject([{ hymnal: "sda" }])
+  })
+
+  it("searches words typed meanwhile again, in the hymnal the list settled on", async () => {
+    const hymnals = startUp("gone")
+    await songActions.search("grace")
+    hymnals.give([h("sda")])
+    await vi.waitFor(() => expect(asked("search_songs")).toHaveLength(2))
+    expect(asked("search_songs")).toMatchObject([
+      { query: "grace", hymnal: "gone" },
+      { query: "grace", hymnal: "sda" },
+    ])
+    expect(asked("list_songs")).toEqual([])
+    expect(useSongStore.getState().query).toBe("grace")
   })
 })
 

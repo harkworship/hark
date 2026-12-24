@@ -345,6 +345,17 @@ describe("what is on air when the deck no longer matches it", () => {
     scheduleActions.commitLive()
   })
 
+  it("an edited point shown again: the new words go up and the older wording note goes", () => {
+    rewrite([G, P, L])
+    summaryDeck.add()
+    onAir(1)
+    sum().editPoint(1, P, "Prayer, said another way.")
+    onAir(1)
+    expect(air()).toBe("Prayer, said another way.")
+    expect(stale()).toBeNull()
+    expect(summaryPillFor(bs().programSlide!.id, stale())).toBe("Summary · point 2")
+  })
+
   it("a dropped point: Next goes to the one after, Previous to the one before", () => {
     rewrite([G, P, L])
     summaryDeck.add()

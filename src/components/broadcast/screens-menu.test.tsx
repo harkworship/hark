@@ -86,6 +86,8 @@ const button = (label: string) =>
   [...document.querySelectorAll<HTMLButtonElement>("button")].find(
     (b) => b.textContent?.trim() === label,
   )!
+/** Radix hands focus back from a timer once the menu has gone. */
+const afterClose = () => act(() => new Promise<void>((r) => setTimeout(r, 0)))
 const typeInto = async (input: HTMLInputElement, value: string) =>
   act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value)
@@ -284,6 +286,19 @@ describe("the Screens menu", () => {
     await act(async () => button("Set up screens").click())
     expect(useUiStore.getState().screens).toBe("ndi")
     useNdiFeeds.setState((s) => ({ audience: { ...s.audience, unknown: false } }))
+  })
+
+  it("gives focus back to Screens when Esc closes it", async () => {
+    await openMenu()
+    expect(menu().contains(document.activeElement)).toBe(true)
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      )
+    })
+    await afterClose()
+    expect(menu()).toBeNull()
+    expect(document.activeElement).toBe(button("Screens"))
   })
 
   it("turns the NDI stream on from its switch", async () => {

@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest"
-import type { BroadcastTheme, VerseRenderData } from "@/types/broadcast"
+import type {
+  BroadcastTheme,
+  ThemeOverlay,
+  ThemeShapeOverlay,
+  VerseRenderData,
+} from "@/types/broadcast"
 import { BUILTIN_THEMES } from "./builtin-themes"
 import {
   colourLuminance,
@@ -313,6 +318,111 @@ describe("photo position", () => {
     // Focus at the top shows the red half; at the bottom, the blue half.
     expect(topLeft(0)).toEqual([255, 0, 0])
     expect(topLeft(1)).toEqual([0, 0, 255])
+  })
+})
+
+describe("shapes and pictures on a theme", () => {
+  const box = { x: 60, y: 20, w: 40, h: 40, zIndex: 1, rotation: 0, opacity: 1 }
+  const shape: ThemeShapeOverlay = {
+    ...box,
+    id: "s",
+    type: "shape",
+    shape: "rect",
+    layer: "front",
+    fill: "#0000ff",
+    stroke: "#ff0000",
+    strokeWidth: 0,
+    radius: 0,
+  }
+  const [RED, GREEN, BLUE, BLACK] = ["255,0,0", "0,255,0", "0,0,255", "0,0,0"]
+
+  /** The colour at a point of a black slide with these on it. */
+  function drawn(
+    overlays: ThemeOverlay[],
+    cache?: Map<string, HTMLImageElement>,
+    layers?: BroadcastTheme["layers"],
+  ) {
+    const c = document.createElement("canvas")
+    c.width = 160
+    c.height = 90
+    const ctx = c.getContext("2d")!
+    const resolution = { width: 160, height: 90 }
+    const t = { ...withBg("#000000", "#ffffff"), resolution, overlays, layers }
+    renderVerse(ctx, t, null, { imageCache: cache })
+    return (x: number, y: number) => ctx.getImageData(x, y, 1, 1).data.slice(0, 3).join()
+  }
+
+  it("puts an outline round a shape only when it has one", () => {
+    const plain = drawn([shape])
+    expect([plain(59, 40), plain(60, 40), plain(80, 40)]).toEqual([BLACK, BLUE, BLUE])
+    const outlined = drawn([{ ...shape, strokeWidth: 6 }])
+    expect([outlined(58, 40), outlined(61, 40), outlined(80, 40)]).toEqual([RED, RED, BLUE])
+  })
+
+  it("fills a shape with its colour once it's set back from a gradient", () => {
+    const fillGradient = {
+      type: "linear" as const,
+      angle: 0,
+      stops: [
+        { position: 0, color: "#ff0000" },
+        { position: 30, color: "#ff0000" },
+        { position: 70, color: "#00ff00" },
+        { position: 100, color: "#00ff00" },
+      ],
+    }
+    const blend = drawn([{ ...shape, fillType: "gradient", fillGradient }])
+    expect([blend(62, 40), blend(97, 40)]).toEqual([RED, GREEN])
+    // The Studio keeps the gradient, so picking it again brings it back.
+    const solid = drawn([{ ...shape, fillType: "solid", fillGradient }])
+    expect([solid(62, 40), solid(97, 40)]).toEqual([BLUE, BLUE])
+  })
+
+  it("turns a shape about its own middle", () => {
+    const bar = { ...shape, y: 35, h: 10 }
+    const flat = drawn([bar])
+    expect([flat(62, 40), flat(80, 25)]).toEqual([BLUE, BLACK])
+    const upright = drawn([{ ...bar, rotation: 90 }])
+    expect([upright(62, 40), upright(80, 25)]).toEqual([BLACK, BLUE])
+  })
+
+  it("draws a line across the middle of its box, and never so thin it's gone", () => {
+    const line = drawn([{ ...shape, shape: "line", strokeWidth: 4 }])
+    expect([line(80, 40), line(80, 30), line(80, 50)]).toEqual([RED, BLACK, BLACK])
+    const thin = drawn([{ ...shape, y: 20.5, shape: "line", strokeWidth: 0.1 }])
+    expect(thin(80, 40)).toBe(RED)
+  })
+
+  it("leaves out a shape hidden in the Studio", () => {
+    const at = (hidden: boolean) => drawn([shape], undefined, { s: { hidden } })(80, 40)
+    expect(at(false)).toBe(BLUE)
+    expect(at(true)).toBe(BLACK)
+  })
+
+  it("mirrors a flipped picture where it stands", () => {
+    // Red on the left half, blue on the right.
+    const pic = document.createElement("canvas")
+    pic.width = 40
+    pic.height = 40
+    const pc = pic.getContext("2d")!
+    pc.fillStyle = "#ff0000"
+    pc.fillRect(0, 0, 20, 40)
+    pc.fillStyle = "#0000ff"
+    pc.fillRect(20, 0, 20, 40)
+    Object.defineProperties(pic, {
+      complete: { value: true },
+      naturalWidth: { value: 40 },
+      naturalHeight: { value: 40 },
+    })
+    const cache = new Map([["pic", pic as unknown as HTMLImageElement]])
+    const across = (flip: boolean) => {
+      const at = drawn(
+        [{ ...box, id: "p", type: "image", layer: "front", src: "pic", fit: "cover", flip }],
+        cache,
+      )
+      return [at(50, 40), at(65, 40), at(95, 40), at(110, 40)]
+    }
+    expect(across(false)).toEqual([BLACK, RED, BLUE, BLACK])
+    expect(across(true)).toEqual([BLACK, BLUE, RED, BLACK])
   })
 })
 

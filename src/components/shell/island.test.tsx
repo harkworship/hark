@@ -33,6 +33,7 @@ import { SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { listen } from "@tauri-apps/api/event"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import type { BroadcastState } from "@/stores/broadcast/state"
 import { scheduleActions } from "@/stores/schedule-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
@@ -429,6 +430,28 @@ describe("Island", () => {
     act(() => useBroadcastStore.setState({ program: null, preBlackProgram: verse("John 3:16") }))
     expect(text()).toContain("Screens blank")
     expect(text()).toMatch(/John 3:16\s+is held/)
+    act(() => useOutputStore.setState({ outputOpen: false }))
+  })
+
+  it("names a countdown and a clip on air, and still names them while the screens are blank", () => {
+    const programCountdown: BroadcastState["programCountdown"] = {
+      endsAtEpochMs: Date.now() + 60_000,
+      message: "Welcome",
+      onZero: "hold",
+    }
+    const programMedia = { name: "Intro.mp4" } as BroadcastState["programMedia"]
+    act(() => useOutputStore.setState({ outputOpen: true }))
+    act(() => useBroadcastStore.setState({ programCountdown }))
+    expect(text()).toContain("On airCountdown")
+    act(() =>
+      useBroadcastStore.setState({ programCountdown: null, preBlackCountdown: programCountdown }),
+    )
+    expect(text()).toMatch(/Screens blankCountdown\s+is held/)
+
+    act(() => useBroadcastStore.setState({ preBlackCountdown: null, programMedia }))
+    expect(text()).toContain("On airIntro.mp4")
+    act(() => useBroadcastStore.setState({ programMedia: null, preBlackMedia: programMedia }))
+    expect(text()).toMatch(/Screens blankIntro\.mp4\s+is held/)
     act(() => useOutputStore.setState({ outputOpen: false }))
   })
 
@@ -1027,6 +1050,18 @@ describe("Island", () => {
 
     act(() => alerts()[0]!.querySelector<HTMLButtonElement>('[aria-label="Dismiss"]')!.click())
     expect(alerts().map((a) => a.textContent)).toEqual(["Could not saveDisk full", "Saved"])
+  })
+
+  it("keeps amber for what went wrong, never for what went right", () => {
+    act(() => {
+      for (const tone of ["success", "info", "warn", "error"] as const) {
+        island.notify({ tone, title: tone, detail: "What happened" })
+      }
+    })
+    const amber = [...page().querySelectorAll('[data-slot="notice"]')]
+      .filter((line) => line.querySelector(".text-warning"))
+      .map((line) => line.querySelector("p")!.textContent)
+    expect(amber.sort()).toEqual(["error", "warn"])
   })
 
   it("shows a job's bar in Glacier with its numbers, and a failed one with an amber icon and plain words", () => {

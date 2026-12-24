@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { useCloudStore } from "@/stores/cloud-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -1174,6 +1174,22 @@ describe("Sermon off and on with the mic left on", () => {
     useTranscriptStore.setState({ isTranscribing: false })
   })
 
+  it("keeps counting the sermon after a speech error, however long the words still come", () => {
+    startLoop()
+    sermonTimer.reset()
+    useTranscriptStore.setState({ isTranscribing: true, connectionStatus: "connected" })
+    sermonOn(true)
+    skipped += 60_000
+    useTranscriptStore.setState({ connectionStatus: "error" })
+    // Past the ten minutes that end a sermon the mic dropped out of.
+    later()
+    sermonOn(false)
+    expect(sermonTimer.elapsed()).toBeGreaterThanOrEqual(60_000 + RESUME_WITHIN_MS)
+    expect(useSermonSummaryStore.getState().skipped).toEqual([])
+
+    useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" })
+  })
+
   it("takes down the last sermon's failure when a new one starts", () => {
     startLoop()
     preachThenOff()
@@ -2167,6 +2183,39 @@ describe("the last rewrite at the stop", () => {
     await tick()
     stopLoop()
 
+    const [offer] = offered("Sermon summary is ready")
+    expect(await save(offer!)).toMatch(/· 7 words heard\n\nGrace\.\n\nThe close\.\n$/)
+  })
+
+  it("takes in the closing words when a rewrite gets through after the draft was offered offline", async () => {
+    startLoop()
+    onTestFinished(() => useCloudStore.setState({ offline: false }))
+    useSermonSummaryStore.setState({ enabled: true })
+    useTranscriptStore.setState({ isTranscribing: true })
+    useTranscriptStore.setState({ segments: [{ text: "grace comes first" }] as never })
+    useSermonSummaryStore.getState().applyResult("Grace.", ["Grace."], 3, 1)
+    const pending = sermon.refresh()
+    useTranscriptStore.setState({
+      segments: [{ text: "grace comes first" }, { text: "and the closing point" }] as never,
+    })
+    // The internet goes just before the stop, so the draft is offered at once.
+    useCloudStore.setState({ offline: true })
+    calls.length = 0
+    useTranscriptStore.setState({ isTranscribing: false })
+    expect(offered("Sermon summary is a draft")).toHaveLength(1)
+    expect(calls).toEqual([])
+
+    useCloudStore.setState({ offline: false })
+    finishSummary({ text: "Grace.", paragraphs: ["Grace."] })
+    await pending
+    expect(calls).toEqual(["cloud_summarize"])
+    expect(summaryArgs.at(-1)).toMatchObject({
+      transcript: "grace comes first\nand the closing point",
+    })
+
+    finishSummary({ text: "Grace.\n\nThe close.", paragraphs: ["Grace.", "The close."] })
+    await tick()
+    stopLoop()
     const [offer] = offered("Sermon summary is ready")
     expect(await save(offer!)).toMatch(/· 7 words heard\n\nGrace\.\n\nThe close\.\n$/)
   })

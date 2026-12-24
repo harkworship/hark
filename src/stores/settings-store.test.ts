@@ -505,6 +505,24 @@ describe("settings store", () => {
     expect(mockSave).toHaveBeenCalledTimes(1)
   })
 
+  it("makes a second caller wait until the saved settings are in", async () => {
+    // The disk answers only when told to, as a slow one would.
+    let answer = () => {}
+    const ready = new Promise<void>((resolve) => (answer = resolve))
+    mockGet.mockImplementation((key: string) => ready.then(() => (key === "gain" ? 1.6 : null)))
+
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    void hydrateSettings()
+    let done = false
+    const second = hydrateSettings().then(() => (done = true))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(done).toBe(false)
+
+    answer()
+    await second
+    expect(useSettingsStore.getState().gain).toBe(1.6)
+  })
+
   it("hydrate rejects on a load failure and keeps the defaults", async () => {
     mockLoad.mockRejectedValue(new Error("store not available"))
 

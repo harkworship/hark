@@ -140,6 +140,71 @@ describe("the sermon summary draft on disk", () => {
     expect(file.data.get("draft")).toEqual(before)
   })
 
+  const kept = (title: string, more: Record<string, unknown> = {}) => ({
+    paragraphs: [`About ${title}.`],
+    mine: [null],
+    ids: [title],
+    dropped: [],
+    startedAt: 1000,
+    title,
+    words: 50,
+    ...more,
+  })
+
+  it("brings back every earlier summary in order, marking only the ones never finished", async () => {
+    file.data.set("draft", {
+      current: kept("Now"),
+      earlier: [kept("First", { draft: true }), kept("Second"), kept("Third", { draft: "yes" })],
+    })
+    await boot()
+    await persist.hydrateSermonSummary()
+    const { earlier } = summary.getState()
+    expect(earlier.map((e) => [e.title, e.draft])).toEqual([
+      ["First", true],
+      ["Second", false],
+      ["Third", false],
+      ["Now", true],
+    ])
+    expect(earlier[1]).toMatchObject(kept("Second"))
+    // Each can be saved or dismissed on its own.
+    expect(new Set(earlier.map((e) => e.id)).size).toBe(4)
+    // The one in progress is written as an earlier one, so it can't come back twice.
+    await persist.flushSermonSummary()
+    expect(draft()).toMatchObject({ current: null })
+    expect(draft().earlier).toHaveLength(4)
+  })
+
+  it.each([
+    ["no time it started", { startedAt: undefined }],
+    ["no count of its words", { words: "50" }],
+    ["points that aren't words", { paragraphs: [7] }],
+    ["fewer names than points", { ids: [] }],
+    ["more of the operator's marks than points", { mine: [null, null] }],
+  ])(
+    "says which earlier summary is damaged, one with %s, and leaves the file be",
+    async (_, bad) => {
+      const saved = { current: null, earlier: [kept("First"), kept("Second", bad)] }
+      file.data.set("draft", saved)
+      await boot()
+      await expect(persist.hydrateSermonSummary()).rejects.toThrow("Earlier summary 2")
+      summary.getState().applyResult("Grace.", ["Grace."], 120, 1)
+      await persist.flushSermonSummary()
+      expect(file.data.get("draft")).toEqual(saved)
+    },
+  )
+
+  it.each([
+    ["a draft that isn't a record", "Grace."],
+    ["earlier summaries that aren't a list", { current: null, earlier: "Grace." }],
+  ])("refuses %s, and leaves the file be", async (_, saved) => {
+    file.data.set("draft", saved)
+    await boot()
+    await expect(persist.hydrateSermonSummary()).rejects.toThrow(/not a/)
+    summary.getState().applyResult("Grace.", ["Grace."], 120, 1)
+    await persist.flushSermonSummary()
+    expect(file.data.get("draft")).toEqual(saved)
+  })
+
   it("is never written over when the backend refuses a file that does not parse", async () => {
     file.checkFails = "The file is damaged. A copy was kept."
     await boot()

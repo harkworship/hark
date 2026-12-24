@@ -892,9 +892,11 @@ describe("Presentation theme Studio", () => {
   describe("the master transition", () => {
     it("is saved in the theme", async () => {
       click(get("button", "Transition"))
-      expect(get("complementary", "Transition")).toBeTruthy()
+      const panel = get("complementary", "Transition")
+      expect(panel.textContent).toContain("Pick one to give this theme its own.")
       click(get("button", "Fade"))
       expect(master().transition?.type).toBe("fade")
+      expect(panel.textContent).not.toContain("the default in Screens")
       click(doneButton())
       await written()
       expect(userThemes()[0].master.transition?.type).toBe("fade")

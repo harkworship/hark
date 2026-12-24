@@ -608,6 +608,29 @@ describe("the Screens button", () => {
     expect(useUiStore.getState().screens).toBeNull()
   })
 
+  it("gets focus back when Set up screens closes, so the next Space is not Take", async () => {
+    vi.useRealTimers()
+    const button = (label: string) =>
+      [...document.querySelectorAll("button")].find((b) => b.textContent === label)!
+    /** Radix moves focus from a timer once a window has gone. */
+    const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 0)))
+    act(() => screens().click())
+    act(() => button("Set up screens").click())
+    await settle()
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain("Main screen")
+    expect(dialog.contains(document.activeElement)).toBe(true)
+
+    act(() => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      )
+    })
+    await settle()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.activeElement).toBe(screens())
+  })
+
   it("marks a lost screen with an amber dot until it is back", () => {
     act(() =>
       island.setScreenLost([

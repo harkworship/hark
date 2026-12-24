@@ -592,6 +592,68 @@ describe("undo history without clones", () => {
   })
 })
 
+describe("what lands on the slide when something is added", () => {
+  beforeEach(() => {
+    vi.resetModules()
+  })
+
+  const middle = (el: SlideElement) => ({ x: el.x + el.w / 2, y: el.y + el.h / 2 })
+  const CENTRE = { x: 960, y: 540 }
+
+  it("puts new words upright and plain in the middle, in front of the rest", async () => {
+    const { get } = await openDeck()
+    get().addImage("photo.png", 1920, 1080)
+    get().addText()
+    const [photo, words] = get().draft!.slides[0].elements
+    expect(words).toMatchObject({
+      type: "text",
+      italic: false,
+      underline: false,
+      align: "center",
+      vAlign: "middle",
+    })
+    expect(middle(words)).toEqual(CENTRE)
+    expect(words.zIndex).toBeGreaterThan(photo.zIndex)
+    expect(get().selectedIds).toEqual([words.id])
+  })
+
+  it.each([
+    ["wide", 4000, 2000],
+    ["tall", 2000, 4000],
+  ])("fits a big %s picture on the slide in its own shape", async (_, w, h) => {
+    const { get } = await openDeck()
+    get().addImage("photo.png", w, h)
+    const [photo] = get().draft!.slides[0].elements
+    expect(photo.w / photo.h).toBeCloseTo(w / h, 2)
+    expect(photo.w).toBeLessThan(1920)
+    expect(photo.h).toBeLessThan(1080)
+    expect(middle(photo)).toEqual(CENTRE)
+  })
+
+  it("keeps a small picture at its own size, so it never blurs", async () => {
+    const { get } = await openDeck()
+    get().addImage("logo.png", 300, 200)
+    expect(get().draft!.slides[0].elements).toMatchObject([{ w: 300, h: 200 }])
+  })
+
+  it("gives a picture whose size isn't known a place it can be seen and picked", async () => {
+    const { get } = await openDeck()
+    get().addImage("drawing.svg", 0, 0)
+    const [drawing] = get().draft!.slides[0].elements
+    expect(Math.min(drawing.w, drawing.h)).toBeGreaterThan(100)
+    expect(middle(drawing)).toEqual(CENTRE)
+  })
+
+  it("plays a new video silently and over again, in a wide box in the middle", async () => {
+    const { get } = await openDeck()
+    get().addVideo("asset://clip.mp4", "/media/clip.mp4")
+    const [clip] = get().draft!.slides[0].elements
+    expect(clip).toMatchObject({ type: "video", path: "/media/clip.mp4", mute: true, loop: true })
+    expect(clip.w / clip.h).toBeCloseTo(16 / 9, 2)
+    expect(middle(clip)).toEqual(CENTRE)
+  })
+})
+
 describe("applying a deck theme", () => {
   beforeEach(() => {
     vi.resetModules()
@@ -614,6 +676,32 @@ describe("applying a deck theme", () => {
     // The slide that followed the master follows the theme.
     expect(before).not.toEqual(theme.master.background)
     expect(d.slides.find((x) => x.id === a.id)!.background).toEqual(theme.master.background)
+  })
+
+  it("changes nothing when the theme is gone or no deck is open", async () => {
+    const { get } = await openDeck()
+    const open = get().draft
+    get().applyTheme("deleted-theme")
+    expect(get().draft).toBe(open)
+    expect(get().activeThemeId).toBeNull()
+    // Nothing happened, so there is nothing to undo.
+    expect(get().past).toEqual([])
+
+    get().closeEditor()
+    get().applyTheme(get().themes[0].id)
+    expect(get().draft).toBeNull()
+    expect(get().activeThemeId).toBeNull()
+  })
+
+  it("never writes a deck's look over one of Hark's own themes", async () => {
+    const { get } = await openDeck()
+    const own = get().themes.find((t) => t.builtin)!
+    const looked = structuredClone(own)
+    get().applyTheme(own.id)
+    get().setMasterMode(true)
+    get().setSlideBackground({ type: "solid", color: "#123456", gradient: null, image: null })
+    get().overwriteTheme(own.id)
+    expect(get().themes.find((t) => t.id === own.id)).toEqual(looked)
   })
 
   it("undo and redo bring back the theme that was applied with the master", async () => {

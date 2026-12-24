@@ -542,6 +542,30 @@ describe("first launch setup", () => {
       expect(useSetup.getState().stage).toBe("library")
     })
 
+    it("says the model keeps downloading only while it does, and only when it is wanted", async () => {
+      noModel()
+      let finish!: (status: unknown) => void
+      model.download = () => new Promise((r) => (finish = r))
+      const said = () => host.textContent!.includes("keeps downloading while you carry on")
+      toSpeech()
+      await flush()
+      expect(said()).toBe(false)
+
+      await act(async () => button("Download speech model (874 MB)")!.click())
+      progress(100_000_000)
+      expect(said()).toBe(true)
+      // Carry on, as it says.
+      expect(button("Continue")!.disabled).toBe(false)
+
+      act(() => radio("speech-deepgram")!.click())
+      expect(said()).toBe(false)
+      act(() => radio("speech-whisper")!.click())
+      expect(said()).toBe(true)
+
+      await act(async () => finish({ ...model.status, ready: true }))
+      expect(said()).toBe(false)
+    })
+
     it("says why a download failed, and tries again from the button", async () => {
       noModel()
       const why =
@@ -2290,6 +2314,11 @@ describe("the tour offer after setup", () => {
     expect(host.textContent).not.toContain("Hark can't hear you")
     expect(host.textContent).toContain("Listening, words late")
     expect(host.textContent).not.toContain("Not hearing anything")
+
+    // Its way out goes back to Hearing, with this computer chosen and ready.
+    act(() => button("Use speech on this computer")!.click())
+    expect(radio("speech-whisper")?.getAttribute("aria-checked")).toBe("true")
+    expect(button("Continue")!.disabled).toBe(false)
   })
 
   it("does not enable Open Hark when listening stops right after ready resolves", async () => {

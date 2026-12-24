@@ -180,6 +180,26 @@ describe("schedule row content", () => {
     expect(row(1).querySelector('button[aria-label="Remove 108. Amazing Grace"]')).not.toBeNull()
   })
 
+  it("says only what it knows about a row", async () => {
+    const song = rows[1] as Extract<ScheduleItem, { kind: "song" }>
+    const refrain = song.sections.filter((s) => s.kind === "refrain")
+    const items = [
+      { ...song, sections: refrain },
+      { ...song, id: "h2", number: null, sections: song.sections.slice(0, 2) },
+      { ...rows[0], id: "s2", verses: [{ ...verse, translation_id: 99 }] },
+      { ...rows[2], id: "v2", media: { ...media, kind: "video" } },
+    ] as unknown as ScheduleItem[]
+    await act(async () => useScheduleStore.setState({ items }))
+    expect(items.map((_, i) => lines(i)[1])).toEqual([
+      "Hymn 108",
+      "Hymn · 1 verse",
+      // Its Bible was removed since, so there is no version to name.
+      "Scripture",
+      // Never trimmed, so its length isn't known without loading it.
+      "Video",
+    ])
+  })
+
   it("has no item count in the header", () => {
     const header = document.querySelector('[data-slot="panel-header"]')!
     expect(header.textContent).toBe("Schedule")
@@ -647,6 +667,19 @@ describe("the schedule from the keyboard", () => {
     expect(onScreen()).toBe(room)
     expect(focused()).toBe("two")
   })
+
+  it.each(["altKey", "ctrlKey", "metaKey"])(
+    "leaves a key held with %s to the computer",
+    async (held) => {
+      act(() => tabTo(row("one")))
+      for (const name of ["ArrowDown", "End"]) {
+        await act(async () => void press(document.activeElement!, name, { [held]: true }))
+        expect(focused(), name).toBe("one")
+      }
+      await key("ArrowDown")
+      expect(focused()).toBe("two")
+    },
+  )
 
   it("leaves the page its keys after a click on a row", async () => {
     await act(async () => clickInto(row("two")))

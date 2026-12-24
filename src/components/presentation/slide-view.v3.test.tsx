@@ -355,6 +355,17 @@ describe("how a slide's elements come in", () => {
     await until(() => expect(shown(el)).toEqual([1, 0]))
   })
 
+  it("doesn't cut off a shape's outline or shadow while it comes in", () => {
+    // Both are drawn past the shape's own box.
+    const el = draw(boxes({ trigger: "click", order: 1 }, { order: 2, durationMs: 600_000 }), {
+      animateBuilds: true,
+      buildStep: 0,
+    })
+    const parts = [...el.querySelectorAll<HTMLElement>("[data-slide-layer] > *")]
+    expect(parts).toHaveLength(2)
+    for (const part of parts) expect(part.style.overflow).not.toBe("hidden")
+  })
+
   it("brings a list in one point a click", async () => {
     const [box] = boxes({ trigger: "click", byParagraph: true }).elements
     const list = { ...FIXTURE_ELEMENTS.text![0], animation: box.animation }

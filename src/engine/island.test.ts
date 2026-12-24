@@ -460,6 +460,23 @@ describe("notices", () => {
     expect(island.get().notice?.title).toBe("Later")
   })
 
+  it("lets the caller take down a notice it gave no id, a quiet one and one still in line too", () => {
+    const running = island.notify({ tone: "busy", title: "Making Easter", quiet: true })
+    const saved = island.notify({ tone: "success", title: "Saved", quiet: true, ms: 0 })
+    expect(island.get().notice?.title).toBe("Saved")
+    island.clearNotice(saved)
+    expect(island.get().notice?.title).toBe("Making Easter")
+    island.clearNotice(running)
+    expect(island.get().notice).toBeNull()
+
+    const action = { label: "Save", run: () => {} }
+    const offer = island.notify({ tone: "info", title: "Summary is ready", action })
+    const inLine = island.notify({ tone: "info", title: "Update ready", wait: true })
+    island.clearNotice(inLine)
+    island.clearNotice(offer)
+    expect(island.get().notice).toBeNull()
+  })
+
   it("shows a waiting notice beside an error, which has its own row", () => {
     const error = island.notify({ tone: "error", title: "Mic lost" })
     island.notify({

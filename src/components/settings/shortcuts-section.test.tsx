@@ -86,6 +86,52 @@ describe("Shortcuts section", () => {
     expect(black).toHaveBeenCalledTimes(1)
   })
 
+  it("comes back to Change after each recording, so the next Space there is not Take", () => {
+    const record = (init: KeyboardEventInit) => {
+      act(() => change("Blank screen").click())
+      act(() => (document.activeElement as HTMLElement).blur())
+      press(init)
+      expect(document.activeElement, init.code).toBe(change("Blank screen"))
+    }
+    record({ code: "KeyH", key: "h" })
+    record({ code: "Escape", key: "Escape" })
+    // Find a hymn or song has this one already.
+    record({ code: "KeyK", key: "k", ctrlKey: true })
+  })
+
+  it("waits for a whole new key press, not a held key or Shift on its own", () => {
+    act(() => change("Blank screen").click())
+    press({ code: "Enter", key: "Enter", repeat: true })
+    press({ code: "KeyH", key: "h", repeat: true })
+    press({ code: "ShiftLeft", key: "Shift", shiftKey: true })
+    press({ code: "ControlLeft", key: "Control", ctrlKey: true })
+    expect(host.textContent).toContain("Press the new key")
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+    press({ code: "KeyH", key: "H", shiftKey: true })
+    expect(useSettingsStore.getState().hotkeys).toEqual({ blank: "Shift+KeyH" })
+  })
+
+  it("asks for another key when Hark can't use the one pressed", () => {
+    act(() => change("Blank screen").click())
+    press({ code: "", key: "Unidentified" })
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe(
+      "Hark can't use that key. Press a letter, number, arrow or function key.",
+    )
+    expect(host.textContent).toContain("Press the new key")
+    press({ code: "KeyH", key: "h" })
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+    expect(useSettingsStore.getState().hotkeys).toEqual({ blank: "KeyH" })
+  })
+
+  it("stops recording on Cancel, and the next key does its own job", () => {
+    act(() => change("Blank screen").click())
+    act(() => button("Cancel changing Blank screen").click())
+    expect(host.textContent).not.toContain("Press the new key")
+    press({ code: "KeyB", key: "b" })
+    expect(black).toHaveBeenCalledTimes(1)
+    expect(useSettingsStore.getState().hotkeys).toEqual({})
+  })
+
   it("says why a key Hark keeps is refused, and stays recording", () => {
     act(() => change("Blank screen").click())
     press({ code: "Tab", key: "Tab" })

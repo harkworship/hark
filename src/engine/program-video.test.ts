@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
 const handlers = vi.hoisted(() => new Map<string, (e: { payload: unknown }) => void>())
@@ -18,6 +18,8 @@ import { scheduleActions } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { mountProgramVideo, startProgramVideo } from "./program-video"
 import { getProgress, programEnded } from "./program-progress"
+import { island } from "./island"
+import { startUnhandledWatch } from "./unhandled"
 import { clipsLoaded, setMediaState } from "@/test/media-element"
 import type { MediaItem } from "@/types"
 import type { TransitionSpec } from "@/types/transition"
@@ -84,6 +86,23 @@ describe("program video", () => {
     playTo(3)
     expect(getProgress()).toEqual({ currentTime: 3, duration: 10 })
     useBroadcastStore.setState({ programMedia: null })
+    expect(getProgress()).toEqual({ currentTime: 0, duration: 0 })
+  })
+
+  it("takes a late tick from a clip that just left the screen without a word", () => {
+    island.reset()
+    const stopWatch = startUnhandledWatch()
+    onTestFinished(() => {
+      stopWatch()
+      island.reset()
+    })
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    useBroadcastStore.setState({ programMedia: clip({ outPoint: 8 }) })
+    playTo(4)
+    useBroadcastStore.setState({ programMedia: null })
+    // The browser queued this one before the clip was taken down.
+    playTo(4.2)
+    expect(island.get().notice).toBeNull()
     expect(getProgress()).toEqual({ currentTime: 0, duration: 0 })
   })
 
@@ -992,6 +1011,19 @@ describe("program video", () => {
       vi.advanceTimersByTime(13_999)
       expect(play()).not.toHaveBeenCalled()
       vi.advanceTimersByTime(1)
+      expect(play()).toHaveBeenCalledTimes(1)
+    })
+
+    it("gives the next clip its own wait, not what was left of the one before", () => {
+      useBroadcastStore.getState().setProgram(null, clip())
+      vi.advanceTimersByTime(12_000)
+      useBroadcastStore.getState().setProgram(null, clip({ id: "v2" }))
+      play().mockClear()
+      // The first clip would have given up by now. The output is still
+      // fading to the second, so this copy must not run ahead of the room.
+      vi.advanceTimersByTime(3_000)
+      expect(play()).not.toHaveBeenCalled()
+      outputStarted("v2")
       expect(play()).toHaveBeenCalledTimes(1)
     })
 

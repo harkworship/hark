@@ -373,6 +373,35 @@ describe("Song theme studio", () => {
     }
   })
 
+  it("greys the strip's arrow at the end it has been scrolled to", async () => {
+    useSongStore.setState({ selectedSong: HYMN })
+    // jsdom lays nothing out: three tiles of 400 px, in 600 px.
+    const layout = [
+      vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(600),
+      vi.spyOn(Element.prototype, "scrollWidth", "get").mockReturnValue(1200),
+    ]
+    try {
+      open()
+      await settle()
+      const strip = document.querySelector<HTMLElement>("[data-strip-list]")!
+      const greyed = () =>
+        ["Earlier slides", "Later slides"].map((n) => get("button", n).matches(":disabled"))
+      expect(greyed()).toEqual([true, false])
+      const scrollTo = (x: number) => {
+        strip.scrollLeft = x
+        act(() => void strip.dispatchEvent(new Event("scroll")))
+      }
+      scrollTo(300)
+      expect(greyed()).toEqual([false, false])
+      scrollTo(600)
+      expect(greyed()).toEqual([false, true])
+      scrollTo(0)
+      expect(greyed()).toEqual([true, false])
+    } finally {
+      layout.forEach((spy) => spy.mockRestore())
+    }
+  })
+
   it("reads the first hymn of the chosen hymnal when none is open", async () => {
     hymnal.songs = [HYMN]
     open()

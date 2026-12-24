@@ -2014,6 +2014,33 @@ describe("remote v2", () => {
     useSettingsDialogStore.setState({ isOpen: false })
   })
 
+  it("replaces the shown role's code when it runs out, not when the other role's does", async () => {
+    await running()
+    vi.useFakeTimers()
+    onTestFinished(() => {
+      useSettingsDialogStore.setState({ isOpen: false })
+      vi.useRealTimers()
+    })
+    const announce = (role: string, code: string, seconds: number) =>
+      handlers.get("remote:code")!({
+        payload: { role, code: { code, expiresAt: Date.now() + seconds * 1000 } },
+      })
+    useSettingsDialogStore.setState({ isOpen: true, activeSection: "remote" })
+    announce("preacher", "482917", 60)
+    await vi.advanceTimersByTimeAsync(0)
+    chooseRemoteRole("operator")
+    announce("operator", "654321", 80)
+    await vi.advanceTimersByTimeAsync(0)
+    mockInvoke.mockClear()
+
+    // The Preacher code has run out by now. The Operator one someone may be
+    // typing still has a second left.
+    await vi.advanceTimersByTimeAsync(79_000)
+    expect(calls("new_remote_code")).toEqual([])
+    await vi.advanceTimersByTimeAsync(1_100)
+    expect(calls("new_remote_code")).toEqual([["new_remote_code", { role: "operator" }]])
+  })
+
   it("makes only the chosen role's code for New code and keeps the other's hold", async () => {
     await running()
     useRemoteStore.setState({ codeHold: { preacher: "guessing", operator: null } })

@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
+import { useUiStore } from "@/stores/ui-store"
 import { applyNdiOutput } from "./ndi-lifecycle"
 
 const invoke = vi.fn()
@@ -15,14 +16,19 @@ vi.mock("@/lib/saved-store", async (importOriginal) => ({
   saveOrReport: (...args: unknown[]) => saved(...args) as unknown,
 }))
 const info = vi.fn()
+const warn = vi.fn()
 vi.mock("@/engine/notify", () => ({
-  notify: { info: (...args: unknown[]) => info(...args) as unknown, warn: () => {} },
+  notify: {
+    info: (...args: unknown[]) => info(...args) as unknown,
+    warn: (...args: unknown[]) => warn(...args) as unknown,
+  },
 }))
 
 beforeEach(() => {
   invoke.mockReset().mockResolvedValue(undefined)
   saved.mockReset()
   info.mockReset()
+  warn.mockReset()
   useNdiFeeds.setState(useNdiFeeds.getInitialState(), true)
   useNdiStore.setState(useNdiStore.getInitialState(), true)
   // Hark says a feed is see-through once a run, so only the test about that starts one.
@@ -134,6 +140,51 @@ describe("applyNdiOutput", () => {
       error: "lock poisoned",
       failed: "start",
       busy: false,
+    })
+  })
+
+  describe("a feed that couldn't start", () => {
+    beforeEach(() => {
+      vi.spyOn(console, "error").mockImplementation(() => {})
+      useUiStore.setState({ screens: null, screensMenu: false })
+      invoke.mockImplementation((cmd: string) =>
+        cmd === "start_ndi" ? Promise.reject("name in use") : Promise.resolve(null),
+      )
+    })
+    afterEach(() => useUiStore.setState({ screens: null, screensMenu: false }))
+
+    const turnOn = async (id: "audience" | "stage") => {
+      useNdiStore.getState().setOutput(id, { enabled: true })
+      await applyNdiOutput(id)
+    }
+    /** Press Open Screens on the notice, and say what opened. */
+    const openScreens = () => {
+      ;(warn.mock.lastCall![1] as { action: { run: () => void } }).action.run()
+      const { screens, screensMenu } = useUiStore.getState()
+      return { screens, screensMenu }
+    }
+
+    it.each([
+      ["audience", "NDI stream couldn't start"],
+      ["stage", "Stage NDI feed couldn't start"],
+    ] as const)("names the %s feed, and turns its switch off", async (id, title) => {
+      await turnOn(id)
+      expect(warn.mock.calls.map(([said]) => said as string)).toEqual([title])
+      expect(useNdiStore.getState()[id].enabled).toBe(false)
+    })
+
+    it("opens the Screens menu for the main feed, and setup for the stage feed, which the menu leaves out", async () => {
+      await turnOn("audience")
+      expect(openScreens()).toEqual({ screens: null, screensMenu: true })
+      useUiStore.setState({ screensMenu: false })
+      await turnOn("stage")
+      expect(openScreens()).toEqual({ screens: "ndi", screensMenu: false })
+    })
+
+    it("goes to NDI in a setup window already open, not to a menu behind it", async () => {
+      useUiStore.setState({ screens: "main" })
+      await turnOn("audience")
+      expect(openScreens()).toEqual({ screens: "ndi", screensMenu: false })
     })
   })
 

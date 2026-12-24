@@ -9,7 +9,10 @@ const { handlers, emitted } = vi.hoisted(() => ({
   emitted: [] as { event: string; payload: unknown; images: string[] }[],
 }))
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(() => Promise.resolve(null)),
+  convertFileSrc: (path: string) => path,
+}))
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn((event: string, handler: (e: { payload: unknown }) => void) => {
     handlers.set(event, handler)
@@ -32,7 +35,7 @@ vi.mock("@/lib/ndi-capture", () => ({
 import { MotionGlobalConfig } from "motion"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import type { MediaItem } from "@/types/media"
-import type { Slide } from "@/types"
+import type { BroadcastTheme, Slide } from "@/types"
 import { invoke } from "@tauri-apps/api/core"
 import { emit, listen } from "@tauri-apps/api/event"
 import { ASK_MS, MEDIA_ENDED, MEDIA_STARTED } from "@/lib/screens"
@@ -375,6 +378,82 @@ describe("a cut on a slide over a video background", () => {
     push({ slide: slide("one"), backgroundKey: "loop", foregroundKey: "one", cut: 12 })
     expect(videoEl()).toBe(before)
     expect(images()).toEqual(["one.png"])
+  })
+})
+
+describe("a verse over its theme's video", () => {
+  type ThemeVideo = NonNullable<BroadcastTheme["background"]["video"]>
+  const loop: ThemeVideo = { path: "/media/loop.mp4", fit: "cover", loop: true, mute: true }
+  const verse = { reference: "John 3:16", segments: [{ verse: 16, text: "For God" }] }
+  /** Put the verse in the room over this video, and give back the player. */
+  const show = (video: Partial<ThemeVideo> = {}, more: Partial<BroadcastTheme> = {}) => {
+    const [base] = BUILTIN_THEMES
+    const background = { ...base.background, type: "video", video: { ...loop, ...video } }
+    settle({
+      theme: { ...base, background, ...more },
+      verse,
+      backgroundKey: "bg",
+      foregroundKey: "john",
+    })
+    return document.querySelector("video")!
+  }
+  const at = (v: HTMLVideoElement, seconds: number, event: string) => {
+    v.currentTime = seconds
+    act(() => void v.dispatchEvent(new Event(event)))
+  }
+  const play = () => vi.mocked(HTMLMediaElement.prototype.play)
+  const pause = () => vi.mocked(HTMLMediaElement.prototype.pause)
+
+  beforeEach(() => {
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue()
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {})
+    clipsLoaded()
+  })
+
+  it.each([
+    ["cover", "cover"],
+    ["contain", "contain"],
+    ["stretch", "fill"],
+  ] as const)("fits it as the theme asks, %s", (fit, drawn) => {
+    const v = show({ fit })
+    expect(v.getAttribute("src")).toBe("/media/loop.mp4")
+    expect(v.style.objectFit).toBe(drawn)
+  })
+
+  it("plays only the part between its in and out points, round and round", () => {
+    const v = show({ inPoint: 2, outPoint: 6 })
+    // The browser's own loop would play the whole file.
+    expect(v.loop).toBe(false)
+    at(v, 0, "loadedmetadata")
+    expect(v.currentTime).toBe(2)
+    at(v, 5.9, "timeupdate")
+    expect(v.currentTime).toBe(5.9)
+    at(v, 6, "timeupdate")
+    expect(v.currentTime).toBe(2)
+    expect(pause()).not.toHaveBeenCalled()
+    // An out point past the end of the file is never reached.
+    at(v, 5, "ended")
+    expect(v.currentTime).toBe(2)
+    expect(play()).toHaveBeenCalled()
+  })
+
+  it("stands still at its out point, or its end, when it doesn't loop", () => {
+    const v = show({ loop: false, inPoint: 2, outPoint: 6 })
+    expect(v.loop).toBe(false)
+    at(v, 6, "timeupdate")
+    expect(pause()).toHaveBeenCalled()
+    expect(v.currentTime).toBe(6)
+    at(v, 6, "ended")
+    expect(v.currentTime).toBe(6)
+    expect(play()).not.toHaveBeenCalled()
+  })
+
+  it("lets the browser loop a video that plays whole, which has no gap", () => {
+    expect(show().loop).toBe(true)
+  })
+
+  it("keeps a background the operator hid out of the room", () => {
+    expect(show({}, { layers: { background: { hidden: true } } })).toBeNull()
   })
 })
 

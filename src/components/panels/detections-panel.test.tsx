@@ -137,9 +137,19 @@ describe("Heard today rows", () => {
   })
 
   it("stops saying Just now a minute after the verse was heard", () => {
-    act(() => vi.advanceTimersByTime(61_000))
+    act(() => vi.advanceTimersByTime(59_000))
+    expect(meta("John 3:16").textContent).toBe("Just now · KJV")
+    act(() => vi.advanceTimersByTime(2000))
     expect(meta("John 3:16").textContent).toBe("10:44 · KJV")
     expect(meta("John 3:16").className).toContain("text-text-2")
+  })
+
+  it("gives the time at once when the list is opened long after the verse was heard", async () => {
+    act(() => root.unmount())
+    vi.setSystemTime(new Date(2026, 10, 22, 10, 50))
+    root = createRoot(host)
+    await act(async () => root.render(<DetectionsPanel />))
+    expect(meta("John 3:16").textContent).toBe("10:44 · KJV")
   })
 
   it("offers Show until the verse is on air, then says On air, then Shown", () => {

@@ -16,6 +16,7 @@ import {
 import { renderAll } from "./render"
 import { fontMeter } from "@/test/font-meter"
 import { SERMON_VERSES } from "@/test/sermon-verses"
+import { READABLE_RATIO, contrastRatio, luminance, parseColour } from "../readability"
 
 // Explanations from two real sermons, each one sentence or two under a heading.
 const EXPLANATIONS: [string, string][] = [
@@ -137,6 +138,45 @@ describe("pictureSlide", () => {
   it("shows a photo alone when there is no caption", () => {
     const s = pictureSlide("linocut", "media/a.jpg", "  ")
     expect(texts(s.elements).filter((t) => t.text.trim() === "")).toHaveLength(0)
+  })
+
+  it.each(KIT_IDS)("writes a %s caption in the ink of the kit's lines, clear on its band", (id) => {
+    const s = pictureSlide(id, "media/a.jpg", "The garden")
+    const caption = texts(s.elements).find((e) => e.name === "Caption")!
+    const lines = KITS[id].frames
+      .flatMap((f) => f.layers)
+      .flatMap((l) => (l.type === "text" && l.slot === "line" ? [l.style.colour] : []))
+    expect(lines).toContain(caption.color)
+    const band = s.elements.find((e) => e.name === "Caption band")!
+    const light = (colour: string) => luminance(...parseColour(colour))
+    const paper = band.type === "shape" ? band.fill : ""
+    expect(contrastRatio(light(caption.color), light(paper))).toBeGreaterThan(READABLE_RATIO)
+    expect(band.zIndex).toBeLessThan(caption.zIndex)
+    expect(caption.y).toBeGreaterThanOrEqual(band.y)
+    expect(caption.y + caption.h).toBeLessThanOrEqual(SLIDE_H)
+  })
+
+  it("cuts a caption too long for its band at a word and keeps the whole of it in the notes", () => {
+    const long = Array.from({ length: 80 }, (_, i) => `word${i}`).join(" ")
+    const s = pictureSlide("linocut", "media/a.jpg", long)
+    const { text } = texts(s.elements).find((e) => e.name === "Caption")!
+    expect(text.endsWith("…")).toBe(true)
+    expect(long.startsWith(`${text.slice(0, -1)} `)).toBe(true)
+    expect(s.notes).toEqual([long])
+    expect(pictureSlide("linocut", "media/a.jpg", "The garden").notes).toBeUndefined()
+  })
+
+  it("puts the series name in the corner, on a tab over the photo", () => {
+    const named = pictureSlide("linocut", "media/a.jpg", "", { series: "Easter" }).elements
+    const [photo, tab, ...bug] = named
+    expect([photo.name, tab.name]).toEqual(["Picture", "Corner bug tab"])
+    expect(texts(bug).map((t) => t.text.toLowerCase())).toEqual(["easter"])
+    for (const e of bug) {
+      expect(e.zIndex).toBeGreaterThan(tab.zIndex)
+      expect(e.x).toBeGreaterThanOrEqual(tab.x)
+    }
+    const alone = pictureSlide("linocut", "media/a.jpg", "", { series: "  " }).elements
+    expect(alone.map((e) => e.name)).toEqual(["Picture"])
   })
 })
 

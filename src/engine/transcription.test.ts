@@ -926,6 +926,48 @@ describe("transcription practice", () => {
     expect(transcript.getState().segments).toEqual([])
     expect(mockWarn).not.toHaveBeenCalled()
   })
+
+  it("takes only the practice words away when Try it closes, a half-heard line too", async () => {
+    mockInvoke.mockResolvedValue(kjv)
+    const { transcript, transcription, startEvents } = await load()
+    const lines = () => transcript.getState().segments.map((s) => s.text)
+    const say = (text: string) => emit("transcript_final", { text, is_final: true, confidence: 1 })
+    const start = (text: string) =>
+      emit("transcript_partial", { text, is_final: false, confidence: 0.5 })
+    startEvents()
+    await transcription.start()
+    say("welcome to church")
+    await transcription.stopToRestart()
+
+    await transcription.start({ practice: true })
+    say("John chapter three")
+    start("verse six")
+    expect(lines()).toEqual(["welcome to church", "John chapter three"])
+    expect(transcript.getState().currentPartial).toBe("verse six")
+
+    transcription.clearPracticeWords()
+    expect(lines()).toEqual(["welcome to church"])
+    expect(transcript.getState().currentPartial).toBe("")
+
+    // Practice still listens for a moment after its card closes.
+    start("verse sixteen")
+    say("verse sixteen")
+    expect(lines()).toEqual(["welcome to church"])
+    expect(transcript.getState().currentPartial).toBe("")
+  })
+
+  it("leaves the service's half-heard line up when old practice words are cleared", async () => {
+    mockInvoke.mockResolvedValue(kjv)
+    const { transcript, transcription, startEvents } = await load()
+    startEvents()
+    await transcription.start({ practice: true })
+    await transcription.stopToRestart()
+    transcription.endPractice()
+    await transcription.start()
+    emit("transcript_partial", { text: "let us pr", is_final: false, confidence: 0.5 })
+    transcription.clearPracticeWords()
+    expect(transcript.getState().currentPartial).toBe("let us pr")
+  })
 })
 
 describe("transcription.stoppedByHand", () => {

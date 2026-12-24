@@ -1661,6 +1661,18 @@ describe("Theme Studio", () => {
       expect(d().label).toBeNull()
     })
 
+    it("nudges the label with the arrows, ten times as far with Shift", () => {
+      click(get("button", "Text"))
+      click(get("button", "Add a label"))
+      const { x, y } = d().label!
+      const box = get("button", "Label")
+      key(box, "ArrowRight")
+      key(box, "ArrowUp", { shiftKey: true })
+      expect(d().label).toMatchObject({ x: x + 1, y: y - 10 })
+      click(get("button", "Undo"))
+      expect(d().label).toMatchObject({ x: x + 1, y })
+    })
+
     it("keeps Redo when the label text box only takes focus, and steps on the first change", () => {
       click(get("button", "Text"))
       click(get("button", "Add a label"))
@@ -1818,6 +1830,26 @@ describe("Theme Studio", () => {
       expect(d().background.type).toBe("solid")
     })
 
+    it("moves with the arrows, the way they point, and ten times as far with Shift", () => {
+      useVideo()
+      act(() => {
+        slide().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))
+      })
+      const mover = get("application", "Move the photo")
+      expect(document.activeElement).toBe(mover)
+      const y = () => d().background.focus!.y
+      // Down brings the picture down, which shows more of its top.
+      key(mover, "ArrowDown")
+      expect(y()).toBeCloseTo(0.49)
+      key(mover, "ArrowUp", { shiftKey: true })
+      expect(y()).toBeCloseTo(0.59)
+      key(mover, "ArrowRight")
+      expect(d().background.focus!.x).toBeCloseTo(0.49)
+      expect(y()).toBeCloseTo(0.59)
+      for (let i = 0; i < 6; i++) key(mover, "ArrowUp", { shiftKey: true })
+      expect(y()).toBe(1)
+    })
+
     it("follows the pointer on a 4:3 screen, where a wide photo moves sideways", () => {
       useVideo(1920, 1080)
       act(() => themeUi.set({ previewShape: { width: 1440, height: 1080 }, zoom: 0.5 }))
@@ -1915,6 +1947,33 @@ describe("Theme Studio", () => {
     click(get("button", "Undo"))
     drag(document.querySelector("[data-handle=se]")!, 80, 10)
     expect(logo().w / logo().h).not.toBeCloseTo(ratio, 1)
+  })
+
+  it("keeps a locked logo, label and words where they are, by mouse and by key", async () => {
+    picked.image = PHOTO
+    click(get("button", "Text"))
+    click(get("button", "Add a label"))
+    await act(async () => {
+      get("button", "Add the logo").click()
+      await Promise.resolve()
+    })
+    const logo = d().overlays!.find((o) => o.type === "image" && o.role === "logo")!
+    const lock = { locked: true }
+    act(() =>
+      bs().updateDraft({ layers: { ...d().layers, [logo.id]: lock, label: lock, verse: lock } }),
+    )
+    const before = d()
+    const past = themeUi.get().past
+
+    drag(document.querySelector("[data-handle=se]")!, 80, 40)
+    for (const name of ["Logo", "Label", "Verse text"]) {
+      drag(get("button", name), 60, 40)
+      expect(get("button", name).getAttribute("aria-pressed")).toBe("true")
+      key(get("button", name), "ArrowRight")
+    }
+    await frames()
+    expect(d()).toEqual(before)
+    expect(themeUi.get().past).toBe(past)
   })
 
   describe("undo keeps the theme it belongs to", () => {
@@ -2323,6 +2382,37 @@ describe("Theme Studio", () => {
       expect(offered("Geist Variable")).toEqual([])
       expect(offered("Papyrus")).toEqual(["Papyrus (this theme)"])
       expect(useBrandStore.getState().fonts.verse).toBe("Papyrus")
+    })
+
+    it("ticks the font each kind of words has, and Not set lets it go", () => {
+      const fonts = () => useBrandStore.getState().fonts
+      /** Opens a font menu, reads what is ticked, and picks `pick`. */
+      const choose = (menu: string, pick: string) => {
+        key(get("button", new RegExp(`^${menu} font: `)), "Enter")
+        const ticked = all("menuitem", /./).filter((m) => m.querySelector('[aria-label="On"]'))
+        const names = ticked.map(nameOf)
+        click(get("menuitem", pick))
+        return names
+      }
+      expect(choose("Verse", "Barlow Condensed")).toEqual(["Not set"])
+      expect(fonts()).toEqual({ verse: "Barlow Condensed", reference: null })
+      expect(choose("Reference", "Geist Variable")).toEqual(["Not set"])
+      expect(choose("Verse", "Not set")).toEqual(["Barlow Condensed"])
+      expect(fonts()).toEqual({ verse: null, reference: "Geist Variable" })
+      expect(choose("Verse", "Not set")).toEqual(["Not set"])
+    })
+
+    it("puts the kit's logo on the theme, picked, and keeps it there when it leaves the kit", () => {
+      act(() => useBrandStore.setState({ logo: PHOTO }))
+      const logos = () => (d().overlays ?? []).filter((o) => o.type === "image")
+      expect(logos()).toHaveLength(0)
+      click(get("button", "Put the logo on this theme"))
+      expect(logos()).toMatchObject([{ role: "logo", src: PHOTO }])
+      expect(themeUi.get().sel).toBe("logo")
+      click(get("button", "Remove from kit"))
+      expect(useBrandStore.getState().logo).toBeNull()
+      expect(all("button", "Put the logo on this theme")).toHaveLength(0)
+      expect(logos()).toHaveLength(1)
     })
 
     it("offers no Undo when the theme had it already, which would take back something else", () => {

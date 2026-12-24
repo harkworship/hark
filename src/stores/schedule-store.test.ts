@@ -1238,6 +1238,44 @@ describe("updatePresentationItem", () => {
       expect(useScheduleStore.getState().liveItem).toMatchObject({ slides: [{ id: "s2" }] })
     })
 
+    describe("with every slide hidden since", () => {
+      const NOTHING = { tone: "warn", title: "Nothing to show from Notices" }
+      const d = deck("d1", "Notices", [slide("s1", "one"), slide("s2", "two")])
+      const hideAll = () =>
+        usePresentationStore
+          .getState()
+          .upsert({ ...d, slides: d.slides.map((s) => ({ ...s, hidden: true })) })
+
+      beforeEach(() => {
+        island.reset()
+        usePresentationStore.getState().upsert(d)
+      })
+      afterEach(() => island.reset())
+
+      it.each([
+        ["Home", scheduleActions.firstSlide],
+        ["End", scheduleActions.lastSlide],
+        ["a click on a slide", () => scheduleActions.selectSlide(1)],
+      ])("%s keeps the room's slide up and says why nothing else shows", (_, press) => {
+        scheduleActions.cuePresentation(d, 0)
+        scheduleActions.commitLive()
+        hideAll()
+        press()
+        expect(shown()).toEqual(["s1-t"])
+        expect(island.get().notice).toMatchObject(NOTHING)
+      })
+
+      it("Show leaves the room as it was and says why", () => {
+        scheduleActions.showVerse(VERSE, "John 3:16")
+        scheduleActions.cuePresentation(d, 0)
+        hideAll()
+        expect(scheduleActions.commitLive()).toBe(false)
+        expect(useBroadcastStore.getState().program?.reference).toContain("John 3:16")
+        expect(shown()).toBeNull()
+        expect(island.get().notice).toMatchObject(NOTHING)
+      })
+    })
+
     it("falls back to the scheduled copy when the deck is gone", () => {
       const d = deck("d1", "Notices", [slide("s1", "one")])
       useScheduleStore.getState().addPresentation(d)

@@ -247,6 +247,65 @@ describe("Finder", () => {
     expect(document.body.textContent).toContain("2 of 4 ticked")
   })
 
+  describe("ticking a hymn's verses", () => {
+    const all = () => document.querySelector<HTMLElement>('[role="checkbox"]')!
+    const ticked = () => options().map((o) => o.getAttribute("aria-selected") === "true")
+    const send = () =>
+      [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        /to Preview|Tick a verse/.test(b.textContent!),
+      )!
+
+    beforeEach(async () => {
+      await open("amazing")
+      await press("Tab")
+    })
+
+    it("ticks every verse from Select all, and none from it once all are", async () => {
+      expect(all().getAttribute("aria-checked")).toBe("mixed")
+      await act(async () => all().click())
+      expect(ticked()).toEqual([true, true, true, true])
+      expect(all().getAttribute("aria-checked")).toBe("true")
+      expect(send().textContent).toContain("Send 4 verses to Preview")
+      await act(async () => all().click())
+      expect(ticked()).toEqual([false, false, false, false])
+      expect(all().getAttribute("aria-checked")).toBe("false")
+      await press("a", { ctrlKey: true })
+      expect(ticked()).toEqual([true, true, true, true])
+    })
+
+    it("sends nothing with no verse ticked, and says to tick one", async () => {
+      const cue = vi.spyOn(scheduleActions, "cueSong").mockImplementation(() => {})
+      await press(" ")
+      expect(ticked()).toEqual([false, false, false, false])
+      expect(send().textContent).toContain("Tick a verse to send")
+      expect(send().disabled).toBe(true)
+      await press("Enter")
+      expect(cue).not.toHaveBeenCalled()
+      expect(search.get().open).toBe("finder")
+    })
+
+    it("goes to the last verse on End and the first on Home, and names the one it sends", async () => {
+      const cue = vi.spyOn(scheduleActions, "cueSong").mockImplementation(() => {})
+      await press(" ")
+      await press("End")
+      await press("ArrowDown")
+      await press(" ")
+      expect(ticked()).toEqual([false, false, false, true])
+      expect(send().textContent).toContain("Send Verse 4 to Preview")
+      await press(" ")
+      await press("Home")
+      await press("ArrowUp")
+      await press(" ")
+      expect(ticked()).toEqual([true, false, false, false])
+      await press("Enter")
+      expect(cue).toHaveBeenCalledWith(
+        expect.objectContaining({ id: GRACE.id }),
+        0,
+        expect.objectContaining({ only: [0] }),
+      )
+    })
+  })
+
   it("goes back from the verses to the results", async () => {
     await open("amazing")
     await press("Tab")

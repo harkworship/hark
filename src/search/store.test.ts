@@ -40,6 +40,49 @@ describe("search store", () => {
     expect(asked("search_verses")).toHaveLength(0)
   })
 
+  it("looks for verse words from the third letter, so joy finds verses", async () => {
+    const joy = verse(43, 3, 16)
+    invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) =>
+      cmd === "search_verses" ? [joy] : answer(cmd, args),
+    )
+    search.openFinder({ query: "jo" })
+    await search.settle()
+    expect(asked("search_verses")).toHaveLength(0)
+    expect(asked("find_songs")).toHaveLength(1)
+
+    search.setQuery("joy")
+    await search.settle()
+    expect(search.get().verses).toEqual([joy])
+  })
+
+  it("looks only for songs in Songs, and only for verses in the Bible", async () => {
+    search.openFinder({ scope: "songs", query: "god so love" })
+    await search.settle()
+    expect(asked("search_verses")).toHaveLength(0)
+    expect(asked("semantic_search")).toHaveLength(0)
+
+    invoke.mockClear()
+    search.openFinder({ scope: "bible", query: "god so love" })
+    await search.settle()
+    expect(asked("search_verses")).toHaveLength(1)
+    expect(asked("find_songs")).toHaveLength(0)
+  })
+
+  it("looks by meaning from five letters, and only in the Bible scope", async () => {
+    for (const [scope, query] of [
+      ["bible", "hope"],
+      ["all", "mercy"],
+    ] as const) {
+      search.openFinder({ scope, query })
+      await search.settle()
+      expect(asked("search_verses")).not.toHaveLength(0)
+      expect(asked("semantic_search")).toHaveLength(0)
+    }
+    search.openFinder({ scope: "bible", query: "mercy" })
+    await search.settle()
+    expect(asked("semantic_search")).toHaveLength(1)
+  })
+
   it("waits for typing to pause before asking", () => {
     vi.useFakeTimers()
     search.openFinder()

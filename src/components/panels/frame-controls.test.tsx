@@ -81,6 +81,61 @@ describe("frame controls", () => {
     expect(apply).toHaveBeenCalledTimes(1)
   })
 
+  describe("dragging the box", () => {
+    /** Half the picture each way, so the box is the middle of a pad 100 px square. */
+    const half = { zoom: 2, x: 0.5, y: 0.5, flip: false, brightness: 0, contrast: 0 }
+    const pad = () => host.querySelector<HTMLElement>('[role="group"]')!
+    const fire = (type: string, clientX: number, clientY: number) =>
+      act(() => {
+        pad().dispatchEvent(new MouseEvent(type, { bubbles: true, clientX, clientY }))
+      })
+    const showing = async (media: MediaItem) => {
+      await render(media)
+      pad().getBoundingClientRect = () => new DOMRect(0, 0, 100, 100)
+      pad().setPointerCapture = vi.fn()
+      pad().hasPointerCapture = () => false
+    }
+    const moved = () => {
+      const { x, y } = apply.mock.lastCall![0].frame
+      return { x: Number(x.toFixed(3)), y: Number(y.toFixed(3)) }
+    }
+
+    it.each([
+      ["middle", 50, 50],
+      ["top left corner", 25, 25],
+      ["bottom right corner", 75, 75],
+    ])("holds the box by its %s, and it doesn't jump", async (_, x, y) => {
+      await showing({ ...photo, frame: half })
+      fire("pointerdown", x, y)
+      expect(apply).not.toHaveBeenCalled()
+      fire("pointermove", x + 5, y - 10)
+      expect(moved()).toEqual({ x: 0.6, y: 0.3 })
+    })
+
+    it("centres the box on a press outside it, and stops at the picture's edge", async () => {
+      await showing({ ...photo, frame: half })
+      fire("pointerdown", 50, 80)
+      expect(moved()).toEqual({ x: 0.5, y: 1 })
+      fire("pointermove", 30, 60)
+      expect(moved()).toEqual({ x: 0.1, y: 0.7 })
+    })
+
+    it("leaves the box where it is once the pointer lets go", async () => {
+      await showing({ ...photo, frame: half })
+      fire("pointerdown", 50, 50)
+      fire("pointerup", 50, 50)
+      fire("pointermove", 90, 90)
+      expect(apply).not.toHaveBeenCalled()
+    })
+
+    it("moves nothing while the whole picture shows", async () => {
+      await showing(photo)
+      fire("pointerdown", 90, 90)
+      fire("pointermove", 10, 10)
+      expect(apply).not.toHaveBeenCalled()
+    })
+  })
+
   it("mirrors, and offers Reset only once something is changed", async () => {
     await render(photo)
     expect(host.textContent).not.toContain("Reset")

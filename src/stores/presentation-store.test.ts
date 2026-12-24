@@ -285,6 +285,30 @@ describe("saving the deck library", () => {
     expect(last.saves.map((x) => x.id)).toEqual(["a"])
   })
 
+  it("says how many of the edited and deleted decks did not reach the disk, and why", async () => {
+    const disk = await fakeDecks({ decks: [deckOf("a"), deckOf("b"), deckOf("c"), deckOf("d")] })
+    const { hydratePresentations, flushPresentations, usePresentationStore } =
+      await import("./presentation-store")
+    await hydratePresentations()
+    const { island } = await import("@/engine/island")
+    vi.spyOn(console, "error").mockImplementation(() => {})
+
+    // One deck edited, two deleted, and one of those deletes fails.
+    disk.failWith(["c"])
+    usePresentationStore.setState((st) => ({
+      items: st.items
+        .filter((p) => p.id !== "b" && p.id !== "c")
+        .map((p) => (p.id === "a" ? { ...p, title: "Edited" } : p)),
+    }))
+    expect(await flushPresentations()).toBe(false)
+    expect(island.get().errors).toMatchObject([
+      {
+        title: "Could not save the presentations",
+        detail: expect.stringContaining("1 of 3 presentations could not be written (disk full)"),
+      },
+    ])
+  })
+
   it("says so when the list of decks can't be written, and writes it again on the next save", async () => {
     const disk = await fakeDecks({ decks: [deckOf("a"), deckOf("b"), deckOf("c")] })
     const { hydratePresentations, flushPresentations, usePresentationStore } =
