@@ -662,6 +662,14 @@ describe("Song theme studio", () => {
       act(() => island.reset())
     })
 
+    it("puts a song theme you made to use for all hymns while it is open", () => {
+      click(get("button", "New theme"))
+      expect(bs().songThemeId).toBe(BUILTIN_THEMES[1].id)
+      key(get("button", `${d().name} options`), "Enter")
+      click(get("menuitem", "Use for all hymns"))
+      expect(bs().songThemeId).toBe(d().id)
+    })
+
     it("never saves a look on trial", () => {
       click(lookTile("Bold"))
       key(stageCanvas(), "s", { ctrlKey: true })

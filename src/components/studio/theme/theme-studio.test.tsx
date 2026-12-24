@@ -2627,8 +2627,27 @@ describe("Theme Studio", () => {
       expect(bs().scriptureThemeId).toBe(BUILTIN_THEMES[0].id)
       click(get("button", "New theme"))
       expect(d().name).toBe("New theme 2")
-      // The first one is now a tile, since the second is open.
-      expect(lookTile("New theme")).toBeTruthy()
+      // They look the same, so the tick says which of them is open.
+      expect(lookTile("New theme").getAttribute("aria-pressed")).toBe("false")
+      expect(lookTile("New theme 2").getAttribute("aria-pressed")).toBe("true")
+    })
+
+    it("puts a theme you made to use from here once it is saved", async () => {
+      click(get("button", "New theme"))
+      click(get("button", "Text"))
+      click(get("button", "Smaller"))
+      click(saveButton())
+      await vi.waitFor(() => expect(get("status", /All changes saved/)).toBeTruthy())
+      expect(studio().textContent).toContain("Not the default")
+
+      click(get("button", "Looks"))
+      menu("New theme")
+      // It is open already, and it can't be deleted from under itself.
+      expect(all("menuitem", "Open in the studio")).toHaveLength(0)
+      expect(all("menuitem", "Delete theme")).toHaveLength(0)
+      click(get("menuitem", "Use for Scripture"))
+      expect(bs().scriptureThemeId).toBe(d().id)
+      expect(studio().textContent).not.toContain("Not the default")
     })
   })
 

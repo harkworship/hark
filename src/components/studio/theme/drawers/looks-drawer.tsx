@@ -122,7 +122,7 @@ function LookTile({
   )
 }
 
-/** Open, make the default or delete one of your own themes. */
+/** Open, make the default or delete one of your own themes. The open one can only be made the default. */
 function OwnThemeMenu({ look }: { look: Look }) {
   const song = useThemeUi((s) => s.mode === "song")
   const kind = song ? "song" : "scripture"
@@ -144,17 +144,19 @@ function OwnThemeMenu({ look }: { look: Look }) {
       spec={() => {
         const s = useBroadcastStore.getState()
         const isDefault = (song ? s.songThemeId : s.scriptureThemeId) === look.id
+        const use = {
+          label: song ? "Use for all hymns" : "Use for Scripture",
+          checked: isDefault,
+          onSelect: () => !isDefault && s.setDefaultTheme(kind, look.id),
+        }
+        if (look.id === s.editingThemeId) return [use]
         return [
           {
             label: "Open in the studio",
             icon: FolderOpenIcon,
             onSelect: () => askToLeave(() => openTheme(look.id)),
           },
-          {
-            label: song ? "Use for all hymns" : "Use for Scripture",
-            checked: isDefault,
-            onSelect: () => !isDefault && s.setDefaultTheme(kind, look.id),
-          },
+          use,
           "separator",
           {
             label: "Delete theme",
@@ -167,7 +169,10 @@ function OwnThemeMenu({ look }: { look: Look }) {
   )
 }
 
-/** The look the draft wears, as an id. Each look's key is made once per list. */
+/**
+ * The look the draft wears, as an id. Each look's key is made once per list.
+ * A new theme starts as a copy, so when two look the same it is the open one.
+ */
 function useCurrentLook(looks: Look[], song: boolean): string | null {
   const keys = useMemo(
     () => looks.map((l) => [l.id, lookKey(l.source, song)] as const),
@@ -176,19 +181,19 @@ function useCurrentLook(looks: Look[], song: boolean): string | null {
   return useBroadcastStore((s) => {
     if (!s.draftTheme) return null
     const key = draftLookKey(s.draftTheme, song)
-    return keys.find(([, k]) => k === key)?.[0] ?? null
+    const same = keys.filter(([, k]) => k === key).map(([id]) => id)
+    return same.find((id) => id === s.editingThemeId) ?? same[0] ?? null
   })
 }
 
 export function LooksDrawer() {
   const themes = useBroadcastStore((s) => s.themes)
-  const editingId = useBroadcastStore((s) => s.editingThemeId)
   const trialId = useThemeUi((s) => s.trial?.id ?? null)
   const song = useThemeUi((s) => s.mode === "song")
   const [query, setQuery] = useState("")
   const [chip, setChip] = useState<LookFeel | "all">("all")
   const stock = song ? SONG_LOOKS : STOCK_LOOKS
-  const own = useMemo(() => ownLooks(themes, editingId), [themes, editingId])
+  const own = useMemo(() => ownLooks(themes), [themes])
   const all = useMemo(() => [...own, ...stock], [own, stock])
   const current = useCurrentLook(all, song)
   const stage = trialId ?? current
