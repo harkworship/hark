@@ -145,8 +145,8 @@ fn openlyrics_no_title_is_err() {
             <properties><titles></titles></properties>
             <lyrics><verse name="v1"><lines>hi</lines></verse></lyrics>
         </song>"#;
-    assert!(parse_openlyrics(xml).is_err());
-    assert!(parse_openlyrics(&ol_song("  ", Some(1))).is_err(), "a title of spaces");
+    assert_eq!(parse_openlyrics(xml).unwrap_err(), "it has no title");
+    assert_eq!(parse_openlyrics(&ol_song("  ", Some(1))).unwrap_err(), "it has no title");
 }
 
 #[test]
@@ -155,14 +155,23 @@ fn openlyrics_no_sections_is_err() {
             <properties><titles><title>Empty Song</title></titles></properties>
             <lyrics></lyrics>
         </song>"#;
-    assert!(parse_openlyrics(xml).is_err());
+    assert_eq!(parse_openlyrics(xml).unwrap_err(), "it has no words");
 }
 
 #[test]
 fn openlyrics_malformed_xml_is_err() {
-    assert!(parse_openlyrics("<song><properties").is_err());
+    let damaged = [
+        "<song><properties",
+        "<song>5 &nosuch; loaves</song>",
+        "<song version=1></song>",
+        "<song></verse>",
+        "",
+    ];
+    for xml in damaged {
+        assert_eq!(parse_openlyrics(xml).unwrap_err(), "Hark can't read it, it may be damaged", "{xml}");
+    }
     // Well-formed XML but wrong root.
-    assert!(parse_openlyrics("<notasong/>").is_err());
+    assert_eq!(parse_openlyrics("<notasong/>").unwrap_err(), "it isn't an OpenLyrics song");
 }
 
 /// A song whose one line sits inside `depth` tags of its own.
@@ -278,8 +287,7 @@ fn a_zip_picked_by_name_brings_in_its_whole_songs_and_names_the_damaged_one() {
     std::fs::write(&file, buf).unwrap();
     let (songs, errors) = parse_openlyrics_source(&file).unwrap();
     assert_eq!(songs.iter().map(|song| song.title.as_str()).collect::<Vec<_>>(), ["Alpha"]);
-    assert_eq!(errors.len(), 1, "{errors:?}");
-    assert!(errors[0].contains("Bravo.xml"), "{errors:?}");
+    assert_eq!(errors, ["Bravo.xml: Hark can't read it, it may be damaged"]);
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -468,9 +476,7 @@ fn hark_json_song_with_no_sections_skipped() {
     assert_eq!(songs.len(), 1);
     assert_eq!(songs[0].title, "Good");
     // Both bad songs show up by title in the errors list.
-    assert_eq!(errs.len(), 2);
-    assert!(errs.iter().any(|e| e.starts_with("Bad:")));
-    assert!(errs.iter().any(|e| e.starts_with("AlsoBad:")));
+    assert_eq!(errs, ["Bad: it has no words", "AlsoBad: it has no words"]);
 }
 
 #[test]
@@ -486,12 +492,27 @@ fn hark_json_family_and_language_honored() {
 #[test]
 fn hark_json_empty_name_is_err() {
     let json = r#"{ "name": "   ", "songs": [] }"#;
-    assert!(parse_hark_json(json).is_err());
+    let said = "The hymnal in that file has no name. Add one to the file, then import it again.";
+    assert_eq!(parse_hark_json(json).err().unwrap(), said);
 }
 
 #[test]
 fn hark_json_invalid_is_err() {
-    assert!(parse_hark_json("{ not valid").is_err());
+    for json in ["{ not valid", "", "[1, 2]", r#"{ "songs": [] }"#, r#"{ "name": "Ours", "songs": "#] {
+        let said = parse_hark_json(json).err().unwrap();
+        assert_eq!(said, "That isn't a hymnal Hark can open. It may be damaged. Pick another, or save it again.");
+    }
+}
+
+#[test]
+fn hark_json_song_with_no_title_is_named_by_its_place() {
+    let json = r#"{ "name": "X", "songs": [
+            { "title": "Good", "sections": [ { "text": "fine" } ] },
+            { "title": " ", "sections": [ { "text": "words" } ] }
+        ]}"#;
+    let (_meta, songs, errs) = parse_hark_json_full(json).unwrap();
+    assert_eq!(songs.len(), 1);
+    assert_eq!(errs, ["Song 2: it has no title"]);
 }
 
 // ── TXT folder, SDA raw-text rules ───────────────────────────────
@@ -565,8 +586,7 @@ fn txt_folder_skips_unparseable_files() {
     let (songs, errors) = parse_txt_folder(&dir).unwrap();
     assert_eq!(songs.len(), 1);
     assert_eq!(songs[0].title, "Good");
-    assert_eq!(errors.len(), 1);
-    assert!(errors[0].starts_with("002.txt:"));
+    assert_eq!(errors, ["002.txt: it has no title"]);
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -894,17 +914,22 @@ fn an_import_that_brings_nothing_adds_no_hymnal() {
     crate::state::lock_or_recover(&hark.app.state::<Mutex<AppState>>()).bible_db =
         Some(std::sync::Arc::new(db));
     let empty = hark.folder.join("empty.json");
-    std::fs::write(&empty, r#"{ "name": "Ours", "songs": [{ "title": "No words" }] }"#).unwrap();
+    let songs = json!([{ "title": "Praise" }, { "title": "Grace" }, { "title": "Peace" }]);
+    std::fs::write(&empty, json!({ "name": "Ours", "songs": songs }).to_string()).unwrap();
     let gone = hark.folder.join("gone.xml");
 
     let why = |command, asked| hark.ask(command, asked).unwrap_err().as_str().unwrap().to_owned();
     let said = why("import_hark_hymnal", json!({ "path": empty }));
-    assert!(said.starts_with("no songs could be imported: No words"), "{said}");
+    assert_eq!(said, "It has no songs Hark can read. Praise: it has no words (+2 more)");
     let folder: &std::path::Path = &hark.folder;
     let said = why("import_hark_hymnal", json!({ "path": folder }));
-    assert_eq!(said, "a hymnal name is required when importing a TXT folder");
+    assert_eq!(said, "Give the hymnal a name, then import it again.");
+    let said = why("import_hark_hymnal", json!({ "path": folder, "name": "Ours" }));
+    assert_eq!(said, "It has no songs Hark can read.", "a folder with no text files");
     let said = why("import_openlyrics", json!({ "path": gone, "name": "  " }));
-    assert_eq!(said, "hymnal name must not be empty");
+    assert_eq!(said, "Give the hymnal a name, then import it again.");
+    let said = why("import_openlyrics", json!({ "path": empty, "name": "Choir" }));
+    assert_eq!(said, "Hark can't read songs from empty.json. Pick a .zip, an .xml or a folder.");
     let said = why("import_openlyrics", json!({ "path": gone, "name": "Choir" }));
     assert!(said.contains("gone.xml"), "{said}");
     assert_eq!(added(&hark), []);

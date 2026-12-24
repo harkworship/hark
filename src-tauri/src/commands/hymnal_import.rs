@@ -184,6 +184,11 @@ fn new_slug() -> String {
     format!("user-{}", uuid::Uuid::new_v4())
 }
 
+/// What the operator reads when an import came without a name for the hymnal.
+const NO_NAME: &str = "Give the hymnal a name, then import it again.";
+/// Why one song of an import was left out, after its file name or title.
+const NO_TITLE: &str = "it has no title";
+const NO_WORDS: &str = "it has no words";
 /// What the operator reads when an import panics, most likely on a malformed file.
 const IMPORT_STOPPED: &str = "The import stopped unexpectedly. Check the file, then try again.";
 /// What the operator reads when a delete or rename panics.
@@ -208,8 +213,8 @@ async fn run_blocking<T: Send + 'static, E: std::fmt::Display + Send + 'static>(
 
 /// Create a user hymnal from parsed songs and build the [`ImportResult`].
 ///
-/// If no songs parsed, this returns an `Err` with the collected reasons and
-/// creates nothing. `meta` supplies the name, language and family. User
+/// If no songs parsed, this returns an `Err` with the first reason and creates
+/// nothing. `meta` supplies the name, language and family. User
 /// imports never carry a license.
 async fn commit_import(
     state: &State<'_, Mutex<AppState>>,
@@ -219,12 +224,14 @@ async fn commit_import(
 ) -> Result<ImportResult, String> {
     let skipped = errors.len();
     if songs.is_empty() {
-        let mut msg = String::from("no songs could be imported");
-        if !errors.is_empty() {
-            msg.push_str(": ");
-            msg.push_str(&cap_errors(errors).join("; "));
-        }
-        return Err(msg);
+        // Quotes the first reason and counts the rest, as the page does when only
+        // some songs were skipped.
+        let why = match errors.as_slice() {
+            [] => String::new(),
+            [only] => format!(" {only}"),
+            [first, rest @ ..] => format!(" {first} (+{} more)", rest.len()),
+        };
+        return Err(format!("It has no songs Hark can read.{why}"));
     }
 
     let db = lasting_db(state)?;
@@ -264,7 +271,7 @@ pub async fn import_openlyrics(
 ) -> Result<ImportResult, String> {
     let trimmed_name = name.trim().to_string();
     if trimmed_name.is_empty() {
-        return Err("hymnal name must not be empty".to_string());
+        return Err(NO_NAME.to_string());
     }
     let (songs, errors) = run_blocking(IMPORT_STOPPED, move || {
         parse_openlyrics_source(Path::new(&path))
@@ -296,7 +303,7 @@ pub async fn import_hark_hymnal(
         let name = name
             .map(|n| n.trim().to_string())
             .filter(|n| !n.is_empty())
-            .ok_or_else(|| "a hymnal name is required when importing a TXT folder".to_string())?;
+            .ok_or(NO_NAME)?;
         let (songs, errors) = run_blocking(IMPORT_STOPPED, move || {
             parse_txt_folder(Path::new(&path))
         })

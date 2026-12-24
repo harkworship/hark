@@ -374,8 +374,9 @@ export function ManageHymnalsDialog({
     setBusy(true)
     try {
       await work()
+      notify.clear("hymnals")
     } catch (err) {
-      notify.error(failed, { detail: errorText(err) })
+      notify.error(failed, { id: "hymnals", detail: errorText(err) })
     } finally {
       setBusy(false)
     }

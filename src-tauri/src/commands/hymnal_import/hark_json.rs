@@ -3,7 +3,7 @@
 use hark_bible::{NewSong, NewSongSection};
 use serde::Deserialize;
 
-use super::{derive_label, normalize_kind, tidy_section_text};
+use super::{derive_label, normalize_kind, tidy_section_text, NO_TITLE, NO_WORDS};
 
 /// Hymnal metadata from a Hark JSON file. The `songs` array is returned
 /// separately as parsed [`NewSong`]s.
@@ -64,8 +64,10 @@ fn default_kind() -> String {
 pub(super) fn parse_hark_json_full(
     text: &str,
 ) -> Result<(HymnalMeta, Vec<NewSong>, Vec<String>), String> {
-    let doc: HarkHymnalJson =
-        serde_json::from_str(text).map_err(|e| format!("invalid Hark hymnal JSON: {e}"))?;
+    let doc: HarkHymnalJson = serde_json::from_str(text).map_err(|e| {
+        log::warn!("[HYMNAL-IMPORT] the hymnal file can't be read: {e}");
+        "That isn't a hymnal Hark can open. It may be damaged. Pick another, or save it again."
+    })?;
     hymnal_from_doc(doc)
 }
 
@@ -129,7 +131,9 @@ fn hymnal_from_doc(
     doc: HarkHymnalJson,
 ) -> Result<(HymnalMeta, Vec<NewSong>, Vec<String>), String> {
     if doc.name.trim().is_empty() {
-        return Err("hymnal \"name\" must not be empty".to_string());
+        return Err(
+            "The hymnal in that file has no name. Add one to the file, then import it again.".into(),
+        );
     }
 
     let meta = HymnalMeta {
@@ -157,7 +161,7 @@ fn hymnal_from_doc(
     for (idx, raw) in doc.songs.into_iter().enumerate() {
         let title = raw.title.trim().to_string();
         let display = if title.is_empty() {
-            format!("song #{}", idx + 1)
+            format!("Song {}", idx + 1)
         } else {
             title.clone()
         };
@@ -185,11 +189,11 @@ fn hymnal_from_doc(
         }
 
         if title.is_empty() {
-            errors.push(format!("{display}: missing title"));
+            errors.push(format!("{display}: {NO_TITLE}"));
             continue;
         }
         if sections.is_empty() {
-            errors.push(format!("{display}: no non-empty sections"));
+            errors.push(format!("{display}: {NO_WORDS}"));
             continue;
         }
         songs.push(NewSong {

@@ -87,6 +87,27 @@ describe("hymnal import notice", () => {
     })
   })
 
+  it("shows only the last failure, and takes it down once an import works", async () => {
+    result.errors = []
+    const works = invoke.getMockImplementation()!
+    const fails = (why: string) =>
+      invoke.mockImplementation((cmd: string) =>
+        cmd === "import_hark_hymnal" ? Promise.reject(why) : works(cmd),
+      )
+    fails("That isn't a hymnal Hark can open.")
+    await importJson()
+    fails("It has no songs Hark can read.")
+    await importJson()
+    expect(island.get().errors).toMatchObject([
+      { title: "Couldn't import that hymnal", detail: "It has no songs Hark can read." },
+    ])
+
+    invoke.mockImplementation(works)
+    await importJson()
+    expect(island.get().errors).toEqual([])
+    expect(island.get().notice).toMatchObject({ tone: "success" })
+  })
+
   it("says it worked when nothing went wrong", async () => {
     result.errors = []
     await importJson()

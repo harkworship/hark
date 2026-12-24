@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use hark_bible::{NewSong, NewSongSection};
 use hark_decks::disk_reason;
 
-use super::{capitalize, file_label, read_text, song_sort_key, unread};
+use super::{capitalize, file_label, read_text, song_sort_key, unread, NO_TITLE, NO_WORDS};
 
 /// Words that start a section, optionally followed by a number. The list is fixed so
 /// a short lyric line like "Alleluia!" is never read as a header. It is `WORD_MARKER`
@@ -239,11 +239,11 @@ pub(super) fn parse_txt_folder(dir: &Path) -> Result<(Vec<NewSong>, Vec<String>)
         let file = path.file_stem().unwrap_or_default().to_string_lossy();
         let (number, title, sections) = parse_txt_hymn(&raw, &file);
         if title.is_empty() {
-            errors.push(format!("{label}: missing title"));
+            errors.push(format!("{label}: {NO_TITLE}"));
             continue;
         }
         if sections.is_empty() {
-            errors.push(format!("{label}: no sections"));
+            errors.push(format!("{label}: {NO_WORDS}"));
             continue;
         }
         songs.push(NewSong {

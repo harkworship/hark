@@ -97,11 +97,11 @@ fn node_from(e: &BytesStart) -> Result<XmlNode, String> {
     let name = local_name(e.name().as_ref());
     let mut attrs = Vec::new();
     for a in e.attributes() {
-        let a = a.map_err(|err| err.to_string())?;
+        let a = a.map_err(unreadable)?;
         let key = local_name(a.key.as_ref());
         let val = a
             .normalized_value(XmlVersion::Implicit1_0)
-            .map_err(|err| err.to_string())?
+            .map_err(unreadable)?
             .into_owned();
         attrs.push((key, val));
     }
@@ -120,6 +120,12 @@ pub(super) fn text_of(bytes: &[u8]) -> Result<Cow<'_, str>, String> {
     decode(bytes, found.encoding()).ok().or_else(as_named).ok_or_else(|| {
         "Hark can't read some of its letters. Save it as UTF-8, then import it again.".to_string()
     })
+}
+
+/// What to say of a song file that isn't whole. The log keeps where it went wrong.
+pub(super) fn unreadable(e: impl std::fmt::Display) -> String {
+    log::warn!("[HYMNAL-IMPORT] a song can't be read: {e}");
+    "Hark can't read it, it may be damaged".to_string()
 }
 
 /// Tags inside tags a song may have. Real ones use a handful. The tree is read
@@ -142,7 +148,7 @@ pub(super) fn parse_xml(bytes: &[u8]) -> Result<XmlNode, String> {
         vec![XmlNode::element("#root".into(), Vec::new())];
 
     loop {
-        match reader.read_event_into(&mut buf).map_err(|e| e.to_string())? {
+        match reader.read_event_into(&mut buf).map_err(unreadable)? {
             Event::Start(_) if stack.len() > MOST_NESTED => {
                 return Err("not a song Hark can read, its tags are nested too deep".into());
             }
@@ -164,7 +170,7 @@ pub(super) fn parse_xml(bytes: &[u8]) -> Result<XmlNode, String> {
             Event::GeneralRef(e) => {
                 // `&amp;`, `&#8217;` and the like arrive on their own, between two texts.
                 let entity = format!("&{};", &*e);
-                let t = unescape(&entity).map_err(|err| err.to_string())?;
+                let t = unescape(&entity).map_err(unreadable)?;
                 if let Some(top) = stack.last_mut() {
                     top.children.push(XmlNode::text_node(t.into_owned()));
                 }
@@ -195,5 +201,5 @@ pub(super) fn parse_xml(bytes: &[u8]) -> Result<XmlNode, String> {
     stack
         .pop()
         .and_then(|root| root.children.into_iter().find(|c| c.name != "#text"))
-        .ok_or_else(|| "empty XML document".to_string())
+        .ok_or_else(|| unreadable("it is empty"))
 }

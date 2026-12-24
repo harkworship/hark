@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 
 use hark_bible::{NewSong, NewSongSection};
 
-use super::xml::{parse_xml, text_of, XmlNode};
-use super::{capitalize, file_label, song_sort_key, tidy_section_text, unread};
+use super::xml::{parse_xml, text_of, unreadable, XmlNode};
+use super::{
+    capitalize, file_label, song_sort_key, tidy_section_text, unread, NO_TITLE, NO_WORDS,
+};
 
 /// The longest hymn is a few KB. A zip can claim to hold far more than its own size.
 const MOST_SONG_BYTES: u64 = 4 * 1024 * 1024;
@@ -92,7 +94,7 @@ fn flatten_lines(lines: &XmlNode) -> String {
 pub(super) fn parse_openlyrics(xml: &str) -> Result<NewSong, String> {
     let root = parse_xml(xml.as_bytes())?;
     if root.name != "song" {
-        return Err(format!("not an OpenLyrics <song> (root = <{}>)", root.name));
+        return Err("it isn't an OpenLyrics song".to_string());
     }
 
     let title = root
@@ -100,7 +102,7 @@ pub(super) fn parse_openlyrics(xml: &str) -> Result<NewSong, String> {
         .and_then(|t| t.child("title"))
         .map(|t| t.text().trim().to_string())
         .filter(|t| !t.is_empty())
-        .ok_or_else(|| "song has no <title>".to_string())?;
+        .ok_or(NO_TITLE)?;
 
     let number = root
         .descendant("songbooks")
@@ -158,7 +160,7 @@ pub(super) fn parse_openlyrics(xml: &str) -> Result<NewSong, String> {
     }
 
     if sections.is_empty() {
-        return Err(format!("song \"{title}\" has no non-empty sections"));
+        return Err(NO_WORDS.to_string());
     }
 
     Ok(NewSong {
@@ -199,8 +201,8 @@ pub(super) fn parse_openlyrics_source(path: &Path) -> Result<(Vec<NewSong>, Vec<
             push_openlyrics(&label, &bytes, &mut songs, &mut errors);
         } else {
             return Err(format!(
-                "unsupported OpenLyrics source (expected .zip, .xml, or a folder): {}",
-                path.display()
+                "Hark can't read songs from {}. Pick a .zip, an .xml or a folder.",
+                file_label(path)
             ));
         }
     }
@@ -215,31 +217,32 @@ pub(super) fn parse_openlyrics_zip(
     songs: &mut Vec<NewSong>,
     errors: &mut Vec<String>,
 ) -> Result<(), String> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(data)).map_err(|e| {
+    let damaged = |e| {
         log::warn!("[HYMNAL-IMPORT] the zip can't be opened: {e}");
         "That isn't a zip file Hark can open. Download it again, or pick another.".to_string()
-    })?;
+    };
+    let mut archive = zip::ZipArchive::new(Cursor::new(data)).map_err(damaged)?;
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
+        let mut entry = archive.by_index(i).map_err(damaged)?;
         if entry.is_dir() {
             continue;
         }
-        let name = entry.name().map_err(|e| e.to_string())?.into_owned();
+        let name = entry.name().map_err(damaged)?.into_owned();
         if name.starts_with("__MACOSX") || !name.to_lowercase().ends_with(".xml") {
             continue;
         }
+        // Show only the file name, not the path inside the archive.
+        let label = name.rsplit('/').next().unwrap_or(&name);
         let mut bytes = Vec::new();
         if let Err(e) = entry.by_ref().take(MOST_SONG_BYTES + 1).read_to_end(&mut bytes) {
-            errors.push(format!("{name}: {e}"));
+            errors.push(format!("{label}: {}", unreadable(e)));
             continue;
         }
         if bytes.len() as u64 > MOST_SONG_BYTES {
-            errors.push(format!("{name}: too big for a song"));
+            errors.push(format!("{label}: too big for a song"));
             continue;
         }
-        // Show only the file name, not the path inside the archive.
-        let label = name.rsplit('/').next().unwrap_or(&name).to_string();
-        push_openlyrics(&label, &bytes, songs, errors);
+        push_openlyrics(label, &bytes, songs, errors);
     }
     Ok(())
 }
@@ -264,7 +267,7 @@ fn read_dir_xml_files(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut roots = vec![dir.to_path_buf()];
     // Add direct subdirectories, one level only.
     for entry in std::fs::read_dir(dir).map_err(|e| unread(dir, &e))? {
-        let entry = entry.map_err(|e| e.to_string())?;
+        let entry = entry.map_err(|e| unread(dir, &e))?;
         if entry.path().is_dir() {
             roots.push(entry.path());
         }
