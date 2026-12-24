@@ -75,6 +75,18 @@ describe("hymnal import notice", () => {
     expect(island.get().alarm).toContain("Row 4: no title")
   })
 
+  it("counts every skipped song, though only the first twenty reasons come back", async () => {
+    result.skipped = 35
+    result.errors = Array.from({ length: 20 }, (_, i) => `Row ${i + 1}: no lyrics`)
+    await importJson()
+    result.skipped = 2
+
+    expect(island.get().notice).toMatchObject({
+      title: 'Imported 10 songs into "New", 35 skipped',
+      detail: "Row 1: no lyrics (+34 more)",
+    })
+  })
+
   it("says it worked when nothing went wrong", async () => {
     result.errors = []
     await importJson()

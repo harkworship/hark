@@ -49,6 +49,7 @@ function backend(command: string, args: { paths: string[]; path: string }) {
 beforeEach(() => {
   saved = []
   busy = []
+  disk.clear()
   useMediaStore.setState({ items: [clouds, rain], leftovers: [] })
   invoke.mockReset().mockImplementation(backend)
 })
@@ -154,4 +155,32 @@ it("remembers what is still on the disk after a restart", async () => {
   } finally {
     vi.useRealTimers()
   }
+})
+
+it("has everything set on a clip back at the next start", async () => {
+  /** Hark as it starts, with the library read from the disk. */
+  const start = async () => {
+    vi.resetModules()
+    const store = await import("./media-store")
+    await store.hydrateMedia()
+    return store
+  }
+  const set: MediaItem = {
+    ...clouds,
+    src: `asset://localhost/${encodeURIComponent(clouds.path)}`,
+    fit: "contain",
+    loop: false,
+    mute: false,
+    volume: 0.4,
+    onEnd: "black",
+    inPoint: 12,
+    outPoint: 95,
+    frame: { zoom: 1.5, x: 0.2, y: 0.8, flip: true, brightness: 10, contrast: -10 },
+    addedAt: 1_700_000_000_000,
+  }
+  const first = await start()
+  first.useMediaStore.setState({ items: [set] })
+  await first.flushMedia()
+
+  expect((await start()).useMediaStore.getState().items).toEqual([set])
 })

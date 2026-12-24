@@ -115,6 +115,18 @@ it("still fits it all when a message to the stage takes some of the room", async
   expect(bottom(words)).toBeLessThanOrEqual(NEXT)
 })
 
+it("fits the verse on the stage again when a message comes up over it", async () => {
+  await lines(LONGEST)
+  drawn = []
+  const data = { ...(state.stage as object), message: "Five minutes left" }
+  await act(async () => state.heard.get("stage-data-changed")!({ payload: data }))
+  const label = drawn.map((d) => d.text).lastIndexOf("ESTHER 8:9")
+  const next = drawn.findIndex((d, i) => i > label && d.text.startsWith("NEXT"))
+  const words = drawn.slice(label + 2, next)
+  expect(words.map((d) => d.text).join(" ")).toBe(LONGEST)
+  expect(bottom(words)).toBeLessThanOrEqual(NEXT)
+})
+
 it("keeps a short verse at full size", async () => {
   const words = await lines("Jesus wept.")
   expect(words).toMatchObject([{ text: "Jesus wept.", size: 88 }])

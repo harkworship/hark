@@ -425,6 +425,7 @@ async function withRoles() {
 it("shows the Preacher code first, and each role's own code, QR and words when chosen", async () => {
   await withRoles()
   const alt = () => document.querySelector("img")!.getAttribute("alt")
+  const picture = () => decodeURIComponent(document.querySelector("img")!.src)
   expect(tab("Preacher").getAttribute("aria-selected")).toBe("true")
   expect(document.body.textContent).toContain("111 222")
   expect(document.body.textContent).not.toContain("333 444")
@@ -432,6 +433,8 @@ it("shows the Preacher code first, and each role's own code, QR and words when c
   expect(document.body.textContent).toContain("Scan it, or type this Preacher code")
   expect(alt()).toContain("Preacher phones")
   expect(alt()).toContain("key=pr&role=preacher")
+  // The code a phone scans, which must never be the one that gives full control.
+  expect(picture()).toContain("id='pr'")
 
   act(() => chooseRemoteRole("operator"))
   expect(tab("Operator").getAttribute("aria-selected")).toBe("true")
@@ -441,6 +444,7 @@ it("shows the Preacher code first, and each role's own code, QR and words when c
   expect(document.body.textContent).toContain("Give this code only to whoever runs the screens.")
   expect(document.body.textContent).toContain("Scan it, or type this Operator code")
   expect(alt()).toContain("key=op&role=operator")
+  expect(picture()).toContain("id='op'")
 })
 
 it("picks the role from the control, and New code asks for that role only", async () => {

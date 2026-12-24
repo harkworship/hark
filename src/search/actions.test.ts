@@ -7,7 +7,7 @@ import { island } from "@/engine/island"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { useSongStore } from "@/stores/song-store"
 import type { HymnalInfo, Song, SongSummary } from "@/types"
-import { addSong, sendSong } from "./actions"
+import { addSong, sendSong, songIn } from "./actions"
 import { GRACE } from "./fixtures"
 import { openSong } from "./songs"
 
@@ -124,4 +124,11 @@ describe("a hymn that has another language", () => {
     await addSong(HIT)
     expect(island.get().notice).toMatchObject({ tone: "success", title: "Added to the schedule" })
   })
+})
+
+it("doesn't call a song scheduled when another hymnal's song with the same id is", async () => {
+  await addSong(HIT, false)
+  const { items } = useScheduleStore.getState()
+  expect(songIn(items, HIT)).toBe(true)
+  expect(songIn(items, { ...HIT, title: "Adom nwonwaso", hymnalSlug: "twi" })).toBe(false)
 })

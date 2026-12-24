@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react"
+import { act, type ComponentProps } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
@@ -10,7 +10,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 import { FIXTURE_DECK, FIXTURE_ELEMENTS } from "@/lib/__fixtures__/render-deck"
 import { until } from "@/test/clock"
-import type { Slide } from "@/types/presentation"
+import type { ElementAnimation, Slide } from "@/types/presentation"
 // Loaded up front, where there is no time limit.
 import "./chart-view"
 import { SlideView } from "./slide-view"
@@ -33,7 +33,7 @@ afterEach(() => {
   host = null
 })
 
-function draw(slide: Slide, props: { playAudio?: boolean } = {}) {
+function draw(slide: Slide, props: Partial<ComponentProps<typeof SlideView>> = {}) {
   host = document.createElement("div")
   document.body.append(host)
   root = createRoot(host)
@@ -290,5 +290,63 @@ describe("SlideView with version 3 elements", () => {
     const rect = el.querySelector("rect")!
     expect(rect.getAttribute("rx")).toBe("12")
     expect(rect.getAttribute("fill")).toBe("#38d6ff")
+  })
+})
+
+describe("how a slide's elements come in", () => {
+  /** A slide of plain boxes, each with its own build, the first at the back. */
+  const boxes = (...builds: Partial<ElementAnimation>[]) => ({
+    ...FIXTURE_DECK.slides[0],
+    elements: builds.map((build, i) => ({
+      ...{ id: `b${i}`, x: 0, y: 0, w: 100, h: 100, rotation: 0, opacity: 1, zIndex: i },
+      ...{ type: "shape" as const, shape: "rect" as const, radius: 0 },
+      ...{ fill: "#ffffff", stroke: "#ffffff", strokeWidth: 0 },
+      animation: { type: "fade" as const, durationMs: 0, delayMs: 0, ...build },
+    })),
+  })
+  /** How far each part has come in, from 0 to 1, the back or top one first. */
+  const shown = (el: HTMLElement, parts = "[data-slide-layer] > *") =>
+    [...el.querySelectorAll<HTMLElement>(parts)].map((n) => Number(n.style.opacity))
+  /** Draw as the main screen does after so many clicks. */
+  const clicks = (slide: Slide, buildStep: number) =>
+    act(async () =>
+      root!.render(<SlideView {...{ slide, buildStep }} videos="play" animateBuilds />),
+    )
+
+  it("brings them in by the order set, not by which one is in front", async () => {
+    // Slow enough that both are still on their way in when they are looked at.
+    const slow = { durationMs: 600_000 }
+    const el = draw(boxes({ ...slow, order: 2 }, { ...slow, order: 1 }), { animateBuilds: true })
+    await until(() => expect(shown(el)[0]).toBeGreaterThan(0))
+    const [second, first] = shown(el)
+    expect(first).toBeGreaterThan(second)
+  })
+
+  it("keeps an element that waits for a click off the screen until its click", async () => {
+    const slide = boxes({ trigger: "click", order: 1 }, { trigger: "click", order: 2 })
+    const el = draw(slide, { animateBuilds: true, buildStep: 0 })
+    expect(shown(el)).toEqual([0, 0])
+    await clicks(slide, 1)
+    await until(() => expect(shown(el)).toEqual([1, 0]))
+    await clicks(slide, 2)
+    await until(() => expect(shown(el)).toEqual([1, 1]))
+    await clicks(slide, 1)
+    await until(() => expect(shown(el)).toEqual([1, 0]))
+  })
+
+  it("brings a list in one point a click", async () => {
+    const [box] = boxes({ trigger: "click", byParagraph: true }).elements
+    const list = { ...FIXTURE_ELEMENTS.text![0], animation: box.animation }
+    const slide = { ...FIXTURE_DECK.slides[0], elements: [list] }
+    const el = draw(slide, { animateBuilds: true, buildStep: 0 })
+    const points = () => shown(el, "[data-text-flow] > *").slice(0, 3)
+    expect(points()).toEqual([0, 0, 0])
+    await clicks(slide, 1)
+    await until(() => expect(points()).toEqual([1, 0, 0]))
+    await clicks(slide, 2)
+    await until(() => expect(points()).toEqual([1, 1, 0]))
+    // Points that came in by themselves would not go back.
+    await clicks(slide, 1)
+    await until(() => expect(points()).toEqual([1, 0, 0]))
   })
 })

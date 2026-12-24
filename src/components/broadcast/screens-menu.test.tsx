@@ -24,6 +24,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { island } from "@/engine/island"
 import { mainSwitch } from "@/engine/main-switch"
 import { useStageStore } from "@/lib/stage-sync"
+import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
 import { useOutputStore } from "@/stores/output-store"
 import { useUiStore } from "@/stores/ui-store"
@@ -51,6 +52,7 @@ beforeAll(() => {
 beforeEach(() => {
   island.reset()
   useOutputStore.setState({ outputOpen: false, stageOpen: false })
+  useBroadcastStore.setState(useBroadcastStore.getInitialState(), true)
   useStageStore.setState({ message: "" })
   useUiStore.setState({ screens: null, screensMenu: true })
   useNdiFeeds.setState((s) => ({
@@ -109,6 +111,18 @@ describe("the Screens menu", () => {
     for (const id of ["main", "stage", "ndi"]) {
       expect(document.querySelector(`[role="switch"][aria-labelledby="menu-${id}"]`)).toBeTruthy()
     }
+  })
+
+  it("says the main screen is blanked, not on air, while Blank holds a verse", async () => {
+    useOutputStore.setState({ outputOpen: true })
+    useBroadcastStore.getState().setProgram({ reference: "John 11:35", segments: [] })
+    await openMenu()
+    const main = () => menu().querySelector("li")!.textContent
+    expect(main()).toContain("On air")
+
+    await act(async () => useBroadcastStore.getState().toggleBlack())
+    expect(main()).toContain("Blanked")
+    expect(main()).not.toContain("On air")
   })
 
   it("explains a lost screen and opens Set up on it", async () => {

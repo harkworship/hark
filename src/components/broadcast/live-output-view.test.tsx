@@ -475,6 +475,15 @@ describe("live output media", () => {
   })
 })
 
+it("says the service is starting when a countdown with no end message runs out", async () => {
+  const countdown = { endsAtEpochMs: Date.now() + 60_000, message: "Welcome", onZero: "message" }
+  await push({ countdown })
+  expect(host.textContent).toContain("Welcome")
+
+  await push({ countdown: { ...countdown, endsAtEpochMs: Date.now() - 1000 } })
+  expect(host.textContent).toBe("Starting now")
+})
+
 describe("a screen window that can't get what it should show", () => {
   const troubles = (what: "content" | "media" | "ndi" = "content") =>
     emitted
