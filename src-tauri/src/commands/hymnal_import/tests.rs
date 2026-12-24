@@ -133,12 +133,20 @@ fn openlyrics_drops_empty_section_and_keeps_others() {
 }
 
 #[test]
+fn openlyrics_keeps_words_wrapped_so_a_reader_leaves_them_alone() {
+    let song = parse_openlyrics(&ol_song("<![CDATA[Rock & Shield]]>", None)).unwrap();
+    assert_eq!(song.title, "Rock & Shield");
+    assert_eq!(song.sections[0].text, "Body of Rock & Shield");
+}
+
+#[test]
 fn openlyrics_no_title_is_err() {
     let xml = r#"<song xmlns="http://openlyrics.info/namespace/2009/song">
             <properties><titles></titles></properties>
             <lyrics><verse name="v1"><lines>hi</lines></verse></lyrics>
         </song>"#;
     assert!(parse_openlyrics(xml).is_err());
+    assert!(parse_openlyrics(&ol_song("  ", Some(1))).is_err(), "a title of spaces");
 }
 
 #[test]
@@ -248,6 +256,31 @@ fn archive_zip_two_good_one_bad() {
     // One error, for the broken file. The txt and __MACOSX entries don't count.
     assert_eq!(errors.len(), 1);
     assert!(errors[0].starts_with("broken.xml:"), "got {:?}", errors[0]);
+}
+
+#[test]
+fn a_zip_picked_by_name_brings_in_its_whole_songs_and_names_the_damaged_one() {
+    let mut buf = Vec::new();
+    let mut zip = zip::ZipWriter::new(Cursor::new(&mut buf));
+    let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    zip.add_directory("songs.xml/", stored).unwrap();
+    for title in ["Alpha", "Bravo"] {
+        zip.start_file(format!("songs.xml/{title}.xml"), stored).unwrap();
+        zip.write_all(ol_song(title, Some(1)).as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+    let body = b"Body of Bravo";
+    let at = buf.windows(body.len()).position(|run| run == body).unwrap();
+    buf[at] = b'X';
+
+    let dir = temp_dir();
+    let file = dir.join("Songs.ZIP");
+    std::fs::write(&file, buf).unwrap();
+    let (songs, errors) = parse_openlyrics_source(&file).unwrap();
+    assert_eq!(songs.iter().map(|song| song.title.as_str()).collect::<Vec<_>>(), ["Alpha"]);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("Bravo.xml"), "{errors:?}");
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]

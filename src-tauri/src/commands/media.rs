@@ -270,8 +270,16 @@ mod tests {
     #[test]
     fn unique_dest_suffixes_on_collision() {
         let dir = temp_dir();
-        std::fs::write(base_dest(&dir, "clip", "mp4"), b"a").unwrap();
-        assert_eq!(unique_dest(&dir, "clip", "mp4"), dir.join("clip (1).mp4"));
+        for (stem, ext, names) in [
+            ("clip", "mp4", ["clip.mp4", "clip (1).mp4", "clip (2).mp4"]),
+            ("notes", "", ["notes", "notes (1)", "notes (2)"]),
+        ] {
+            for name in names {
+                let dest = unique_dest(&dir, stem, ext);
+                assert_eq!(dest, dir.join(name));
+                std::fs::write(dest, b"a").unwrap();
+            }
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 

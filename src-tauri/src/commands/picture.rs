@@ -488,6 +488,18 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_new_slide_that_looks_like_the_last_is_still_sent_as_the_new_screen() {
+        let fake = Fake::new(vec![frame(7)]);
+        let (tx, stage, _task) = start(&fake);
+        tx.send(1).unwrap();
+        settle().await;
+        stage.set_screen(false, 1);
+        seconds(3).await;
+        // Phones drop a picture of a screen that has gone.
+        assert_eq!(stage.seen(), vec![frame_update(7), frame_at(7, 1)]);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_frame_taken_while_the_screen_changed_is_thrown_away() {
         let fake = Fake::slow(vec![frame(1), frame(2)], Duration::from_millis(500));
         let (tx, stage, _task) = start(&fake);

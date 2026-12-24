@@ -4,12 +4,17 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use hark_bible::{NewHymnal, NewSong, NewSongSection};
+use hark_detection::early::EarlyQuotes;
+use hark_detection::{DirectDetector, ReadingMode};
 use hark_stt::{SttProvider, TranscriptEvent, WhisperProvider};
 use serde_json::{json, Value};
 use tauri::Manager;
 
 use super::listener::Listener;
+use super::meaning::{run_early_quotes, run_semantic_detection};
 use super::provider::run_provider;
+use super::reading::{check_reading_mode, reset_reading};
 use super::session::{reserve_session, Live, STOPPED_WHILE_STARTING};
 use crate::commands::whisper_model;
 use crate::state::{lock_or_recover, AppState};
@@ -58,6 +63,14 @@ fn open_library(hark: &Hark) -> hark_bible::testing::TempDb {
     hark_bible::testing::add_john_verse(&file, 1, 3, 17, "For God sent not his Son");
     lock_or_recover(&hark.app.state::<Mutex<AppState>>()).bible_db = Some(Arc::new(db));
     file
+}
+
+/// The same library with John 3:19 too, its words ready to search.
+fn open_library_to_quote(hark: &Hark) -> hark_bible::testing::TempDb {
+    let library = open_library(hark);
+    hark_bible::testing::add_john_verse(&library, 1, 3, 19, "men loved darkness rather than light");
+    hark_bible::testing::index_words(&library);
+    library
 }
 
 #[test]
@@ -180,6 +193,7 @@ fn the_page_hears_words_and_what_happens_to_the_speech_with_the_session_they_cam
 fn a_song_named_with_no_cue_is_heard_once_the_library_has_opened() {
     let hark = Hark::new();
     let songs = hark.listen("song_detections");
+    let unread = hark.listen("songs_unread");
     let (live, _audio) = listening(&hark, 41);
     // Only the library's own titles make this a song. Listening can start before it is open.
     let named = || vec![said("The organ carries Amazing Grace.")];
@@ -191,6 +205,79 @@ fn a_song_named_with_no_cue_is_heard_once_the_library_has_opened() {
     hear(&hark, &live, true, false, named());
     let heard = songs.next();
     assert_eq!((&heard["session"], &heard["data"][0]["title"]), (&json!(41), &json!("Amazing Grace")), "{heard}");
+    assert_eq!(unread.so_far(), Vec::<Value>::new(), "the songs were read");
+}
+
+#[test]
+fn a_number_is_found_in_the_book_the_operator_chose() {
+    let hark = Hark::new();
+    let songs = hark.listen("song_detections");
+    let (db, _bundled, _user) = hark_bible::testing::fixture();
+    for (slug, first, second) in [("red", "Rock of Ages", "Abide with Me"), ("blue", "Blessed Assurance", "Just as I Am")] {
+        let meta = NewHymnal { name: slug.into(), language: "en".into(), family: None, license: String::new() };
+        let words = |title: &str| NewSongSection { label: "Verse 1".into(), kind: "verse".into(), text: format!("Words of {title}") };
+        let song = |number, title: &str| NewSong { number: Some(number), title: title.into(), sections: vec![words(title)] };
+        db.create_user_hymnal(slug, &meta, &[song(1, first), song(2, second)]).unwrap();
+    }
+    lock_or_recover(&hark.app.state::<Mutex<AppState>>()).bible_db = Some(Arc::new(db));
+    let (live, _audio) = listening(&hark, 43);
+    for (slug, call, title) in [("blue", "one", "Blessed Assurance"), ("red", "two", "Abide with Me")] {
+        hark.ask("set_number_hymnal", json!({ "slug": slug })).unwrap();
+        hear(&hark, &live, true, false, vec![said(&format!("Let us sing hymn number {call}."))]);
+        let heard = songs.next();
+        assert_eq!((&heard["data"][0]["hymnalSlug"], &heard["data"][0]["title"]), (&json!(slug), &json!(title)), "{heard}");
+    }
+}
+
+#[test]
+fn a_verse_quoted_without_its_name_is_found_early_and_by_its_whole_sentence() {
+    for whole in [false, true] {
+        let hark = Hark::new();
+        let _library = open_library_to_quote(&hark);
+        let found = hark.listen("verse_detections");
+        let (live, _audio) = listening(&hark, 45);
+        let (app, sent) = (hark.app.handle(), Mutex::default());
+        if whole {
+            // Not word for word, and said twice.
+            for _ in 0..2 {
+                run_semantic_detection(app, &live, "Men loved darkness, not light", &sent);
+            }
+        } else {
+            run_early_quotes(app, &live, "Men loved darkness rather than light", &mut EarlyQuotes::new(), &sent);
+        }
+        let heard = found.next();
+        let card = &heard["data"][0];
+        assert_eq!((&heard["session"], &card["verse_ref"]), (&json!(45), &json!("John 3:19")), "{heard}");
+        assert!(whole || card["auto_queued"] == false, "an early card is only offered: {heard}");
+        assert_eq!(found.so_far(), Vec::<Value>::new(), "once is enough");
+    }
+}
+
+#[test]
+fn a_sentence_heard_is_searched_for_a_verse_once_it_ends() {
+    let hark = Hark::new();
+    let _library = open_library_to_quote(&hark);
+    let found = hark.listen("verse_detections");
+    let (live, _audio) = listening(&hark, 46);
+    // Not word for word, so the early search leaves it to the whole sentence's.
+    hear(&hark, &live, true, false, vec![said("Men loved darkness, not light")]);
+    assert_eq!(cards(&found), (json!(46), vec![json!("John 3:19")]));
+}
+
+#[test]
+fn a_chapter_left_behind_is_not_opened_again_by_words_that_name_none() {
+    let hark = Hark::new();
+    let _library = open_library(&hark);
+    let (live, _audio) = listening(&hark, 44);
+    let app = hark.app.handle();
+    let reading = hark.app.state::<Mutex<ReadingMode>>();
+    let named = !lock_or_recover(&hark.app.state::<Mutex<DirectDetector>>()).detect("John 3:16").is_empty();
+    check_reading_mode(app, &live, "John 3:16", named);
+    assert!(lock_or_recover(&reading).is_active());
+
+    reset_reading(&reading);
+    check_reading_mode(app, &live, "Let us bow our heads and pray.", false);
+    assert!(!lock_or_recover(&reading).is_active());
 }
 
 #[test]

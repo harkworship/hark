@@ -339,7 +339,9 @@ fn a_hymn_held_by_an_open_correction_is_not_released_by_time() {
 #[cfg(test)]
 mod db_integration {
     use super::*;
+    use crate::state::lock_or_recover;
     use hark_bible::BibleDb;
+    use tauri::Manager as _;
 
     fn make_db() -> (
         BibleDb,
@@ -894,7 +896,35 @@ mod db_integration {
         );
     }
 
+    #[test]
+    fn titles_read_for_the_next_session_wait_for_it() {
+        let index =
+            |title: &str| std::sync::Arc::new(hark_detection::songs::TitleIndex::new([title]));
+        let mut spotter = SessionSpotter::new();
+        spotter.spot(4, "Good morning.");
+        spotter.set_titles(4, 0, index("Bringing in the Sheaves"));
+        spotter.set_titles(5, 0, index("Rock of Ages"));
+        assert!(spotter.spot(4, "The organ carries Rock of Ages.").is_empty());
+        assert_eq!(spotter.spot(5, "The organ carries Rock of Ages.").len(), 1);
+    }
+
     // ── hymnals turned off ──────────────────────────────────────────────
+
+    /// The page may say which are off before the library has opened, so they are kept for it.
+    #[test]
+    fn a_hymnal_turned_off_is_off_now_and_in_a_library_that_opens_later() {
+        let hark = crate::test_app::Hark::new();
+        let state = hark.app.state::<std::sync::Mutex<crate::state::AppState>>();
+        let (db, _b, _u) = make_db();
+        let songs = db.song_titles().unwrap().len();
+        lock_or_recover(&state).bible_db = Some(std::sync::Arc::new(db));
+        for (slugs, left) in [(vec!["sda"], 0), (vec![], songs)] {
+            hark.ask("set_hymnals_off", serde_json::json!({ "slugs": slugs })).unwrap();
+            let state = lock_or_recover(&state);
+            assert_eq!(state.hymnals_off, slugs);
+            assert_eq!(state.bible_db.as_ref().unwrap().song_titles().unwrap().len(), left);
+        }
+    }
 
     fn off(db: &BibleDb, slugs: &[&str]) {
         db.set_hymnals_off(&slugs.iter().map(ToString::to_string).collect::<Vec<_>>());

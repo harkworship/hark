@@ -129,6 +129,20 @@ fn a_missing_frame_is_a_failure() {
 }
 
 #[test]
+fn slides_that_cannot_be_stored_are_not_blamed_on_powerpoint() {
+    let dir = deck();
+    let before = names(&dir);
+    let render = render_dir("d", &dir, Some(&[]), |_, out: &Path, w| {
+        // Something else already sits where Hark marks the render as finished.
+        std::fs::create_dir(out.join(DONE)).unwrap();
+        writes(1)(Path::new(""), out, w)
+    });
+    let said = render.err().unwrap();
+    assert!(said.starts_with("Hark couldn't save this deck's slides: "), "{said}");
+    assert_eq!(names(&dir), before);
+}
+
+#[test]
 fn a_missing_source_touches_nothing() {
     let dir = deck();
     let old = render_dir("d", &dir, Some(&[]), writes(1)).unwrap();
