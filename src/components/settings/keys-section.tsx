@@ -147,7 +147,6 @@ export function KeyField({ service, quiet = false }: { service: KeyService; quie
             variant="outline"
             size="icon"
             aria-label={shown ? "Hide key" : "Show key"}
-            aria-pressed={shown}
             onClick={() => setShown(!shown)}
           >
             {shown ? <EyeOffIcon /> : <EyeIcon />}

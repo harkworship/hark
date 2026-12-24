@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { pickThemeBackgroundVideo } from "@/lib/theme-designer-files"
-import { cn } from "@/lib/utils"
+import { cn, TALL_HIT } from "@/lib/utils"
 import type { CountdownState } from "@/types"
 
 const ON_ZERO: { value: CountdownState["onZero"]; label: string; hint: string }[] = [
@@ -22,6 +22,8 @@ const ON_ZERO: { value: CountdownState["onZero"]; label: string; hint: string }[
 
 /** A day. A timer longer than about 24 days would end at once and black the room. */
 const MAX_MINUTES = 24 * 60
+/** A quiet word to press beside the background video. */
+const LINK = cn(TALL_HIT, "h-6 shrink-0 rounded px-1 text-2xs text-text-3 hover:text-text")
 
 /**
  * Start Countdown dialog. It computes the end time once and puts a countdown
@@ -129,7 +131,8 @@ export function CountdownDialog({
                   aria-pressed={onZero === o.value}
                   onClick={() => setOnZero(o.value)}
                   className={cn(
-                    "rounded border px-2 py-1 text-2xs font-medium transition-colors",
+                    TALL_HIT,
+                    "h-6 rounded border px-2 text-2xs font-medium transition-colors",
                     onZero === o.value
                       ? "border-sel-edge bg-sel text-sel-text"
                       : "border-control-line text-text-3 hover:text-text",
@@ -173,17 +176,14 @@ export function CountdownDialog({
                 {adding ? "Adding video…" : bgName ? "Change video" : "Choose video"}
               </Button>
               {adding && (
-                <button onClick={skipVideo} className="text-2xs text-text-3 hover:text-text">
+                <button onClick={skipVideo} className={LINK}>
                   Skip video
                 </button>
               )}
               {bgName && !adding && (
                 <>
                   <span className="min-w-0 flex-1 truncate text-2xs text-text-3">{bgName}</span>
-                  <button
-                    onClick={() => setBgPath(undefined)}
-                    className="text-2xs text-text-3 hover:text-text"
-                  >
+                  <button onClick={() => setBgPath(undefined)} className={LINK}>
                     Clear
                   </button>
                 </>

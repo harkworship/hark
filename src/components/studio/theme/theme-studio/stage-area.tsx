@@ -53,6 +53,7 @@ function ZoomControls() {
       <Button
         variant="ghost"
         size="sm"
+        className="aria-pressed:bg-chalk aria-pressed:text-ink"
         aria-pressed={zoom === null}
         onClick={() => themeUi.set({ zoom: null })}
       >

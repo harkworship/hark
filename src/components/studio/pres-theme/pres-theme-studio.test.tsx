@@ -770,6 +770,22 @@ describe("Presentation theme Studio", () => {
       expect(open()).toBe(BUILTIN.id)
     })
 
+    it("gives the keys to the slide when the theme whose bin was pressed is gone", async () => {
+      addTextBox()
+      click(doneButton())
+      await written()
+      const mine = userThemes()[0]
+      click(get("button", "Themes"))
+      const bin = get("button", `Delete ${mine.name}`)
+      act(() => bin.focus())
+      click(bin)
+      const yes = get("button", "Delete theme")
+      act(() => yes.focus())
+      click(yes)
+      await written(32)
+      expect(document.activeElement).toBe(document.querySelector("[data-studio-canvas]"))
+    })
+
     it("sends the default back to the first built-in when its theme is deleted", async () => {
       addTextBox()
       click(doneButton())

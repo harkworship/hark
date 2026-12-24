@@ -11,6 +11,7 @@ import type { SlideMaster } from "@/types/presentation"
 import { sameValue } from "@/lib/same-value"
 import { presentationThemes, resolvedSummaryId } from "@/lib/summary-theme"
 import { useSettingsStore } from "@/stores/settings-store"
+import { refocusIfLost } from "../slides/actions"
 import { studioUi } from "../slides/studio-ui"
 import { releasePhotos } from "../theme/actions"
 import type { DesignerTab } from "../theme-kind"
@@ -166,6 +167,8 @@ export function deleteTheme(id: string): void {
   const kind = ps().themeDraftKind
   ps().deleteTheme(id)
   if (wasOpen) openDefault(kind)
+  // The bin that was pressed went with the theme.
+  refocusIfLost()
 }
 
 /** Drop the scratch draft and everything the Studio kept for it. */

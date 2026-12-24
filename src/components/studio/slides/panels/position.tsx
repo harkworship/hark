@@ -67,7 +67,6 @@ export function PositionPanel({ sel }: { sel: SlideElement[] }) {
             <Button
               variant="ghost"
               size="icon-xs"
-              aria-pressed={keepRatio}
               aria-label={keepRatio ? "Keep shape: on" : "Keep shape: off"}
               onClick={() => setKeepRatio(!keepRatio)}
               className="focus-visible:shadow-focus"

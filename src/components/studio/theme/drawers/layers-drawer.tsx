@@ -219,7 +219,6 @@ export function LayersDrawer() {
                   <Button
                     type="button"
                     aria-label={state.locked ? `Unlock ${r.name}` : `Lock ${r.name}`}
-                    aria-pressed={!!state.locked}
                     onClick={() => setLayer(r.layer, { locked: !state.locked })}
                     variant="ghost"
                     size="icon"

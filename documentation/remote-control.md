@@ -170,7 +170,9 @@ What Hark is doing right now, cut down for the caller's role.
 - `sermon` holds the timer and banner for the phone page. Only an operator gets it, and it isn't in the example above.
 - `next` is what `next` would put on screen. `slide_index` is 0-based.
 - `kind` is one of `verse`, `song`, `hymn`, `slide`, `media`, `countdown` or `other`. Treat any other value as `other`.
-- `state` on a schedule row is `on_screen`, `preview` or `null`.
+- `state` on a schedule row is `on_screen`, `preview` or `null`. A hymn's row also has its `number`, when it has one.
+- `live` has `video` while a video is on screen: `pos` and `dur` in seconds, and `playing`. It is sent again only when the time jumps, so count on from `pos` while it plays.
+- `preview` has `song_id` while a hymn or song is in Preview, as `<hymnal>:<song>`, the same id Search gives it.
 - Text fields are cut to 280 characters.
 - A preacher gets `schedule` and `preview` as `null`, and `heard` as `null` unless the booth lets the preacher show heard verses, hymns and songs.
 - `active_theme`, `live_verse`, `queue_length` and `confidence_threshold` are kept from the first version of the API.

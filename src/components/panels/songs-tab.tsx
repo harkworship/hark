@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/select"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { startDrag } from "@/lib/dragged"
-import { cn, SKIP_OUT_OF_VIEW } from "@/lib/utils"
+import { cn, SKIP_OUT_OF_VIEW, TALL_HIT } from "@/lib/utils"
 import type { HymnalInfo, Song, SongSummary } from "@/types"
 import type { ScheduleSlide } from "@/types/schedule"
 import { visibleHymnals } from "@/lib/hymnal-visibility"
@@ -363,7 +363,7 @@ function LanguageToggle({ song, sibling }: { song: Song; sibling: Song }) {
                 aria-pressed={displayMode === mode}
                 variant={displayMode === mode ? "selected" : "ghost"}
                 size="sm"
-                className="h-6 px-2 text-2xs font-medium"
+                className={cn(TALL_HIT, "h-6 px-2 text-2xs font-medium")}
                 onClick={() => {
                   const { activeSectionIndex, setDisplayMode } = useSongStore.getState()
                   setDisplayMode(mode)
