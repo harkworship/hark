@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react"
+import { act, useState } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -12,6 +12,15 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 import { SchedulePanel } from "@/components/panels/schedule-panel"
+import { ShortcutsOverlay } from "@/components/shortcuts-overlay"
+import { StudioConfirm } from "@/components/ui/confirm"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { startKeymap } from "@/engine/keymap"
 import { answer } from "@/search/fixtures"
 import { library } from "@/search/library"
@@ -19,6 +28,7 @@ import { search, TYPE_MS } from "@/search/store"
 import { useBibleStore } from "@/stores/bible-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { useUiStore } from "@/stores/ui-store"
 import { pass } from "@/test/clock"
 import { press } from "@/test/keys"
 import { BiblePicker } from "./bible-picker"
@@ -33,6 +43,8 @@ declare global {
 let root: Root
 let host: HTMLElement
 let stopKeys: () => void
+/** A place for one more window. */
+let spare: HTMLElement
 const take = vi.fn<() => boolean>(() => true)
 const blank = vi.fn<() => void>()
 const toggleBlank = useBroadcastStore.getState().toggleBlack
@@ -56,6 +68,7 @@ beforeEach(async () => {
   useBroadcastStore.setState({ toggleBlack: blank, isDesignerOpen: false })
   useBibleStore.setState({ activeTranslationId: 1, selectedVerse: null })
   useScheduleStore.setState({ items: [] })
+  useUiStore.setState({ helpOpen: false })
   host = document.body.appendChild(document.createElement("div"))
   root = createRoot(host)
   stopKeys = startKeymap()
@@ -67,6 +80,8 @@ beforeEach(async () => {
         <Finder />
         <BiblePicker />
         <LibraryWindow />
+        <ShortcutsOverlay />
+        <div ref={(el) => void (spare = el!)} />
       </>,
     ),
   )
@@ -89,6 +104,8 @@ const addItem = () =>
   [...host.querySelectorAll<HTMLElement>("button")].find((b) => b.textContent === "Add item")!
 const field = () => document.querySelector<HTMLInputElement>('[aria-controls="finder-list"]')
 
+const overlay = () => [...document.querySelectorAll('[data-slot="dialog-overlay"]')].at(-1)!
+
 /** jsdom lays nothing out, so say where a control sits. */
 function place(el: HTMLElement, left: number) {
   el.getBoundingClientRect = () => new DOMRect(left, 600, 200, 44)
@@ -98,8 +115,7 @@ function place(el: HTMLElement, left: number) {
  * What the webview does for a mouse press at a point: the dimmed layer over
  * the desk takes it, focus drops to the page, then the press is let go.
  */
-async function pressAt(x: number, y = 620) {
-  const over = document.querySelector('[data-slot="dialog-overlay"]')!
+async function pressAt(x: number, y = 620, over = overlay()) {
   const at = { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }
   await act(async () => {
     over.dispatchEvent(new MouseEvent("pointerdown", at))
@@ -176,5 +192,91 @@ describe("a press on the Search box behind a window", () => {
     await show(() => search.openPicker())
     await pressAt(100, 700)
     expect(search.get().open).toBeNull()
+  })
+
+  it("goes from any other window that closes to the finder", async () => {
+    await show(() => useUiStore.getState().setHelpOpen(true))
+    await pressAt(100)
+    expect(useUiStore.getState().helpOpen).toBe(false)
+    typesInFinder("")
+  })
+
+  it("only closes such a window on a press anywhere else", async () => {
+    await show(() => useUiStore.getState().setHelpOpen(true))
+    await pressAt(300)
+    expect(useUiStore.getState().helpOpen).toBe(false)
+    expect(search.get().open).toBeNull()
+  })
+
+  it("leaves a window's own button alone when it sits over the box", async () => {
+    await show(() => useUiStore.getState().setHelpOpen(true))
+    await pressAt(100, 620, document.querySelector('[data-slot="dialog-close"]')!)
+    expect(useUiStore.getState().helpOpen).toBe(false)
+    expect(search.get().open).toBeNull()
+  })
+})
+
+describe("a press on the Search box behind one more window", () => {
+  let more: Root
+  const open = async (what: React.ReactNode) => {
+    more = createRoot(spare)
+    await show(() => more.render(what))
+  }
+  afterEach(() => act(() => more.unmount()))
+
+  it("does not open the finder over a window that stays", async () => {
+    await open(
+      <Dialog open>
+        <DialogContent aria-describedby={undefined}>
+          <DialogTitle>Stays</DialogTitle>
+        </DialogContent>
+      </Dialog>,
+    )
+    await pressAt(100)
+    expect(search.get().open).toBeNull()
+  })
+
+  it("does not open the finder over the window a small one was opened from", async () => {
+    await open(
+      <Dialog open>
+        <DialogContent aria-describedby={undefined}>
+          <DialogTitle>Stays</DialogTitle>
+        </DialogContent>
+      </Dialog>,
+    )
+    await show(() => useUiStore.getState().setHelpOpen(true))
+    await pressAt(100)
+    expect(useUiStore.getState().helpOpen).toBe(false)
+    expect(search.get().open).toBeNull()
+  })
+
+  it("goes from a question to the finder", async () => {
+    function Ask() {
+      const [asking, setAsking] = useState(true)
+      return (
+        <StudioConfirm open={asking} title="Sure?" body="" onCancel={() => setAsking(false)}>
+          <button>Yes</button>
+        </StudioConfirm>
+      )
+    }
+    await open(<Ask />)
+    const dim = document.querySelector('[role="alertdialog"]')!.previousElementSibling!
+    await pressAt(100, 620, dim)
+    typesInFinder("")
+  })
+
+  it("goes from an open menu to the finder", async () => {
+    await open(
+      <DropdownMenu defaultOpen>
+        <DropdownMenuTrigger>More</DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <DropdownMenuItem>One</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>,
+    )
+    // An open menu lets no press through, so the page itself gets it.
+    await pressAt(100, 620, document.documentElement)
+    expect(document.querySelector('[role="menu"][data-state="open"]')).toBeNull()
+    typesInFinder("")
   })
 })

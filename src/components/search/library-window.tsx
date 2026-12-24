@@ -5,7 +5,6 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { cn } from "@/lib/utils"
 import { library, useLibrary, type LibraryTab } from "@/search/library"
 import { Choice } from "./parts"
-import { pressSearchBox } from "./search-box-press"
 
 const TABS: { value: LibraryTab; label: string }[] = [
   { value: "slides", label: "Slides" },
@@ -18,11 +17,7 @@ export function LibraryWindow() {
   const { open } = useLibrary()
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? library.open() : library.close())}>
-      <DialogContent
-        flush
-        onPointerDownOutside={pressSearchBox}
-        className="flex h-[min(40rem,85vh)] flex-col sm:max-w-3xl"
-      >
+      <DialogContent flush className="flex h-[min(40rem,85vh)] flex-col sm:max-w-3xl">
         <div className="flex shrink-0 flex-col gap-1 px-6 pt-5 pb-3">
           <DialogTitle className="font-display text-xl leading-[1.1]">Library</DialogTitle>
           <DialogDescription>

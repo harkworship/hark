@@ -1,4 +1,4 @@
-import { Suspense, useState } from "react"
+import { Suspense, useEffect, useState } from "react"
 import { ArrowUpRightIcon, CornerDownLeftIcon, SearchIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { EmptyState } from "@/components/ui/empty-state"
@@ -24,7 +24,7 @@ import { SongVerses } from "./finder-song"
 import { sendLabel } from "./finder-words"
 import { focusTheField } from "./focus-field"
 import { Choice, Hints, TryAgain } from "./parts"
-import { pressSearchBox } from "./search-box-press"
+import { onSearchBox, typeInFinder, watchSearchBox } from "./search-box-press"
 import { Loader } from "@/components/ui/loader"
 
 const SCOPES: { value: Scope; label: string }[] = [
@@ -40,6 +40,7 @@ export function Finder() {
   const open = useSearch((s) => s.open === "finder")
   // A press on the Search box starts again from the list, even from a song's verses.
   const [starts, setStarts] = useState(0)
+  useEffect(watchSearchBox, [])
   return (
     <Dialog open={open} onOpenChange={(o) => !o && search.close()}>
       <DialogContent
@@ -48,7 +49,13 @@ export function Finder() {
         aria-describedby={undefined}
         onOpenAutoFocus={focusTheField}
         onCloseAutoFocus={search.returnFocus}
-        onPointerDownOutside={(e) => pressSearchBox(e) && setStarts((n) => n + 1)}
+        onPointerDownOutside={(e) => {
+          if (!onSearchBox(e.detail.originalEvent)) return
+          e.preventDefault()
+          search.openFinder()
+          setStarts((n) => n + 1)
+          typeInFinder()
+        }}
         // Pinned near the top, so the box doesn't jump as results come and go.
         // It starts below the top bar, so it never cuts through the island.
         className="top-[max(9vh,5rem)] flex max-h-[min(82vh,calc(100dvh-6rem))] translate-y-0 flex-col sm:max-w-[920px]"

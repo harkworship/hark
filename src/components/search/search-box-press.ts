@@ -1,36 +1,52 @@
-import type { DialogContent } from "@/components/ui/dialog"
-import { library } from "@/search/library"
 import { search } from "@/search/store"
-
-type OutsidePress = Parameters<
-  NonNullable<React.ComponentProps<typeof DialogContent>["onPointerDownOutside"]>
->[0]
 
 /** For a button on the desk that opens the finder. */
 export const OPENS_FINDER = { "data-opens-finder": "" }
 
-/**
- * For a search window's `onPointerDownOutside`. The Search box stays in sight
- * behind the window, but the dimmed layer takes a press on it, which would only
- * close the window. The operator would then type into the page, where Space is
- * Show and B is Blank. So a press there opens the finder, as the box does.
- * Returns whether it did.
- */
-export function pressSearchBox(e: OutsidePress): boolean {
-  const { button, clientX: x, clientY: y } = e.detail.originalEvent
-  const onBox = [...document.querySelectorAll("[data-opens-finder]")].some((el) => {
+const OPENERS = "[data-opens-finder]"
+
+/** Windows, questions and menus that are open, and not on their way out. */
+const IN_FRONT = ["dialog", "alertdialog", "menu", "listbox"]
+  .map((role) => `[role="${role}"][data-state="open"]`)
+  .concat('[aria-modal="true"]')
+  .join()
+
+/** Whether a press lands where the Search box is, whatever is in front of it. */
+export function onSearchBox({ button, clientX: x, clientY: y }: MouseEvent): boolean {
+  if (button !== 0) return false
+  return [...document.querySelectorAll(OPENERS)].some((el) => {
     const r = el.getBoundingClientRect()
     return x >= r.left && x < r.right && y >= r.top && y < r.bottom
   })
-  if (button !== 0 || !onBox) return false
-  e.preventDefault()
-  library.close()
-  search.openFinder()
-  // The webview takes focus off the field once this press is handled, so put it back after.
+}
+
+/** The webview takes focus off the field once a press is handled, so put it back after. */
+export function typeInFinder(): void {
   setTimeout(() => {
     const field = document.querySelector<HTMLInputElement>('[aria-controls="finder-list"]')
     field?.focus()
     field?.select()
   })
-  return true
+}
+
+/**
+ * The Search box stays in sight behind an open window or menu, but a press on
+ * it only closes what is in front. The operator would then type into the page,
+ * where Space is Show and B is Blank. So once that has closed, the finder
+ * opens, as the box does. It stays shut while something is still open: a
+ * window that didn't close, or the one a smaller window was opened from.
+ */
+export function watchSearchBox(): () => void {
+  const onPress = (e: PointerEvent) => {
+    const at = e.target as Element
+    if (!document.querySelector(IN_FRONT) || at.closest(`${OPENERS},${IN_FRONT}`)) return
+    if (!onSearchBox(e)) return
+    setTimeout(() => {
+      if (document.querySelector(IN_FRONT)) return
+      search.openFinder()
+      typeInFinder()
+    })
+  }
+  document.addEventListener("pointerdown", onPress, true)
+  return () => document.removeEventListener("pointerdown", onPress, true)
 }
