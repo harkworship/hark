@@ -94,7 +94,7 @@ export async function halt({
   let timer: ReturnType<typeof setTimeout> | undefined
   const silent = new Promise<void>((resolve) => {
     timer = setTimeout(() => {
-      stopNotConfirmed(stopping, unscoped, "The backend did not answer in time.")
+      stopNotConfirmed(stopping, unscoped, "It didn't answer within 5 seconds.")
       resolve()
     }, STOP_WAIT_MS)
   })
@@ -121,9 +121,13 @@ function stopNotConfirmed(stopping: number, unscoped: boolean, msg: string): voi
 
 /** Say a stop failed, while it is still unconfirmed. */
 export function stopFailed(): void {
-  const detail = useTranscriptStore.getState().stopError
-  if (detail === null) return
-  notify.error("Hark couldn't stop listening", { detail, id: STOP_FAILED })
+  const why = useTranscriptStore.getState().stopError
+  if (why === null) return
+  notify.error("Hark couldn't stop listening", {
+    detail: `Listening may still be on. ${why}`,
+    id: STOP_FAILED,
+    action: { label: "Try again", run: () => void halt({}) },
+  })
 }
 
 /**

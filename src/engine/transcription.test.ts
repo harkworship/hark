@@ -371,8 +371,9 @@ describe("transcription.stop", () => {
     await transcription.stop()
 
     expect(mockError).toHaveBeenCalledWith("Hark couldn't stop listening", {
-      detail: "Audio device disappeared",
+      detail: "Listening may still be on. Audio device disappeared",
       id: "stop-failed",
+      action: { label: "Try again", run: expect.any(Function) as () => void },
     })
     expect(transcript.getState().isTranscribing).toBe(false)
   })
@@ -412,10 +413,18 @@ describe("transcription.stop", () => {
     await transcription.startTest()
     expect(mockError).toHaveBeenCalledTimes(2)
     expect(mockError).toHaveBeenLastCalledWith("Hark couldn't stop listening", {
-      detail: "IPC bridge closed",
+      detail: "Listening may still be on. IPC bridge closed",
       id: "stop-failed",
+      action: { label: "Try again", run: expect.any(Function) as () => void },
     })
     expect(mockInvoke).not.toHaveBeenCalledWith("start_transcription", expect.anything())
+
+    // Its button sends the stop again, and one that goes through frees Start.
+    mockInvoke.mockReset().mockResolvedValue(undefined)
+    const [, options] = mockError.mock.lastCall as [string, { action: { run: () => void } }]
+    options.action.run()
+    await vi.waitFor(() => expect(transcription.unconfirmed()).toBe(false))
+    expect(mockInvoke).toHaveBeenCalledWith("stop_transcription", expect.anything())
   })
 
   it("refuses a start after a failed stop without showing it connecting or taking it over", async () => {
@@ -796,7 +805,10 @@ describe("a stop the backend never answers", () => {
     expect(transcript.getState().stopError).not.toBeNull()
     expect(mockError).toHaveBeenCalledWith(
       "Hark couldn't stop listening",
-      expect.objectContaining({ id: "stop-failed" }),
+      expect.objectContaining({
+        id: "stop-failed",
+        detail: "Listening may still be on. It didn't answer within 5 seconds.",
+      }),
     )
 
     // Held at once, not waiting on the stop that never replied.
