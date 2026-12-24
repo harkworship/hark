@@ -9,11 +9,10 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn, TALL_HIT } from "@/lib/utils"
-import { stickyPatch } from "@/lib/media-patch"
+import { keepOnItem, stickyPatch } from "@/lib/media-patch"
 import { FrameControls } from "./frame-controls"
 import { clamp01, fmtTime, timeForKey } from "./media-time"
 import { TrimControls } from "./trim-controls"
-import { useMediaStore } from "@/stores/media-store"
 import { useProgramEnded, useProgramProgress, type Progress } from "@/engine/program-progress"
 import type { MediaItem } from "@/types"
 
@@ -45,7 +44,7 @@ interface MediaControlsProps {
 /**
  * Settings for the staged or live image or video. Covers transport and
  * scrubbing for live video, loop, mute, volume, end behavior, fit and
- * framing. All but transport and trim are saved back to the library item.
+ * framing. All but transport are saved back to the item.
  */
 export function MediaControls({
   media,
@@ -56,10 +55,10 @@ export function MediaControls({
   const apply = stickyPatch(media, onPatch)
 
   // Trim writes skip the sticky filter, which drops undefined values, so clearing
-  // a trim reaches the library entry. The live stage re-pushes on its own.
+  // a trim reaches the saved item. The live stage re-pushes on its own.
   const commitTrim = (patch: Partial<MediaItem>) => {
     onPatch(patch)
-    useMediaStore.getState().updateItem(media.id, patch)
+    keepOnItem(media.id, patch)
   }
 
   const isVideo = media.kind === "video"

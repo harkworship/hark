@@ -87,6 +87,17 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
       return { items: [...state.items, item] }
     }),
 
+  updateMedia: (mediaId, patch) =>
+    set((state) => {
+      const holds = (i: ScheduleItem) => i.kind === "media" && i.media.id === mediaId
+      if (!state.items.some(holds)) return state
+      return {
+        items: state.items.map((i) =>
+          i.kind === "media" && holds(i) ? { ...i, media: { ...i.media, ...patch } } : i,
+        ),
+      }
+    }),
+
   addPresentation: (presentation, opts) =>
     set((state) => {
       const dup = state.items.some(
