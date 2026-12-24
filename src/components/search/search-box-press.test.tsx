@@ -279,4 +279,23 @@ describe("a press on the Search box behind one more window", () => {
     expect(document.querySelector('[role="menu"][data-state="open"]')).toBeNull()
     typesInFinder("")
   })
+
+  it("keeps a letter typed before a slow computer has settled", async () => {
+    await open(
+      <DropdownMenu defaultOpen>
+        <DropdownMenuTrigger>More</DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <DropdownMenuItem>One</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>,
+    )
+    const at = { bubbles: true, clientX: 100, clientY: 620, button: 0 }
+    await act(async () => {
+      document.documentElement.dispatchEvent(new MouseEvent("pointerdown", at))
+    })
+    while (document.activeElement !== field()) await act(() => vi.advanceTimersToNextTimerAsync())
+    field()!.setRangeText("j", 0, field()!.selectionEnd!, "end")
+    await pass(TYPE_MS)
+    expect([field()!.selectionStart, field()!.selectionEnd]).toEqual([1, 1])
+  })
 })

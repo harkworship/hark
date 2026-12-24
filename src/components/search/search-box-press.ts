@@ -20,13 +20,13 @@ export function onSearchBox({ button, clientX: x, clientY: y }: MouseEvent): boo
   })
 }
 
-/** The webview takes focus off the field once a press is handled, so put it back after. */
+/**
+ * The webview takes focus off the field once a press is handled, so put it back
+ * after. The field marks its words as it gets focus. One that kept it may hold
+ * a letter typed since, which must not be marked for the next one to replace.
+ */
 export function typeInFinder(): void {
-  setTimeout(() => {
-    const field = document.querySelector<HTMLInputElement>('[aria-controls="finder-list"]')
-    field?.focus()
-    field?.select()
-  })
+  setTimeout(() => document.querySelector<HTMLElement>('[aria-controls="finder-list"]')?.focus())
 }
 
 /**
