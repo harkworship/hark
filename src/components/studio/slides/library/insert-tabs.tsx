@@ -4,6 +4,7 @@ import { reflowSlideElements } from "@/lib/screen-geometry"
 import { SLIDE_H, SLIDE_W } from "@/types/presentation"
 import { Helper, Section } from "../../shell"
 import { SummaryRolesSection } from "../../pres-theme/summary-roles"
+import { focusCanvas } from "../actions"
 import { ELEMENTS, TEXT_STYLES, textStyleEl } from "../templates"
 import { ps } from "../toolbars/panels-behind"
 
@@ -23,6 +24,7 @@ export function ElementsTab() {
               onClick={() => {
                 const size = ps().draft?.size ?? { w: SLIDE_W, h: SLIDE_H }
                 ps().addElements(reflowSlideElements([e.make(d)], { w: SLIDE_W, h: SLIDE_H }, size))
+                focusCanvas()
               }}
               aria-label={`Add ${e.label.toLowerCase()}`}
               className="flex flex-col items-center gap-1.5 rounded-tile outline-none focus-visible:shadow-focus"
@@ -83,6 +85,7 @@ export function TextTab() {
             const size = draft?.size ?? { w: SLIDE_W, h: SLIDE_H }
             const slide = masterMode ? undefined : draft?.slides.find((x) => x.id === activeSlideId)
             addElements([textStyleEl(t, master, size, slide)])
+            focusCanvas()
           }}
           className="flex min-h-12 items-center rounded-md bg-control px-4 py-2 text-left text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"
           style={{

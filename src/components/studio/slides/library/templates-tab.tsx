@@ -7,6 +7,7 @@ import { flattenForDisplay } from "@/lib/flatten-slide"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { Helper, Tip } from "../../shell"
 import { TEMPLATES, buildTemplate, templateSlide, type SlideTemplate } from "../templates"
+import { focusCanvas } from "../actions"
 import { previewTemplate } from "../template-preview"
 import { useStudioUi } from "../studio-ui"
 import { ps } from "../toolbars/panels-behind"
@@ -29,6 +30,7 @@ function TemplateTile({
     const s = ps()
     if (!s.draft) return
     s.insertSlide(s.activeSlideId, templateSlide(t, s.draft.master, s.draft.size))
+    focusCanvas()
   }
   return (
     <div className="group relative">

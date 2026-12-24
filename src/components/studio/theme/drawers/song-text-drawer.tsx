@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { useBroadcastStore } from "@/stores"
 import { songDesignOf } from "@/lib/song-style"
 import { Section } from "../../shell"
+import { focusAdded } from "../focus"
 import { themeUi } from "../studio-ui"
 import { FONT_PAIRS } from "../fonts"
 import { RoleRow } from "../role-row"
@@ -36,6 +37,7 @@ export function SongTextDrawer() {
               if (src) {
                 placeLogo(src)
                 themeUi.set({ sel: "logo" })
+                focusAdded()
               }
             }}
           >

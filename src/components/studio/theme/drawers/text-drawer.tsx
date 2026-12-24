@@ -6,6 +6,7 @@ import { RoleRow } from "../role-row"
 import { SwitchRow } from "../../fields"
 import { Button } from "@/components/ui/button"
 import { TagIcon, ImagePlusIcon } from "lucide-react"
+import { focusAdded } from "../focus"
 import { themeUi } from "../studio-ui"
 import { FONT_PAIRS } from "../fonts"
 import { cn } from "@/lib/utils"
@@ -71,6 +72,7 @@ export function TextDrawer() {
               if (src) {
                 placeLogo(src)
                 themeUi.set({ sel: "logo" })
+                focusAdded()
               }
             }}
           >

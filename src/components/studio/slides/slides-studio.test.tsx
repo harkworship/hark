@@ -1328,6 +1328,80 @@ describe("SlidesStudio", () => {
     })
   })
 
+  describe("adding to the slide from the library", () => {
+    const { Image: RealImage } = globalThis
+    /** Lets the photo that was picked finish loading. */
+    let loaded: () => void = () => {}
+    beforeEach(() => {
+      globalThis.Image = class {
+        naturalWidth = 1600
+        naturalHeight = 900
+        onload = () => {}
+        set src(_: string) {
+          loaded = () => this.onload()
+        }
+      } as unknown as typeof Image
+      const file = { path: "/clip", fit: "cover", loop: false, mute: false } as const
+      useMediaStore.setState({
+        items: [
+          { ...file, id: "photo", name: "Photo", kind: "image", src: "photo.png" },
+          { ...file, id: "clip", name: "Clip", kind: "video", src: "clip.mp4" },
+        ],
+      })
+    })
+    afterEach(() => {
+      globalThis.Image = RealImage
+      useMediaStore.setState({ items: [] })
+    })
+
+    /** Open a tab and press one of its tiles, which takes focus as a mouse press does. */
+    async function add(tab: "text" | "elements" | "uploads", tile: string) {
+      act(() => studioUi.set({ tab, drawerOpen: true, panel: null }))
+      const button = get("button", tile)
+      act(() => button.focus())
+      click(button)
+      await act(async () => loaded())
+    }
+
+    it.each([
+      ["a text box", "text", "Add a heading"],
+      ["a shape", "elements", "Add square"],
+      ["a photo", "uploads", "Add Photo to the slide"],
+      ["a video", "uploads", "Add Clip to the slide"],
+    ] as const)("hands the keys to %s just added", async (_what, tab, tile) => {
+      const before = els().length
+      await add(tab, tile)
+      expect(els()).toHaveLength(before + 1)
+      const added = els().at(-1)!
+      key(document.activeElement!, "ArrowRight")
+      expect(els().at(-1)!.x).toBe(added.x + 1)
+      key(document.activeElement!, "d", { ctrlKey: true })
+      expect(els()).toHaveLength(before + 2)
+      key(document.activeElement!, "Delete")
+      expect(els()).toHaveLength(before + 1)
+    })
+
+    it("leaves the keys in a field the operator went to while a photo loaded", async () => {
+      act(() => studioUi.set({ tab: "uploads", drawerOpen: true, panel: null }))
+      click(get("button", "Add Photo to the slide"))
+      click(get("button", /^Name: .*Rename$/))
+      const name = document.activeElement
+      expect(name?.tagName).toBe("INPUT")
+      await act(async () => loaded())
+      expect(els().some((e) => e.type === "image")).toBe(true)
+      expect(document.activeElement).toBe(name)
+    })
+
+    it("hands the keys to the canvas when a template is added as a new slide", () => {
+      act(() => studioUi.set({ tab: "templates", drawerOpen: true, panel: null }))
+      const add = all("button", /^Add .* as a new slide$/)[0]!
+      act(() => add.focus())
+      click(add)
+      expect(order()).toHaveLength(4)
+      expect(document.activeElement).toBe(canvas())
+    })
+  })
+
   describe("a text edit ends with its box and its focus", () => {
     const handles = () => document.querySelectorAll("[data-studio-handle]").length
     const text = () => els().find((e) => e.type === "text")

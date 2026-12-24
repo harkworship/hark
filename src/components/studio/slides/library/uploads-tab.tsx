@@ -6,6 +6,7 @@ import { useMedia } from "@/hooks/use-media"
 import { cn, SKIP_OUT_OF_VIEW } from "@/lib/utils"
 import type { MediaItem } from "@/types"
 import { Helper } from "../../shell"
+import { focusCanvas } from "../actions"
 import { ps } from "../toolbars/panels-behind"
 
 function loadSize(src: string): Promise<{ w: number; h: number }> {
@@ -20,15 +21,19 @@ function loadSize(src: string): Promise<{ w: number; h: number }> {
 async function addMedia(m: MediaItem) {
   if (m.kind === "video") {
     ps().addVideo(m.src, m.path)
+    focusCanvas()
     return
   }
   // The photo goes where the operator picked it, even if they move on while
   // its size loads. It is dropped when that deck or slide is gone.
   const { draft, masterMode, activeSlideId } = ps()
   if (!draft) return
+  const keys = document.activeElement
   const { w, h } = await loadSize(m.src)
   if (ps().draft?.id !== draft.id) return
   ps().addImage(m.src, w, h, { masterMode, slideId: activeSlideId })
+  // They may be typing a name or picking another slide by now. The keys stay there.
+  if (document.activeElement === keys) focusCanvas()
 }
 
 export function MediaGrid({

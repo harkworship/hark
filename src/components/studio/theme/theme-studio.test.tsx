@@ -2335,6 +2335,29 @@ describe("Theme Studio", () => {
       expect(useBrandStore.getState().colours).toEqual(["#38d6ff"])
     })
 
+    it("lands on a label just added, so the arrows move it and Delete takes it off", async () => {
+      click(get("button", "Text"))
+      await press(get("button", "Add a label"))
+      const { x } = d().label!
+      key(document.activeElement!, "ArrowRight")
+      expect(d().label!.x).toBe(x + 1)
+      key(document.activeElement!, "Delete")
+      expect(d().label).toBeNull()
+    })
+
+    it.each([
+      ["from a file", "Text", "Add the logo"],
+      ["from the brand kit", "Brand", "Put the logo on this theme"],
+    ])("lands on a logo just added %s", async (_from, tab, name) => {
+      picked.image = PHOTO
+      act(() => useBrandStore.setState({ logo: PHOTO }))
+      click(get("button", tab))
+      await press(get("button", name))
+      const { x } = d().overlays!.at(-1)!
+      key(document.activeElement!, "ArrowLeft")
+      expect(d().overlays!.at(-1)!.x).toBe(x - 1)
+    })
+
     it("lands on the slide once the hard to read line has gone with its button", async () => {
       click(get("button", "Background"))
       click(get("button", "Colour #ffffff"))

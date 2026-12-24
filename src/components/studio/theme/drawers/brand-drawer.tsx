@@ -3,7 +3,7 @@ import { StudioMenu, Section, Helper, Tip, StudioPopover } from "../../shell"
 import { draft, placeLogo, themeColours, undo, applyBrandKit } from "../actions"
 import { useBrandStore, isKitEmpty } from "@/stores/brand-store"
 import { BUNDLED_FONTS } from "../fonts"
-import { keysToSlideWhenGone } from "../focus"
+import { focusAdded, keysToSlideWhenGone } from "../focus"
 import { useThemeUi, themeUi } from "../studio-ui"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
@@ -85,6 +85,7 @@ export function BrandDrawer() {
               onClick={() => {
                 placeLogo(logo)
                 themeUi.set({ sel: "logo" })
+                focusAdded()
               }}
               className="flex size-20 items-center justify-center rounded-sm bg-control p-2 outline-none hover:ring-1 hover:ring-text-3 focus-visible:shadow-focus"
             >
