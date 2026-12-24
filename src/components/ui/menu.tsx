@@ -1,5 +1,5 @@
 /** The dropdown and right-click menus built from a list of items, with icons and key hints. */
-import { useState, type ReactNode } from "react"
+import { useEffect, useEffectEvent, useState, type ReactNode } from "react"
 import { ContextMenu, DropdownMenu } from "radix-ui"
 import { CheckIcon, ChevronRightIcon, type LucideIcon } from "lucide-react"
 import { isField } from "@/engine/key-focus"
@@ -84,6 +84,24 @@ function MenuFooter() {
   )
 }
 
+/**
+ * Whether a menu is open. An item can take away what the menu is on, as
+ * Delete does on a slide, and then the menu goes without saying it closed.
+ * This says it.
+ */
+function useMenuOpen(onOpenChange?: (open: boolean) => void) {
+  const [open, setOpen] = useState(false)
+  const gone = useEffectEvent(() => {
+    if (open) onOpenChange?.(false)
+  })
+  useEffect(() => () => gone(), [])
+  const change = (o: boolean) => {
+    setOpen(o)
+    onOpenChange?.(o)
+  }
+  return [open, change] as const
+}
+
 /** A dropdown menu on a button. Every menu ends with an Esc Close hint. */
 export function StudioMenu({
   trigger,
@@ -101,15 +119,9 @@ export function StudioMenu({
   side?: "top" | "bottom" | "left" | "right"
   title?: string
 }) {
-  const [open, setOpen] = useState(false)
+  const [open, change] = useMenuOpen(onOpenChange)
   return (
-    <DropdownMenu.Root
-      modal={false}
-      onOpenChange={(o) => {
-        setOpen(o)
-        onOpenChange?.(o)
-      }}
-    >
+    <DropdownMenu.Root modal={false} onOpenChange={change}>
       <DropdownMenu.Trigger asChild>{trigger}</DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
@@ -145,15 +157,9 @@ export function StudioContextMenu({
   onOpenChange?: (open: boolean) => void
   title?: string
 }) {
-  const [open, setOpen] = useState(false)
+  const [open, change] = useMenuOpen(onOpenChange)
   return (
-    <ContextMenu.Root
-      modal={false}
-      onOpenChange={(o) => {
-        setOpen(o)
-        onOpenChange?.(o)
-      }}
-    >
+    <ContextMenu.Root modal={false} onOpenChange={change}>
       <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Content

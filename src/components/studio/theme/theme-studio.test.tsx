@@ -2235,6 +2235,53 @@ describe("Theme Studio", () => {
       expect(document.activeElement).toBe(slide())
     })
 
+    it("lands on the slide when the label goes, with the toolbar it was removed from", async () => {
+      click(get("button", "Text"))
+      await press(get("button", "Add a label"))
+      key(get("button", "More options"), "Enter")
+      expect(themeUi.get().menuOpen).toBe(true)
+      await press(get("menuitem", /^Remove label/))
+      expect(d().label).toBeNull()
+      expect(document.activeElement).toBe(slide())
+      // The menu went with the toolbar, so the hint row stops saying "Esc Close".
+      expect(themeUi.get().menuOpen).toBe(false)
+    })
+
+    it.each(["Enter", "Escape"])("goes back to the name after %s in its field", async (k) => {
+      await press(get("button", /^Name: .*Rename$/))
+      key(get("textbox", "Name"), k)
+      await frames()
+      expect(document.activeElement).toBe(get("button", /^Name: .*Rename$/))
+    })
+
+    it("goes back to the button that asked when the answer is to stay", async () => {
+      click(get("button", "Text"))
+      click(get("button", "Smaller"))
+      await press(get("button", "Back"))
+      await press(get("button", "Keep editing"))
+      expect(document.activeElement).toBe(get("button", "Back"))
+    })
+
+    it("goes back to a theme's own menu button when the theme is kept, and to the slide when it goes", async () => {
+      const mine = { ...BUILTIN_THEMES[1], id: "own-9", name: "Mine", builtin: false }
+      act(() => useBroadcastStore.setState({ themes: [...BUILTIN_THEMES, mine] }))
+      const open = () => {
+        const dots = get("button", "Mine options")
+        act(() => dots.focus())
+        key(dots, "Enter")
+      }
+      open()
+      await press(get("menuitem", "Delete theme"))
+      await press(get("button", "Keep it"))
+      expect(document.activeElement).toBe(get("button", "Mine options"))
+
+      open()
+      await press(get("menuitem", "Delete theme"))
+      await press(get("button", "Delete theme"))
+      expect(all("button", "Mine options")).toHaveLength(0)
+      expect(document.activeElement).toBe(slide())
+    })
+
     it("leaves the keys where they are when the control that closed the panel stays", async () => {
       click(get("button", "Verse text"))
       const font = get("button", /^Font: /)

@@ -5,6 +5,7 @@ import type {
   BroadcastTheme,
   ThemeLabel,
 } from "@/types/broadcast"
+import { refocusIfLost } from "../focus"
 import { themeUi } from "../studio-ui"
 import { edit, draft } from "./edit"
 
@@ -50,6 +51,8 @@ export function setLabel(patch: Partial<ThemeLabel>, record = true): void {
 export function removeLabel(): void {
   edit((t) => ({ ...t, label: null }))
   if (themeUi.get().sel === "label") themeUi.set({ sel: null })
+  // The label's toolbar goes with it.
+  refocusIfLost()
 }
 
 // Logo
@@ -100,4 +103,5 @@ export function removeOverlay(id: string): void {
   const picked = themeUi.get().sel === "logo" && logoOf(draft())?.id === id
   edit((t) => ({ ...t, overlays: (t.overlays ?? []).filter((o) => o.id !== id) }))
   if (picked) themeUi.set({ sel: null })
+  refocusIfLost()
 }

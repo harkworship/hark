@@ -1,4 +1,5 @@
 /** Opening, saving, making and deleting themes. */
+import { refocusIfLost } from "../focus"
 import { themeUi } from "../studio-ui"
 import type { BroadcastTheme } from "@/types/broadcast"
 import { createSave } from "../../theme-session"
@@ -90,6 +91,7 @@ export function newTheme(): void {
 export function deleteTheme(id: string): void {
   themeUi.set({ deleting: null })
   bs().deleteTheme(id)
+  refocusIfLost()
 }
 
 /**

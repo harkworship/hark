@@ -234,10 +234,13 @@ export function StudioTopBar({
 /** The deck name. Click to rename, Enter or leaving the field saves, Esc cancels. */
 function NameField({ name, onRename }: { name: string; onRename: (name: string) => void }) {
   const [editing, setEditing] = useState(false)
+  // Enter and Esc leave the keys nowhere, so the name takes them back.
+  const [byKey, setByKey] = useState(false)
   if (!editing) {
     return (
       <button
         type="button"
+        autoFocus={byKey}
         onClick={() => setEditing(true)}
         className="block max-w-full truncate rounded-sm text-left font-display text-[22px] leading-7 font-semibold text-on-canvas outline-none hover:underline focus-visible:shadow-focus"
         aria-label={`Name: ${name}. Rename`}
@@ -250,7 +253,10 @@ function NameField({ name, onRename }: { name: string; onRename: (name: string) 
     <RenameField
       name={name}
       onRename={onRename}
-      onDone={() => setEditing(false)}
+      onDone={(ended) => {
+        setByKey(ended)
+        setEditing(false)
+      }}
       className="h-7 w-64 rounded-sm bg-chalk px-2 font-display text-[22px] font-semibold text-ink"
     />
   )
