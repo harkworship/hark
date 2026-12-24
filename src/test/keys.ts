@@ -11,6 +11,18 @@ export function press(target: Element, key: string, init: KeyboardEventInit = {}
   return e
 }
 
+/**
+ * Enter on whatever has focus, as the webview does it. A keydown nobody kept
+ * goes on to press the button that has focus by then, which may not be where
+ * the key began. `act` lets React draw in between, as it does in the webview.
+ */
+export function enter(act: (run: () => void) => void): void {
+  let kept = false
+  act(() => void (kept = press(document.activeElement ?? document.body, "Enter").defaultPrevented))
+  const now = document.activeElement
+  if (!kept && now instanceof HTMLButtonElement) act(() => now.click())
+}
+
 /** What the webview does for Tab: keydown, focus moves, keyup. */
 export function tabTo(el: HTMLElement): void {
   press(document.activeElement ?? document.body, "Tab")

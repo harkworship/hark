@@ -60,6 +60,7 @@ import { slideLayers } from "@/components/broadcast/slide-layers"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { DEFAULT_TRANSITION } from "@/types/transition"
+import { enter } from "@/test/keys"
 import { SlidesStudio } from "./slides-studio"
 import { studioUi } from "./studio-ui"
 import { TRANSITION_PRESETS, slideMenu } from "./menus"
@@ -4217,6 +4218,17 @@ describe("SlidesStudio", () => {
       key(thumb, "ArrowRight")
       expect(shape()).toBe(before)
     })
+  })
+
+  it("saves the name on Enter and leaves the field closed", () => {
+    click(get("button", /^Name: .*Rename$/))
+    studio().querySelector<HTMLInputElement>('input[aria-label="Name"]')!.value = "Harvest Sunday"
+    enter(act)
+    expect(studio().querySelector('input[aria-label="Name"]')).toBeNull()
+    expect(document.activeElement).toBe(get("button", "Name: Harvest Sunday. Rename"))
+    // The name has the keys again, so the next Enter does rename.
+    enter(act)
+    expect(document.activeElement).toBe(studio().querySelector('input[aria-label="Name"]'))
   })
 
   it("quitting while the name field has focus saves the name typed in it", async () => {

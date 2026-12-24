@@ -35,6 +35,8 @@ export function RenameField({
       onKeyDown={(e) => {
         e.stopPropagation()
         if (e.key !== "Enter" && e.key !== "Escape") return
+        // The name takes focus back, and an Enter let through would press it.
+        e.preventDefault()
         if (e.key === "Escape") e.currentTarget.value = name
         byKey.current = true
         e.currentTarget.blur()
