@@ -144,6 +144,20 @@ mod tests {
     }
 
     #[test]
+    fn the_wait_itself_does_not_make_a_fresh_start_look_old() {
+        let folder = Folder::new();
+        let lock = ours(&folder);
+        // Clicked again just before the first Hark is ten seconds old.
+        let mut age = STARTING.checked_sub(Duration::from_secs(1)).unwrap();
+        let second = claim_in(&folder, |wait| {
+            age += wait;
+            started(&lock, age);
+        });
+        assert!(age > STARTING);
+        assert!(matches!(second, Ok(Claim::Starting)));
+    }
+
+    #[test]
     fn two_data_folders_are_two_harks() {
         let (one, other) = (Folder::new(), Folder::new());
         let _first = ours(&one);
