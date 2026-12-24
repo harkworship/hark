@@ -965,6 +965,12 @@ async fn a_new_kind_of_trouble_still_says_words_arrive_through_the_backup() {
             Trouble::RateLimited.message_with_backup(),
         ]
     );
+    // In the next outage the backup has carried nothing yet.
+    link.settled();
+    for _ in 0..2 {
+        link.failed(Trouble::Offline, true).await.unwrap();
+    }
+    assert_eq!(errors(&collect(&mut heard)), [Trouble::Offline.message()]);
 }
 
 #[test]
@@ -1383,9 +1389,15 @@ async fn slow_socket_retries_while_blocked_do_not_count_as_an_outage() {
         link.failed(Trouble::Offline, true).await.unwrap();
         link.next_attempt();
     }
-    assert_eq!(link.failures, START_TRIES);
+    assert_eq!((link.failures, link.attempt), (START_TRIES, 10));
     link.up().await.unwrap();
     assert_eq!((link.failures, link.attempt), (0, 0));
+    // A drop soon after is still the same outage, one after a good spell is a new one.
+    for (open, attempt) in [(STABLE_LINK.mul_f32(0.9), 1), (STABLE_LINK, 0)] {
+        link.next_attempt();
+        link.closed_after(open);
+        assert_eq!(link.attempt, attempt, "{open:?}");
+    }
     // The first drop after connecting is not told at once.
     link.down().await.unwrap();
     link.failed(Trouble::Offline, true).await.unwrap();

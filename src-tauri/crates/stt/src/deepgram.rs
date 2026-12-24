@@ -212,9 +212,7 @@ async fn run(
             Ok(()) => return Ok(()),
             Err(error) => log::warn!("[Deepgram] WebSocket lost: {error}"),
         }
-        if opened.elapsed() >= STABLE_LINK {
-            session.link.attempt = 0;
-        }
+        session.link.closed_after(opened.elapsed());
         session.link.down().await?;
         log::info!("[Deepgram] Using REST while WebSocket reconnects");
     }
