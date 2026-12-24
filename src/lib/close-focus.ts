@@ -49,6 +49,16 @@ function focusMoved(e: Event): boolean {
   return !(e.currentTarget as Node | null)?.contains(now)
 }
 
+/**
+ * Whether something has the keys by now, as a window or a menu that closed
+ * is about to give them back. A press on the Search box closes what is in front
+ * and opens the finder at once, and the words typed next belong there.
+ */
+export function keysTaken(): boolean {
+  const now = document.activeElement
+  return now !== null && now !== document.body
+}
+
 /** The content's `onCloseAutoFocus`: keep focus off the trigger unless a key opened it. */
 export function useCloseAutoFocus(handler?: (e: Event) => void): (e: Event) => void {
   const openedRef = React.useContext(OpenedFromKeyboard)

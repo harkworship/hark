@@ -29,6 +29,7 @@ import {
 import { altKey, shortcutFor, TEMPLATE_NAME, templateLayout } from "@/desks/model"
 import { activeDesk, type DeskStart, desks, NAME_MAX, useDesks } from "@/desks/store"
 import { useHeldSaid } from "@/desks/use-held-said"
+import { keysTaken } from "@/lib/close-focus"
 import { cn } from "@/lib/utils"
 import { DeskKey, DeskThumb } from "./thumb"
 import { ManageDesksDialog } from "./manage-desks"
@@ -54,8 +55,7 @@ export function DeskButton() {
   // instead, unless the next dialog already has it.
   const backToButton = (e: Event) => {
     e.preventDefault()
-    const at = document.activeElement
-    if (!at || at === document.body) buttonRef.current?.focus()
+    if (!keysTaken()) buttonRef.current?.focus()
   }
 
   return (

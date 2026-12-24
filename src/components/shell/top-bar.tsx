@@ -34,6 +34,7 @@ import { desks, useDesks } from "@/desks/store"
 import { useHeldSaid } from "@/desks/use-held-said"
 import { screenSummary, useScreenRows } from "@/engine/screen-status"
 import { isKeyboardHome } from "@/engine/key-focus"
+import { keysTaken } from "@/lib/close-focus"
 import { useAriaKeys, useKeyLabel } from "@/lib/hotkeys-live"
 import { toggleMode, useMode } from "@/lib/mode"
 import { openSettings, restoreSettingsFocus, useSettingsDialogStore } from "@/lib/settings-dialog"
@@ -254,7 +255,7 @@ function ScreensButton() {
   const button = useRef<HTMLButtonElement>(null)
   const backToButton = (e: Event) => {
     e.preventDefault()
-    button.current?.focus()
+    if (!keysTaken()) button.current?.focus()
   }
   return (
     <>

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
 vi.mock("@tauri-apps/api/event", () => ({
@@ -30,6 +30,7 @@ import { useSettingsStore } from "@/stores/settings-store"
 import { SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
 import { useOutputStore } from "@/stores/output-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { openSettings } from "@/lib/settings-dialog"
 import { useUiStore } from "@/stores/ui-store"
 import { until } from "@/test/clock"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -606,6 +607,36 @@ describe("the Screens button", () => {
     act(() => screens().click())
     expect(useUiStore.getState().screensMenu).toBe(true)
     expect(useUiStore.getState().screens).toBeNull()
+  })
+
+  it.each([
+    ["Screens menu", () => useUiStore.getState().openScreensMenu()],
+    ["Set up screens window", () => useUiStore.getState().openScreens()],
+    ["Settings window", () => openSettings()],
+  ])("leaves the keys with a field pressed while the %s closes", async (_, open) => {
+    vi.useRealTimers()
+    vi.mocked(invoke).mockImplementation((command) =>
+      Promise.resolve(command === "get_audio_devices" ? [] : null),
+    )
+    onTestFinished(() => void vi.mocked(invoke).mockImplementation(() => Promise.resolve(null)))
+    const tick = () => act(() => new Promise<void>((r) => setTimeout(r, 0)))
+    const field = document.body.appendChild(document.createElement("input"))
+    try {
+      host.querySelector<HTMLElement>("[data-settings-gear]")!.focus()
+      await act(async () => open())
+      await tick()
+      const front = document.querySelector('[role="dialog"]')!
+      expect(front.contains(document.activeElement)).toBe(true)
+      await act(async () => {
+        field.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true }))
+        field.focus()
+      })
+      await tick()
+      expect(document.querySelector('[role="dialog"]')).toBeNull()
+      expect(document.activeElement).toBe(field)
+    } finally {
+      field.remove()
+    }
   })
 
   it("gets focus back when Set up screens closes, so the next Space is not Take", async () => {
