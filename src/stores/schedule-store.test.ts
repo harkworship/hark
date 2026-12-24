@@ -631,6 +631,29 @@ describe("schedule live flow", () => {
       expect(bs().program).toEqual(next?.slide.render)
     })
 
+    it("holds back a second Show pressed before Preview moved on, however late it is handled", () => {
+      vi.useFakeTimers({ toFake: ["Date"] })
+      try {
+        useScheduleStore.getState().addSong(SONG)
+        useScheduleStore.getState().addSong(OTHER)
+        const [first, second] = useScheduleStore.getState().items
+        scheduleActions.takeItem(first.id)
+
+        // The first Show kept the computer busy, and the second waited its turn.
+        vi.setSystemTime(Date.now() + SETTLE_MS + 100)
+        vi.stubGlobal("event", { timeStamp: performance.now() - 300 })
+        expect(scheduleActions.commitLive()).toBe(false)
+        expect(useScheduleStore.getState().liveItem?.id).toBe(first.id)
+
+        vi.unstubAllGlobals()
+        expect(scheduleActions.commitLive()).toBe(true)
+        expect(useScheduleStore.getState().liveItem?.id).toBe(second.id)
+      } finally {
+        vi.unstubAllGlobals()
+        vi.useRealTimers()
+      }
+    })
+
     it("still holds back a quick second Show when the next hymn splits", () => {
       vi.useFakeTimers({ toFake: ["Date"] })
       try {

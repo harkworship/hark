@@ -4,6 +4,7 @@ import { useBibleStore } from "@/stores/bible-store"
 import { previewTicket, screenTicket } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import { fetchChapter } from "@/lib/chapters"
+import { pressedAt } from "@/lib/pressed-at"
 import { formatPassageReference } from "@/lib/reference-parser"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { keyOf as songKey, useSongDetectionStore } from "@/stores/song-detection-store"
@@ -249,7 +250,7 @@ export function showTopHeard(): boolean {
     })
     return false
   }
-  if (Date.now() - top.at < SETTLE_MS) {
+  if (pressedAt() - top.at < SETTLE_MS) {
     notify.info("Something new was just heard", {
       id: "heard-top",
       detail: "Check Heard today, then press again to show it.",

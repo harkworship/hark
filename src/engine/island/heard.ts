@@ -1,4 +1,5 @@
 /** The heard card: what Hark heard in the sermon, how long each item stays, and its keys. */
+import { pressedAt } from "@/lib/pressed-at"
 import { set, state, type IslandState } from "./state"
 
 /** A verse or song heard in the sermon, waiting for the operator. */
@@ -266,7 +267,7 @@ export function previewHeard(): boolean {
  */
 export function showHeard(): boolean {
   const item = state.heard[state.page]
-  if (!item || Date.now() - shownAt < SETTLE_MS) return false
+  if (!item || pressedAt() - shownAt < SETTLE_MS) return false
   dropCurrent()
   item.show()
   return true

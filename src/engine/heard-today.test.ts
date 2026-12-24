@@ -102,6 +102,7 @@ describe("showTopHeard", () => {
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
     vi.useRealTimers()
     vi.restoreAllMocks()
     useDetectionStore.getState().clearDetections()
@@ -133,6 +134,10 @@ describe("showTopHeard", () => {
     expect(showTopHeard()).toBe(false)
     expect(info).toHaveBeenCalledWith("Something new was just heard", expect.anything())
     vi.setSystemTime(Date.now() + SETTLE_MS)
+    // Pressed before the row had been there that long, and handled only now.
+    vi.stubGlobal("event", { timeStamp: performance.now() - 100 })
+    expect(showTopHeard()).toBe(false)
+    vi.unstubAllGlobals()
     expect(showTopHeard()).toBe(true)
     await flush()
     expect(invoke).toHaveBeenCalledWith("get_verse", expect.objectContaining({ verse: 16 }))

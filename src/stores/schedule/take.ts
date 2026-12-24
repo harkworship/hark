@@ -2,6 +2,7 @@
 import type { ScheduleSlide, ScheduleItem } from "@/types"
 import { currentPreviewRevision, useBroadcastStore } from "@/stores/broadcast-store"
 import { SETTLE_MS } from "@/engine/island"
+import { pressedAt } from "@/lib/pressed-at"
 import { useScheduleStore } from "./store"
 import { rowOf } from "./items"
 import { neighborWithSlides, cueItem, takeCued } from "./cue"
@@ -73,6 +74,6 @@ let movedOn: { at: number; rev: number } | null = null
  */
 export function justMovedOn(): boolean {
   return (
-    !!movedOn && movedOn.rev === currentPreviewRevision() && Date.now() - movedOn.at < SETTLE_MS
+    !!movedOn && movedOn.rev === currentPreviewRevision() && pressedAt() - movedOn.at < SETTLE_MS
   )
 }

@@ -22,7 +22,10 @@ beforeEach(() => {
   island.reset()
 })
 
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
 
 describe("heard queue", () => {
   it("keeps the newest batch first, even when an older one arrives late", () => {
@@ -93,6 +96,17 @@ describe("heard queue", () => {
     island.hear(heard("Mark 1:1", 3))
     expect(island.showHeard()).toBe(true)
     expect(b.show).toHaveBeenCalledOnce()
+  })
+
+  it("goes by when Show was pressed, however late a busy computer handles it", () => {
+    const a = heard("John 3:16", 1)
+    island.hear(a)
+    vi.advanceTimersByTime(SETTLE_MS + 300)
+    vi.stubGlobal("event", { timeStamp: performance.now() - 500 })
+    expect(island.showHeard()).toBe(false)
+    vi.unstubAllGlobals()
+    expect(island.showHeard()).toBe(true)
+    expect(a.show).toHaveBeenCalledOnce()
   })
 
   it("waits again when a newer lookup swaps the verse on screen for another translation", () => {
