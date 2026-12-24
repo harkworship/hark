@@ -262,8 +262,18 @@ const ScheduleRow = memo(function ScheduleRow({
           // Amber can't be read on the light fill of a selected row.
           <RoomOffTag brief className={isActive ? "bg-control" : undefined} />
         ) : isLive ? (
-          <Badge variant="live" data-slot="on-air-tag" className="forced-color-adjust-none">
-            On air
+          // In a narrow piece only the red dot stays while Remove shows, so the title keeps its room.
+          <Badge
+            variant="live"
+            data-slot="on-air-tag"
+            className={cn(
+              "forced-color-adjust-none",
+              "piece-narrow:group-[&:is(:hover,:has(button:focus-visible))]:size-2.5 piece-narrow:group-[&:is(:hover,:has(button:focus-visible))]:p-0",
+            )}
+          >
+            <span className="piece-narrow:group-[&:is(:hover,:has(button:focus-visible))]:sr-only">
+              On air
+            </span>
           </Badge>
         ) : (
           isNext && <Badge data-slot="next-tag">Next</Badge>
