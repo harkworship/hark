@@ -106,13 +106,28 @@ fn parse_txt_hymn(raw: &str, file: &str) -> (Option<i64>, String, Vec<NewSongSec
     while i < lines.len() && lines[i].trim().is_empty() {
         i += 1;
     }
-    let title_line = lines.get(i).map_or("", |l| l.trim());
     let (mut number, words) = split_number(file);
+    // The hymn's own number can come first, on a line alone. For hymn 1 it's
+    // only that when another "1" starts the first verse further down.
+    let opens_with = |n: i64, l: &str| is_number(l.trim()) && l.trim().parse() == Ok(n);
+    let own_number = number.is_some_and(|n| {
+        lines.get(i).is_some_and(|l| opens_with(n, l))
+            && (n != 1 || lines[i + 1..].iter().any(|l| opens_with(1, l)))
+    });
+    if own_number {
+        i += 1;
+        while i < lines.len() && lines[i].trim().is_empty() {
+            i += 1;
+        }
+    }
+    let title_line = lines.get(i).map_or("", |l| l.trim());
     let mut title = title_line.to_string();
     if is_marker(title_line) {
         // "012.txt" names no title either. Its first line sung is how people know it.
         let sung = || lines[i..].iter().map(|l| l.trim()).find(|l| !l.is_empty() && !is_marker(l));
-        title = Some(words).filter(|w| !w.is_empty()).or_else(sung).unwrap_or_default().to_string();
+        // Nor does the letter in "012a.txt", the second hymn of that number.
+        let named = Some(words).filter(|w| w.chars().nth(1).is_some());
+        title = named.or_else(sung).unwrap_or_default().to_string();
     } else {
         i += 1;
         if let Some((n, t)) = parse_title_line(title_line) {

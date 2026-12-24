@@ -594,6 +594,49 @@ fn a_song_that_starts_with_a_heading_is_named_after_its_file() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// A file often opens with its hymn's own number on a line alone.
+#[test]
+fn a_song_that_starts_with_its_own_number_has_no_verse_of_that_number() {
+    let dir = temp_dir();
+    let write = |name: &str, words: &str| std::fs::write(dir.join(name), words).unwrap();
+    write("1.txt", "1\nPraise to the Lord\n\n1\nPraise to the Lord, the Almighty\n");
+    write("2.txt", "2\n\n1\nWe walk by faith\n\n2\nHelp us then\n");
+    write("245.txt", "245\nHoly Holy Holy\n\n1\nLord God Almighty\n\n2\nAll the saints\n");
+    write("300 Rock of Ages.txt", "300\n\n1\nCleft for me\n");
+
+    let (songs, errors) = parse_txt_folder(&dir).unwrap();
+    assert_eq!(errors, Vec::<String>::new());
+    let read: Vec<_> = songs
+        .iter()
+        .map(|s| {
+            let sections: Vec<_> = s.sections.iter().map(|x| (x.label.as_str(), x.text.as_str())).collect();
+            (s.number, s.title.as_str(), sections)
+        })
+        .collect();
+    assert_eq!(
+        read,
+        [
+            (Some(1), "Praise to the Lord", vec![("Verse 1", "Praise to the Lord, the Almighty")]),
+            (Some(2), "We walk by faith", vec![("Verse 1", "We walk by faith"), ("Verse 2", "Help us then")]),
+            (Some(245), "Holy Holy Holy", vec![("Verse 1", "Lord God Almighty"), ("Verse 2", "All the saints")]),
+            (Some(300), "Rock of Ages", vec![("Verse 1", "Cleft for me")]),
+        ]
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// "12a.txt" is the second hymn numbered 12, not a hymn called "a".
+#[test]
+fn a_letter_after_the_number_in_a_file_name_is_not_the_title() {
+    let dir = temp_dir();
+    std::fs::write(dir.join("12a.txt"), "1\nAbide with me\n").unwrap();
+
+    let (songs, errors) = parse_txt_folder(&dir).unwrap();
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!((songs[0].number, songs[0].title.as_str()), (Some(12), "Abide with me"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// Old Notepad files are in the computer's own letters, and "Unicode" ones in UTF-16.
 #[test]
 fn a_text_song_in_other_letters_is_read_or_told_plainly() {
