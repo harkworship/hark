@@ -133,7 +133,8 @@ export function ProgramPanel() {
         <Monitor
           live={onAir && reachesRoom}
           warn={(onAir && !reachesRoom) || retained}
-          tag={onAir && (reachesRoom ? <OnAirTag /> : <RoomOffTag />)}
+          // On the dark fill, since a white slide can be behind it.
+          tag={onAir && (reachesRoom ? <OnAirTag /> : <RoomOffTag className="bg-control" />)}
         >
           <StagePreview
             className={screenSize ? "ring-1 ring-white/25" : STAGE_FIT}

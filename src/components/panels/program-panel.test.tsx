@@ -378,6 +378,22 @@ describe("On screen piece", () => {
     expect(label.className).toContain(`${NARROW}sr-only`)
   })
 
+  it("keeps every tag over the picture on a solid fill, so a white slide can't show through", async () => {
+    // jsdom draws nothing, so this checks the classes.
+    useOutputStore.setState({ outputOpen: true })
+    scheduleActions.cueVerse(VERSE, "John 3:16")
+    scheduleActions.commitLive()
+    await act(async () => root.render(<ProgramPanel />))
+    const tag = () => document.querySelector('[data-slot="monitor"] [data-slot="monitor-tag"]')!
+    const fills = () => tag().className.match(/(?<=^|\s)bg-\S+/g)
+    expect(tag().textContent).toBe("On air")
+    expect(fills()).toEqual(["bg-live"])
+
+    await act(async () => useOutputStore.setState({ outputOpen: false }))
+    expect(tag().textContent).toBe("Room screen off")
+    expect(fills()).toEqual(["bg-control"])
+  })
+
   it("rings the monitor in live red with an On air tag only while something is on air", async () => {
     useOutputStore.setState({ outputOpen: true })
     scheduleActions.cueVerse(VERSE, "John 3:16")
