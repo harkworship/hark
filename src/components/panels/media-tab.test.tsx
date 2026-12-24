@@ -161,6 +161,18 @@ describe("removing a file", () => {
     expect(files()).toEqual([])
   })
 
+  it("takes one file for a double click, not the next one too", async () => {
+    const next = { ...clip, id: "next", name: "Offering" }
+    useMediaStore.setState({ items: [clip, next] })
+    await act(async () => root.render(<MediaTab />))
+    // The next file moves up, so its button is under the second press.
+    for (const detail of [1, 2]) {
+      const press = new MouseEvent("click", { bubbles: true, detail })
+      await act(async () => button("Remove from library").dispatchEvent(press))
+    }
+    expect(files()).toEqual(["Offering"])
+  })
+
   it("asks first when it is in the schedule", async () => {
     useScheduleStore.getState().addMedia(clip)
     await remove()

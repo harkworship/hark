@@ -2325,6 +2325,16 @@ describe("Theme Studio", () => {
       },
     )
 
+    it("takes one church colour for a double click, not the next one too", () => {
+      act(() => useBrandStore.setState({ colours: ["#d9b38c", "#38d6ff"], logo: null }))
+      click(get("button", "Brand"))
+      for (const detail of [1, 2]) {
+        const press = new MouseEvent("click", { bubbles: true, detail })
+        act(() => void all("button", /^Remove #/)[0].dispatchEvent(press))
+      }
+      expect(useBrandStore.getState().colours).toEqual(["#38d6ff"])
+    })
+
     it("lands on the slide once the hard to read line has gone with its button", async () => {
       click(get("button", "Background"))
       click(get("button", "Colour #ffffff"))

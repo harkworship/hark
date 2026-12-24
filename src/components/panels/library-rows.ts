@@ -1,7 +1,7 @@
 /** What the decks and the media in the Library have in common, as rows of a `RowList`. */
 import { useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react"
 import { pressesRow, wayBack } from "@/engine/key-focus"
-import { doublePress } from "@/lib/double-click"
+import { doublePress, isRepeat } from "@/lib/double-click"
 import { startDrag, type Dragged } from "@/lib/dragged"
 import { ROW_HELP } from "./row-list"
 
@@ -44,7 +44,7 @@ export const rowButtonProps = (tabStop: boolean, act: (row: HTMLElement) => void
   tabIndex: tabStop ? undefined : -1,
   onClick: (e: MouseEvent<HTMLElement>) => {
     e.stopPropagation()
-    act(e.currentTarget.closest<HTMLElement>("[data-row]")!)
+    if (!isRepeat(e)) act(e.currentTarget.closest<HTMLElement>("[data-row]")!)
   },
 })
 

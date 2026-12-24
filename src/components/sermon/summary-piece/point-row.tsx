@@ -9,6 +9,7 @@ import {
   type EditorNote,
   type PointEditing,
 } from "../summary-editing"
+import { isRepeat } from "@/lib/double-click"
 import { cn } from "@/lib/utils"
 import { useReachesRoom } from "@/stores/reaches-room"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
@@ -112,7 +113,7 @@ export function PointRow({
               size="xs"
               aria-label={`Drop point ${i + 1}`}
               disabled={editing !== null}
-              onClick={() => edit.drop(i, text)}
+              onClick={(e) => isRepeat(e) || edit.drop(i, text)}
             >
               Drop
             </Button>

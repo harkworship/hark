@@ -39,6 +39,12 @@ export const doublePress = (show: () => void) => (e: Press<HTMLElement>) => {
 }
 
 /**
+ * The second press of a double click. A button that takes its own row away
+ * leaves it alone: the next row has moved up under the pointer by then.
+ */
+export const isRepeat = (e: Press) => e.detail > 1
+
+/**
  * Do something that moves the rows of `box`, such as a scroll, once a second
  * press can no longer come. Between the two presses the row under the pointer
  * must stay the one that was pressed. Returns how to call it off.

@@ -367,6 +367,16 @@ describe("schedule scroll", () => {
     }
   })
 
+  it("removes one item for a double click on Remove, not the next one too", () => {
+    const twice = (el: () => Element) => {
+      for (const detail of [1, 2])
+        act(() => void el().dispatchEvent(new MouseEvent("click", { bubbles: true, detail })))
+    }
+    // The next row slides up, so its button is under the second press.
+    twice(() => document.querySelector('button[aria-label^="Remove"]')!)
+    expect(useScheduleStore.getState().items).toEqual([other])
+  })
+
   it("scrolls to the item heard only once the pointer is off the rows", async () => {
     vi.useFakeTimers()
     try {

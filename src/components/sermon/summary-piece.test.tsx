@@ -354,6 +354,15 @@ describe.each([
     expect(points()).toEqual(["One.", "Two."])
   })
 
+  it("drops one point for a double click, not the next one too", () => {
+    land(["One.", "Two."])
+    for (const detail of [1, 2]) {
+      const press = new MouseEvent("click", { bubbles: true, detail })
+      act(() => void button("Drop point 1")!.dispatchEvent(press))
+    }
+    expect(points()).toEqual(["Two."])
+  })
+
   it("Undo of a drop brings back the point's id and takes it off the dropped list", () => {
     land(["One.", "Two."])
     const ids = store().ids

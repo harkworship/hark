@@ -8,7 +8,7 @@ import { RoomOffTag } from "@/components/ui/monitor"
 import { Button } from "@/components/ui/button"
 import { OPENS_FINDER } from "@/components/search/search-box-press"
 import { afterAim } from "@/lib/aim"
-import { afterPresses, doublePress } from "@/lib/double-click"
+import { afterPresses, doublePress, isRepeat } from "@/lib/double-click"
 import { dragged, startDrag } from "@/lib/dragged"
 import { fadeEdges } from "@/lib/fade-edges"
 import { scrollBehavior } from "@/lib/motion"
@@ -321,6 +321,7 @@ const ScheduleRow = memo(function ScheduleRow({
           tabIndex={tabStop ? undefined : -1}
           onClick={(e) => {
             e.stopPropagation()
+            if (isRepeat(e)) return
             removeRow(item.id, e.currentTarget.closest<HTMLElement>("[data-row]"))
           }}
         >

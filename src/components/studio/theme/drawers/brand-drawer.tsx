@@ -7,6 +7,7 @@ import { keysToSlideWhenGone } from "../focus"
 import { useThemeUi, themeUi } from "../studio-ui"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
+import { isRepeat } from "@/lib/double-click"
 import { pickThemeBackgroundImage } from "@/lib/theme-designer-files"
 import { Trash2Icon, XIcon, PlusIcon, UndoIcon, WandSparklesIcon } from "lucide-react"
 import { ColourPicker } from "../../colour-picker"
@@ -119,7 +120,7 @@ export function BrandDrawer() {
                 <button
                   type="button"
                   aria-label={`Remove ${c}`}
-                  onClick={() => useBrandStore.getState().removeColour(c)}
+                  onClick={(e) => isRepeat(e) || useBrandStore.getState().removeColour(c)}
                   className="absolute -top-1 -right-1 flex size-5 items-center justify-center rounded-full bg-chalk text-ink outline-none after:absolute after:-inset-y-2 after:-right-1 after:-left-3 focus-visible:shadow-focus"
                 >
                   <XIcon className="size-3" />
