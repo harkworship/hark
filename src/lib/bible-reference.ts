@@ -209,13 +209,36 @@ export function pickerStep(query: string, books: Book[]): PickerStep {
   return { kind: "books", books: found }
 }
 
-/** The field text for a place in the picker. */
+/** The field text for a place in the picker, ready for what comes next: "John ", then "John 3:". */
 export function referenceText(book: Book, chapter?: number, from?: number, to?: number): string {
   const name = bookLabel(book.name)
   if (chapter == null) return `${name} `
-  if (from == null) return `${name} ${chapter}`
+  if (from == null) return `${name} ${chapter}:`
   if (to == null || to === from) return `${name} ${chapter}:${from}`
   return `${name} ${chapter}:${Math.min(from, to)}-${Math.max(from, to)}`
+}
+
+/**
+ * The field text once a key is typed at the end of `was`, or over all of it,
+ * as after Enter on "john 3" in the finder. Once a chapter is picked, "16",
+ * ":16", " 16" and "v 16" are all its verse. A letter starts another book. So
+ * does one after a 1, 2 or 3, which was read as a verse until "1 c" showed it
+ * was the start of 1 Corinthians.
+ */
+export function typedOn(was: string, now: string, books: Book[]): string {
+  // "1 t" and "1 th" may still be "1 to 3" and "1 through 3".
+  const numbered = /\d:([1-3])(\s*)((?!th?$)\p{L}.*)$/iu.exec(now)
+  if (numbered && filterBooks(`${numbered[1]} ${numbered[3]}`, books).length > 0)
+    return numbered.slice(1).join("")
+
+  const step = pickerStep(was, books)
+  if (step.kind !== "verses" || step.from != null) return now
+  const chapter = was.replace(/[\s:.]+$/, "")
+  const typed = was.endsWith(":") && now.startsWith(was) ? now.slice(was.length) : now
+  if (/^\d+(?!\s*\p{L})/u.test(typed)) return `${chapter}:${typed}`
+  if (/^[\s:.]/.test(typed)) return chapter + typed
+  if (/^v/i.test(typed) && filterBooks(typed, books).length === 0) return `${chapter} ${typed}`
+  return typed || now
 }
 
 /**

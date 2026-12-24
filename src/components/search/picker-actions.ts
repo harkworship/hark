@@ -160,9 +160,11 @@ function onEnter(p: Picker, moves: Moves, commit: Commit, adding: boolean) {
   // The add key only adds. With no verse picked it does nothing.
   if (hasPick) void (adding ? commit.add() : commit.send())
   else if (translationId !== liveTranslation) void commit.enterOnceNamed(adding)
-  else if (adding || pending) {
-    return
-  } else if (step.kind === "books" && tiles[at]) moves.openBook(tiles[at])
+  else if (adding) return
+  // Enter on a typed chapter picks it, and the keys go on to its verse.
+  else if (live.kind === "verses") search.setReference(referenceText(live.book, live.chapter))
+  else if (pending) return
+  else if (step.kind === "books" && tiles[at]) moves.openBook(tiles[at])
   else if (step.kind === "chapters" && at < step.book.chapters) moves.openChapter(step.book, at + 1)
 }
 

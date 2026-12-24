@@ -450,7 +450,7 @@ describe("Bible picker", () => {
       expect(field().value).toBe("Juan")
       release()
       await settle()
-      expect(field().value).toBe("Juan 1")
+      expect(field().value).toBe("Juan 1:")
     })
 
     it("drops it if the operator types on before they arrive", async () => {
@@ -477,7 +477,7 @@ describe("Bible picker", () => {
       await press("Enter")
       release()
       await settle()
-      expect(field().value).toBe("Juan 3")
+      expect(field().value).toBe("Juan 3:")
     })
 
     it("opens the book under the grid cursor once they arrive", async () => {
@@ -563,7 +563,7 @@ describe("Bible picker", () => {
       await press("Enter")
       release()
       await settle()
-      expect(field().value).toBe("Evangelium 3")
+      expect(field().value).toBe("Evangelium 3:")
     })
 
     it("opens nothing when the new Bible lacks the book", async () => {
@@ -693,7 +693,7 @@ describe("Bible picker", () => {
       await press("Enter")
       release()
       await settle()
-      expect(field().value).toBe("Genesis 1")
+      expect(field().value).toBe("Genesis 1:")
     })
 
     it("opens chapter 1 when the frozen grid is not the typed book's chapters", async () => {
@@ -709,7 +709,7 @@ describe("Bible picker", () => {
       await press("Enter")
       release()
       await settle()
-      expect(field().value).toBe("Genesis 1")
+      expect(field().value).toBe("Genesis 1:")
     })
 
     it("opens nothing when the new Bible lacks the book under the cursor", async () => {
@@ -1198,7 +1198,7 @@ describe("Bible picker", () => {
     expect(field().value).toBe("John ")
     expect(useScheduleStore.getState().items).toHaveLength(0)
     await press("Enter")
-    expect(field().value).toBe("John 1")
+    expect(field().value).toBe("John 1:")
   })
 
   it("goes back to the last chapter from one past the end of the book", async () => {
@@ -1210,7 +1210,7 @@ describe("Bible picker", () => {
       "John 21",
     )
     await press("Enter")
-    expect(field().value).toBe("John 21")
+    expect(field().value).toBe("John 21:")
   })
 
   it("moves two translations on for two quick arrow presses", async () => {

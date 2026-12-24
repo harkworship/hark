@@ -9,6 +9,7 @@ import {
   rangeLabel,
   readReference,
   referenceText,
+  typedOn,
   verseTextQuery,
   versesBetween,
 } from "./bible-reference"
@@ -311,9 +312,22 @@ describe("labels", () => {
   const john = BOOKS[3]!
   it("writes the field text for each step", () => {
     expect(referenceText(BOOKS[1]!)).toBe("1 Samuel ")
-    expect(referenceText(john, 3)).toBe("John 3")
+    expect(referenceText(john, 3)).toBe("John 3:")
     expect(referenceText(john, 3, 16)).toBe("John 3:16")
     expect(referenceText(john, 3, 18, 16)).toBe("John 3:16-18")
+  })
+
+  it("waits for the letter that tells 1 Timothy from verses 1 to 3", () => {
+    const books = [...BOOKS, book(54, "I Timothy", "1Tim", 6)]
+    const type = (keys: string) =>
+      [...keys].reduce((was, key) => typedOn(was, was + key, books), "John 3:")
+    expect(type("1 t")).toBe("John 3:1 t")
+    expect(type("1 to 3")).toBe("John 3:1 to 3")
+    expect(type("1 through 3")).toBe("John 3:1 through 3")
+    expect(type("1 ti")).toBe("1 ti")
+    expect(type("1 tim 2:5")).toBe("1 tim 2:5")
+    // A half verse is no book.
+    expect(type("1b")).toBe("John 3:1b")
   })
 
   it("names a pick and a range", () => {

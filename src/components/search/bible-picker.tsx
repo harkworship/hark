@@ -12,7 +12,7 @@ import { island } from "@/engine/island"
 import { MOD } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 import { booksOf, retryBooks, retryChapter } from "@/search/data"
-import { type PickerStep } from "@/lib/bible-reference"
+import { typedOn, type PickerStep } from "@/lib/bible-reference"
 import { search, useSearch } from "@/search/store"
 import { askForBible, useBibleStore } from "@/stores/bible-store"
 import { focusTheField } from "./focus-field"
@@ -140,7 +140,10 @@ function PickerBody() {
             spellCheck={false}
             onFocus={(e) => e.currentTarget.select()}
             onChange={(e) => {
-              search.setReference(e.target.value)
+              const { value, selectionStart } = e.target
+              // A change further back is an edit, not the next words.
+              const atEnd = selectionStart === value.length
+              search.setReference(atEnd ? typedOn(reference, value, p.books) : value)
               // Typed text sets both ends of the pick. Shift moves the last one again.
               p.setEnd({ key: "", n: 0 })
             }}
