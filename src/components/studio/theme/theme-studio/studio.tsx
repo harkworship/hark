@@ -29,7 +29,9 @@ import {
 } from "../../theme-kind"
 import { answerLeave } from "../../theme-session"
 import { useBroadcastStore } from "@/stores"
-import { isEditingOnScreen } from "@/stores/broadcast-store"
+import { isEditingOnScreen, isThemeOnScreen } from "@/stores/broadcast-store"
+import { useReachesRoom } from "@/stores/reaches-room"
+import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { useCallback } from "react"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { Dialog as DialogPrimitive } from "radix-ui"
@@ -125,13 +127,18 @@ function DeleteConfirm() {
   const inUse = useBroadcastStore(
     (s) => !!id && (s.scriptureThemeId === id || s.songThemeId === id),
   )
+  const onScreen = useBroadcastStore((s) => isThemeOnScreen(s, id))
+  const roomSeesIt = useReachesRoom() && onScreen
+  const next = BUILTIN_THEMES[0]!.name
   return (
     <DeleteConfirmDialog
       name={theme?.name ?? null}
       body={
-        inUse
-          ? "It is a default now, so the first built-in theme takes its place. This can't be undone."
-          : "This can't be undone."
+        roomSeesIt
+          ? `The room sees this theme now and will change to ${next} at once. This can't be undone.`
+          : inUse
+            ? `It is a default now, so ${next} takes its place. This can't be undone.`
+            : "This can't be undone."
       }
       onKeep={() => themeUi.set({ deleting: null })}
       onDelete={() => theme && deleteTheme(theme.id)}

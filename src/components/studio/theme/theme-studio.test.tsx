@@ -2654,7 +2654,8 @@ describe("Theme Studio", () => {
       menu("Sunday night")
       click(get("menuitem", "Delete theme"))
       const ask = get("alertdialog", /Delete Sunday night/)
-      expect(ask.textContent).toContain("first built-in theme takes its place")
+      expect(ask.textContent).toContain("Classic Dark takes its place")
+      expect(ask.textContent).not.toContain("room")
       click(get("button", "Keep it"))
       expect(bs().themes.some((t) => t.id === "own-1")).toBe(true)
 
@@ -2667,6 +2668,57 @@ describe("Theme Studio", () => {
       // The studio stays on the theme it had open.
       expect(d().id).toBe(BUILTIN_THEMES[0].id)
       expect(all("alertdialog", /./)).toHaveLength(0)
+    })
+
+    describe("deleting a theme that words on screen may be in", () => {
+      const question = () => {
+        menu("Sunday night")
+        click(get("menuitem", "Delete theme"))
+        return get("alertdialog", /Delete Sunday night/).textContent
+      }
+      const roomChanges = "The room sees this theme now and will change to Classic Dark at once."
+      beforeEach(() => {
+        act(() => {
+          useOutputStore.setState({ outputOpen: true })
+          useBroadcastStore.setState({ songThemeId: "own-1" })
+          bs().setProgram(
+            { reference: "Hymn 108", segments: [{ text: "O happy day" }] },
+            null,
+            null,
+            "song",
+          )
+        })
+      })
+
+      it("says the room changes, and to which theme", () => {
+        expect(question()).toContain(roomChanges)
+      })
+
+      it("says so for a countdown too, which is drawn in the theme", () => {
+        act(() => {
+          bs().clearProgram()
+          useBroadcastStore.setState({
+            scriptureThemeId: "own-1",
+            programCountdown: { label: "x", endsAtEpochMs: Date.now() + 1000 } as never,
+          })
+        })
+        expect(question()).toContain(roomChanges)
+        act(() => useBroadcastStore.setState({ programCountdown: null }))
+      })
+
+      it.each([
+        [
+          "a verse in another theme is up",
+          () => useBroadcastStore.setState({ programKind: "scripture" }),
+        ],
+        ["nothing is up", () => bs().clearProgram()],
+        ["the room screen is off", () => useOutputStore.setState({ outputOpen: false })],
+      ])("doesn't say so while %s", (_when, change) => {
+        act(() => void change())
+        const words = question()
+        expect(words).not.toContain("room")
+        expect(words).toContain("Classic Dark takes its place")
+      })
     })
 
     it("makes a new theme from the look on show", () => {

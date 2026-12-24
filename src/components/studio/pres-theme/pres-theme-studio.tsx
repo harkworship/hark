@@ -9,6 +9,7 @@ import { Dialog as DialogPrimitive } from "radix-ui"
 import { ImageIcon, LayersIcon, PaletteIcon, ShapesIcon, TypeIcon, UploadIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { DialogNotices, FLOATING_NOTICES } from "@/components/shell/notices"
+import { BUILTIN_PRESENTATION_THEMES } from "@/lib/builtin-presentation-themes"
 import { useBroadcastStore } from "@/stores"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { StudioRail, StudioTopBar, type RailTab } from "../shell"
@@ -136,7 +137,7 @@ function DeleteConfirm() {
       name={theme?.name ?? null}
       body={
         isDefault
-          ? "It is the default now, so the first built-in theme takes its place. This can't be undone."
+          ? `It is the default now, so ${BUILTIN_PRESENTATION_THEMES[0]!.name} takes its place. This can't be undone.`
           : "This can't be undone."
       }
       onKeep={() => presThemeUi.set({ deleting: null })}

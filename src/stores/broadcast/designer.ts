@@ -1,15 +1,20 @@
 /** The theme designer and its draft. */
 import { copyThemeName } from "@/lib/summary-theme"
-import { editsGoLive } from "./output"
+import { editsGoLive, programThemeId } from "./output"
 import { feedCarries } from "./on-air"
 import type { BroadcastState, Part, DesignerState } from "./state"
 
 /**
- * True while unsaved edits to a theme show on the room screen as they are made.
- * Only words and a countdown are drawn in a theme. A clip or a slide is not.
+ * True while the room screen draws something in this theme. Only words and a
+ * countdown are drawn in a theme. A clip or a slide is not.
  */
+export function isThemeOnScreen(s: BroadcastState, id: string | null): boolean {
+  return id === programThemeId(s) && (feedCarries(s) || s.programCountdown !== null)
+}
+
+/** True while unsaved edits to a theme show on the room screen as they are made. */
 export function isEditingOnScreen(s: BroadcastState): boolean {
-  return editsGoLive(s) && (feedCarries(s) || s.programCountdown !== null)
+  return editsGoLive(s) && isThemeOnScreen(s, s.editingThemeId)
 }
 
 /**

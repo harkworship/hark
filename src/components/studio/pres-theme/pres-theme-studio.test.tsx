@@ -794,6 +794,9 @@ describe("Presentation theme Studio", () => {
       act(() => ps().setDefaultPresentationTheme(mine.id))
       click(get("button", "Themes"))
       click(get("button", `Delete ${mine.name}`))
+      expect(get("alertdialog", /^Delete /).textContent).toContain(
+        `${BUILTIN.name} takes its place`,
+      )
       click(get("button", "Delete theme"))
       expect(ps().defaultPresentationThemeId).toBe(BUILTIN.id)
     })

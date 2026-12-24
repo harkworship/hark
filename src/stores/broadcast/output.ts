@@ -24,8 +24,12 @@ export function pickThemeForKind(
 export function editsGoLive(
   s: ThemesInUse & Pick<BroadcastState, "draftTheme" | "editingThemeId">,
 ) {
-  if (!s.draftTheme) return false
-  return s.editingThemeId === (s.programKind === "song" ? s.songThemeId : s.scriptureThemeId)
+  return !!s.draftTheme && s.editingThemeId === programThemeId(s)
+}
+
+/** The theme On screen uses. */
+export function programThemeId(s: Omit<ThemesInUse, "themes">): string {
+  return s.programKind === "song" ? s.songThemeId : s.scriptureThemeId
 }
 
 type ThemesInUse = Pick<
