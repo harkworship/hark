@@ -8,7 +8,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (p: string) => p,
 }))
 
-import type { Slide } from "@/types/presentation"
+import type { ImageElement, Slide } from "@/types/presentation"
 import { ScaledSlideView, type SlideLayer } from "./slide-view"
 
 declare global {
@@ -53,6 +53,24 @@ function slide(size: { w: number; h: number }, fromPowerPoint: boolean): Slide {
     elements: [],
     size,
     ...(fromPowerPoint && { origin: { sldId: 256, hash: "h" } }),
+  }
+}
+
+/** A picture laid over the slide, as decks saved out as pictures have. */
+function picture(box: Partial<ImageElement>): ImageElement {
+  return {
+    id: "p",
+    type: "image",
+    src: "deck-media/a.png",
+    fit: "cover",
+    x: 0,
+    y: 0,
+    w: 1920,
+    h: 1080,
+    rotation: 0,
+    opacity: 1,
+    zIndex: 1,
+    ...box,
   }
 }
 
@@ -103,5 +121,27 @@ describe("ScaledSlideView bars", () => {
     const outer = draw(slide({ w: 1920, h: 1080 }, true), "background")
     expect(outer.className).not.toContain("bg-black")
     expect(white(outer)).toBe("rgb(255, 255, 255)")
+  })
+
+  // The white behind the picture is never seen in PowerPoint, so on a 16:10
+  // projector it mustn't light up above and below the slide.
+  it.each(["background", "all"] as const)(
+    "puts a 16:9 PowerPoint slide that is one whole picture in black bars on the %s layer",
+    (layer) => {
+      const s = { ...slide({ w: 1920, h: 1080 }, true), elements: [picture({ x: 2, w: 1917 })] }
+      expect(draw(s, layer).className).toContain("bg-black")
+    },
+  )
+
+  it.each<[string, boolean, Partial<ImageElement>]>([
+    ["made in Hark", false, {}],
+    ["whose picture leaves an edge free", true, { w: 1800 }],
+    ["whose picture stops above the bottom", true, { h: 900 }],
+    ["whose picture is see-through", true, { opacity: 0.5 }],
+    ["whose picture is turned", true, { rotation: 10 }],
+    ["whose picture is hidden", true, { hidden: true }],
+  ])("keeps filling the screen for a 16:9 slide %s", (_, fromPowerPoint, box) => {
+    const s = { ...slide({ w: 1920, h: 1080 }, fromPowerPoint), elements: [picture(box)] }
+    expect(draw(s, "background").className).not.toContain("bg-black")
   })
 })

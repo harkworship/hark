@@ -202,12 +202,27 @@ export const SlideView = memo(function SlideView({
   )
 })
 
+/** Whether a picture or video covers the slide from edge to edge, give or take 1%. */
+function hidesBackground(el: SlideElement, slideW: number, slideH: number): boolean {
+  return (
+    (el.type === "image" || el.type === "video") &&
+    !el.hidden &&
+    el.opacity === 1 &&
+    el.rotation === 0 &&
+    el.x <= slideW * 0.01 &&
+    el.y <= slideH * 0.01 &&
+    el.x + el.w >= slideW * 0.99 &&
+    el.y + el.h >= slideH * 0.99
+  )
+}
+
 /**
  * Fits a `SlideView` into its container at the slide's authored size, centred.
  * Backgrounds fill the container so solid, gradient and cover backdrops reach
  * every edge of a square or 4:3 projector while slide elements stay uncropped.
- * A PowerPoint slide that isn't 16:9 sits in black bars instead, as it does in
- * PowerPoint's slide show, so nothing past its edge reaches the screen.
+ * A PowerPoint slide that isn't 16:9, or that is one picture from edge to edge,
+ * sits in black bars instead, as it does in PowerPoint's slide show, so nothing
+ * past its edge reaches the screen.
  */
 export const ScaledSlideView = memo(function ScaledSlideView({
   slide,
@@ -232,7 +247,10 @@ export const ScaledSlideView = memo(function ScaledSlideView({
   const [scale, setScale] = useState(0)
   const slideW = slide.size?.w ?? SLIDE_W
   const slideH = slide.size?.h ?? SLIDE_H
-  const barred = !!slide.origin && Math.abs(slideW / slideH - SLIDE_W / SLIDE_H) > 0.01
+  const barred =
+    !!slide.origin &&
+    (Math.abs(slideW / slideH - SLIDE_W / SLIDE_H) > 0.01 ||
+      slide.elements.some((el) => hidesBackground(el, slideW, slideH)))
 
   // Start measuring as the slide mounts, so its words aren't held back behind other effects.
   useLayoutEffect(() => {
