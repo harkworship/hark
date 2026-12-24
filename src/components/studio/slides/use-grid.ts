@@ -56,7 +56,7 @@ export function useGridPicks(slides: Slide[], cols: number) {
     const picked = stillIn(slides, studioUi.get().slideSel)
     setFocusId(id)
     if (e.shiftKey) {
-      setSel(rangeTo(anchor, slides, id, id))
+      setSel(rangeTo(anchor, slides, picked[0] ?? ps().activeSlideId ?? id, id))
     } else if (e.ctrlKey || e.metaKey) {
       setSel(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id])
       anchor.current = id
@@ -139,6 +139,7 @@ export function useGridPicks(slides: Slide[], cols: number) {
         return
       case "escape":
         setSel([id])
+        anchor.current = id
         return
     }
   }

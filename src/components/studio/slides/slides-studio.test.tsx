@@ -1634,6 +1634,32 @@ describe("SlidesStudio", () => {
       },
     )
 
+    it("picks from the slide already picked when the first click has Shift", () => {
+      const ids = order()
+      ps().setActiveSlide(ids[2]!)
+      openGrid()
+      click(get("option", /^Slide 2,/), { shiftKey: true })
+      expect(studioUi.get().slideSel).toEqual([ids[1], ids[2]])
+    })
+
+    it("picks from the slide Esc left picked", () => {
+      const ids = order()
+      const first = openGrid()
+      click(first)
+      key(first, "ArrowRight", { shiftKey: true })
+      const second = get("option", /^Slide 2,/)
+      key(second, "Escape")
+      expect(studioUi.get().slideSel).toEqual([ids[1]])
+      key(second, "ArrowRight", { shiftKey: true })
+      expect(studioUi.get().slideSel).toEqual([ids[1], ids[2]])
+    })
+
+    it("closes the side panel, which has nothing to set in the grid", () => {
+      act(() => studioUi.set({ panel: "adjust" }))
+      openGrid()
+      expect(studioUi.get().panel).toBeNull()
+    })
+
     it("says a deck keeps one slide when Del would take them all", () => {
       act(() => island.reset())
       const ids = order()

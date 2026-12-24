@@ -108,7 +108,7 @@ export const SlideMenuButton = memo(function SlideMenuButton({
           type="button"
           aria-label="Slide options"
           className={cn(
-            "flex size-7 items-center justify-center rounded-full bg-ink/85 text-text outline-none hover:bg-control focus-visible:shadow-focus data-[state=open]:bg-chalk data-[state=open]:text-ink",
+            "relative flex size-7 items-center justify-center rounded-full bg-ink/85 text-text outline-none after:absolute after:-inset-1 hover:bg-control focus-visible:shadow-focus data-[state=open]:bg-chalk data-[state=open]:text-ink",
             className,
           )}
         >
@@ -466,7 +466,8 @@ export function PageStrip() {
         variant="secondary"
         size="sm"
         onClick={() => {
-          studioUi.set({ view: "grid" })
+          // A side panel has nothing to set in the grid.
+          studioUi.set({ view: "grid", panel: null })
           refocusIfLost()
         }}
       >

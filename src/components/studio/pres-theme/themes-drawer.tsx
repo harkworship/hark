@@ -109,7 +109,7 @@ function Tile({
           disabled={isDefault}
           title="Use for new presentations"
           onClick={() => usePresentationStore.getState().setDefaultPresentationTheme(theme.id)}
-          className="grid size-7 place-items-center rounded-full text-text-2 outline-none hover:bg-control-hover focus-visible:shadow-focus disabled:text-text"
+          className="relative grid size-7 place-items-center rounded-full text-text-2 outline-none after:absolute after:-inset-x-px after:-inset-y-1 hover:bg-control-hover focus-visible:shadow-focus disabled:text-text"
         >
           <StarIcon className={cn("size-4", isDefault && "fill-current")} aria-hidden />
         </button>
@@ -123,7 +123,7 @@ function Tile({
               onClick={() => presThemeUi.set({ deleting: theme.id })}
               variant="ghost"
               size="icon"
-              className="size-7 text-text-2"
+              className="relative size-7 text-text-2 after:absolute after:-inset-x-px after:-inset-y-1"
             >
               <Trash2Icon className="size-4" aria-hidden />
             </Button>
