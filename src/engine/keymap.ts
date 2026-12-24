@@ -81,13 +81,13 @@ function onKeyDown(e: KeyboardEvent): void {
   // A focused widget (a menu trigger, say) already acted on this key.
   if (e.defaultPrevented) return
   const el = e.target instanceof Element ? e.target : null
+  const action = actionFor(e)
   if (document.querySelector(MODAL_OPEN)) {
     // Words typed at a window can close it with their first Space, on the
     // button that has the keys. The rest of them then reach the page.
-    if (!isField(el)) isTyping(e, false)
+    if (!isField(el)) isTyping(e, action !== null)
     return
   }
-  const action = actionFor(e)
   // The finder, the Bible and the Library open from a text field too, when
   // their key has ⌘ or Ctrl in it. An open dialog keeps its own keys.
   if (
