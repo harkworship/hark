@@ -110,8 +110,26 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(commands::live_output::on_window_event)
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|_, event| {
+            // The plugins heard of it first, so every file is saved (see saved_files.rs).
+            if matches!(event, tauri::RunEvent::Exit) {
+                end_now();
+            }
+        });
+}
+
+/// End the process where it stands. A plain exit first takes down what C++ keeps for its
+/// threads, and Whisper, still at work on what was last said, then crashed Hark on its way
+/// out. Windows ends the threads first, so there a plain exit will do.
+fn end_now() {
+    log::logger().flush();
+    #[cfg(unix)]
+    // SAFETY: `_exit` takes any code, and runs nothing else of this process.
+    unsafe {
+        libc::_exit(0)
+    }
 }
 
 /// What the commands keep from one call to the next.
