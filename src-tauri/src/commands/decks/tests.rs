@@ -64,7 +64,7 @@ fn one_bad_deck_holds_back_no_other() {
     assert_ne!(failed[0]["error"], "");
 
     std::fs::write(hark.folder.join("decks").join("b").join("deck.json"), "{\"id\":").unwrap();
-    assert_eq!(open(&hark), json!({ "decks": ["c"], "skipped": ["b"], "moved": 0 }));
+    assert_eq!(open(&hark), json!({ "decks": ["c"], "skipped": [{ "id": "b", "title": "b" }], "moved": 0 }));
 }
 
 /// Hark kept every deck in one file once. It is read one time and set aside, never deleted.

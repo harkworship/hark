@@ -203,12 +203,11 @@ pub fn load_all(root: &Path) -> Result<Loaded> {
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok().map(|v| (text, v)))
             .and_then(|(text, v)| entry_of(&v).filter(|e| e.id == name).map(|e| (text, e)));
-        match parsed {
-            Some((text, entry)) => found.push((text, entry)),
-            None => {
-                let title = known.iter().find(|e| e.id == name).map(|e| e.title.clone());
-                loaded.skipped.push(Skipped { id: name, title });
-            }
+        if let Some(deck) = parsed {
+            found.push(deck);
+        } else {
+            let title = known.iter().find(|e| e.id == name).map(|e| e.title.clone());
+            loaded.skipped.push(Skipped { id: name, title });
         }
     }
     let (texts, entries): (Vec<_>, Vec<_>) = found.into_iter().unzip();

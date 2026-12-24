@@ -125,7 +125,7 @@ pub fn unused_media(root: &Path, extra_dirs: &[PathBuf], shown: &[String], paths
 /// when it was closed.
 fn is_stored_name(name: &str) -> bool {
     let b = name.as_bytes();
-    name.starts_with(INCOMING) && name.ends_with(".tmp")
+    name.starts_with(INCOMING) && Path::new(name).extension().is_some_and(|e| e == "tmp")
         || b.len() > 17 && b[..16].iter().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(c)) && b[16] == b'.'
 }
 
