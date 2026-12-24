@@ -1,5 +1,7 @@
 //! Text helpers for scripture quoted without a reference.
 
+use crate::direct::automaton::BookMatcher;
+
 /// Verbs that introduce a quote: "the Bible says", "Jesus said", "it is written".
 const SPEECH_VERBS: &[&str] = &[
     "say", "says", "said", "saith", "saying", "tell", "tells", "told", "telling", "write",
@@ -31,11 +33,33 @@ pub fn quote_body(text: &str) -> &str {
 }
 
 /// What to search for a quote: [`quote_body`], or `None` when it keeps fewer
-/// than two significant words. A lone number like "43." matches verses by
-/// accident, and so does the "amen." left of "If you have your Bible, say amen."
+/// than two significant words or only opens a book. A lone number like "43."
+/// matches verses by accident, and so does the "amen." left of "If you have
+/// your Bible, say amen."
 pub fn search_text(text: &str) -> Option<&str> {
     let body = quote_body(text);
-    (hark_bible::significant_word_count(body) >= 2).then_some(body)
+    (hark_bible::significant_word_count(body) >= 2 && !only_opens_a_book(body)).then_some(body)
+}
+
+/// Words that send the room to a book of the Bible and quote nothing from it.
+const OPENING_WORDS: &[&str] = &[
+    "open", "opening", "turn", "turning", "go", "going", "read", "reading", "look", "looking",
+    "find", "take", "bible", "bibles", "scripture", "scriptures", "book", "letter", "epistle",
+    "gospel", "chapter", "let", "please", "together", "today", "morning", "evening", "tonight",
+];
+
+/// Whether the text names a book and says nothing else, as in "Open your
+/// Bibles to the Book of Romans". The KJV ends that letter "Written to the
+/// Romans from Corinthus", so the name alone would find its last verse.
+fn only_opens_a_book(text: &str) -> bool {
+    let books = BookMatcher::shared().find_books(text);
+    !books.is_empty()
+        && !word_spans(text).any(|(at, word)| {
+            let named = books.iter().any(|b| at < b.end && b.start < at + word.len());
+            !named
+                && hark_bible::significant_word_count(word) > 0
+                && !OPENING_WORDS.contains(&bare(word).as_str())
+        })
 }
 
 fn drop_cue(text: &str) -> &str {
@@ -443,6 +467,34 @@ mod tests {
         assert_eq!(search_text("43."), None);
         assert_eq!(search_text("The Bible says, Jesus wept."), Some("Jesus wept."));
         assert_eq!(search_text("Jesus said, love one another."), Some("love one another."));
+    }
+
+    #[test]
+    fn search_text_skips_a_sentence_that_only_opens_a_book() {
+        // The KJV's last verse of Romans ends "Written to the Romans from Corinthus", so the
+        // book's name alone found that verse.
+        for call in [
+            "Open your Bibles to the Book of Romans.",
+            "Turn with me to the letter to the Philippians.",
+            "Let us go to the book of First Corinthians this morning.",
+            "Please open your Bible with me to the gospel of John.",
+            "And we read from the book of Obadiah today.",
+        ] {
+            assert_eq!(search_text(call), None, "{call}");
+        }
+    }
+
+    #[test]
+    fn search_text_keeps_a_quote_that_names_a_book() {
+        for quote in [
+            "Romans tells us all have sinned and come short of the glory of God.",
+            "In the book of Romans, there is therefore now no condemnation.",
+            "After this opened Job his mouth, and cursed his day.",
+            "Open thou mine eyes, that I may behold wondrous things out of thy law.",
+            "This book of the law shall not depart out of thy mouth.",
+        ] {
+            assert!(search_text(quote).is_some(), "{quote}");
+        }
     }
 
     #[test]
