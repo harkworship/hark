@@ -221,9 +221,11 @@ function onKeyUp(e: KeyboardEvent): void {
  * WebKit looks for where Shift+Tab goes from the spot last clicked. When that
  * was the words or the icon inside a control, it finds the same control again,
  * however often it's pressed. Focus put back on the control makes it look from
- * there.
+ * there. It runs before the control hears the key: a radio notes there that
+ * Shift+Tab is leaving its group, and losing focus after that would undo it.
  */
-function lookFromControl(): void {
+function lookFromControl(e: KeyboardEvent): void {
+  if (!isTab(e) || !e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return
   const el = document.activeElement
   if (!(el instanceof HTMLElement) || el === document.body || !el.firstElementChild) return
   if (focusHoldsKeys()) return
@@ -240,7 +242,6 @@ export function noteKey(e: KeyboardEvent): Element | null {
   const last = keyPressed
   keyPressed = null
   if (isTab(e) && !e.altKey && !e.ctrlKey && !e.metaKey) {
-    if (e.shiftKey && !e.defaultPrevented) lookFromControl()
     tabPending = true
   }
   return last
@@ -316,6 +317,7 @@ export function watchKeyFocus(): () => void {
   window.addEventListener("focusin", onFocusIn, true)
   window.addEventListener("blur", onWindowBlur)
   window.addEventListener("keyup", onKeyUp)
+  window.addEventListener("keydown", lookFromControl, true)
   return () => {
     tabbedTo = null
     tabPending = false
@@ -331,5 +333,6 @@ export function watchKeyFocus(): () => void {
     window.removeEventListener("focusin", onFocusIn, true)
     window.removeEventListener("blur", onWindowBlur)
     window.removeEventListener("keyup", onKeyUp)
+    window.removeEventListener("keydown", lookFromControl, true)
   }
 }

@@ -12,6 +12,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { invoke } from "@tauri-apps/api/core"
 import { PreviewPanel } from "@/components/panels/preview-panel"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { bibleActions } from "@/search/bible"
 import { desks } from "@/desks/store"
 import { library } from "@/search/library"
@@ -129,6 +130,28 @@ describe("operator keys", () => {
     put.mockClear()
     press(b, back)
     expect(put).not.toHaveBeenCalled()
+  })
+
+  it("lets Shift+Tab leave a clicked radio", () => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    const root = createRoot(document.body.appendChild(document.createElement("div")))
+    act(() =>
+      root.render(
+        <RadioGroup value="auto">
+          <RadioGroupItem value="auto" />
+          <RadioGroupItem value="cpu" />
+        </RadioGroup>,
+      ),
+    )
+    const chosen = document.querySelector<HTMLElement>('[role="radio"]')!
+    chosen.firstElementChild!.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    act(() => chosen.focus())
+    act(() => void press(chosen, { key: "Tab", code: "Tab", shiftKey: true }))
+
+    // The group is out of the way, or Shift+Tab lands on it and it picks the radio again.
+    expect(document.activeElement).toBe(chosen)
+    expect(document.querySelector<HTMLElement>('[role="radiogroup"]')!.tabIndex).toBe(-1)
+    act(() => root.unmount())
   })
 
   it("takes on Space after a click left focus on a button, until Tab moves it there", () => {

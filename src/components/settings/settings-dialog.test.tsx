@@ -348,6 +348,14 @@ describe("SettingsDialog", () => {
     expect(dialog().textContent).not.toContain("Key connected")
   })
 
+  it("keeps Add a key out of the speech choices, where Shift+Tab would stick", () => {
+    act(() => useSettingsStore.setState({ deepgramApiKey: null }))
+    open("speech")
+    expect(button("Add a key").closest('[role="radiogroup"]')).toBeNull()
+    act(() => button("Add a key").click())
+    expect(dialog().querySelector('[data-key-service="deepgram"]')).not.toBeNull()
+  })
+
   it("switches the Bible in use", async () => {
     open("bible")
     await act(async () => button("Use WEB").click())
