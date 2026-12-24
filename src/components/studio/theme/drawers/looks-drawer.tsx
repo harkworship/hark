@@ -39,12 +39,14 @@ const tileVerse = (s: ReturnType<typeof themeUi.get>) =>
 function LookTile({
   look,
   on,
-  trying,
+  picked,
   menu,
 }: {
   look: Look
+  /** The look in use, which has the tick. */
   on: boolean
-  trying: boolean
+  /** The look on the stage, which has the ring: the one being tried, or else the one in use. */
+  picked: boolean
   /** A menu button beside the name, for your own themes. */
   menu?: ReactNode
 }) {
@@ -56,14 +58,13 @@ function LookTile({
     () => (song ? { theme: lookChorusTileTheme(look.source), verse: TILE_CHORUS } : undefined),
     [song, look],
   )
-  const picked = on || trying
   // A button sizes to its content unless told otherwise. Inside the box with
   // the menu it would grow to the whole name, so it fills its column instead.
   const tile = (
     <button
       type="button"
       aria-pressed={picked}
-      aria-label={`${look.name}, ${look.feel}`}
+      aria-label={`${look.name}, ${look.feel}${on && !picked ? ", in use" : ""}`}
       onClick={() => {
         if (on && !themeUi.get().trial) return
         tryLook(look)
@@ -84,7 +85,7 @@ function LookTile({
         >
           <ThemeThumb theme={theme} verse={song ? TILE_ONE : verse} over={chorus} width={136} />
         </span>
-        {picked && (
+        {on && (
           <span
             data-testid="look-check"
             className={cn(
@@ -190,6 +191,7 @@ export function LooksDrawer() {
   const own = useMemo(() => ownLooks(themes, editingId), [themes, editingId])
   const all = useMemo(() => [...own, ...stock], [own, stock])
   const current = useCurrentLook(all, song)
+  const stage = trialId ?? current
   const q = query.trim().toLowerCase()
   const keep = (l: Look) =>
     (!q || `${l.name} ${l.feel}`.toLowerCase().includes(q)) &&
@@ -237,7 +239,7 @@ export function LooksDrawer() {
                 key={l.id}
                 look={l}
                 on={l.id === current}
-                trying={l.id === trialId}
+                picked={l.id === stage}
                 menu={<OwnThemeMenu look={l} />}
               />
             ))}
@@ -254,7 +256,7 @@ export function LooksDrawer() {
         <Section title={song ? "Song looks" : "All looks"}>
           <div className="grid grid-cols-2 gap-x-3 gap-y-4">
             {theirs.map((l) => (
-              <LookTile key={l.id} look={l} on={l.id === current} trying={l.id === trialId} />
+              <LookTile key={l.id} look={l} on={l.id === current} picked={l.id === stage} />
             ))}
           </div>
         </Section>

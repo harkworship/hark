@@ -1380,7 +1380,7 @@ describe("Song theme studio looks drawer", () => {
     }
   })
 
-  it("marks the picked look with a ring and one check badge", async () => {
+  it("rings the look being tried, and gives the one in use one check badge", async () => {
     open()
     await settle()
     expect(
@@ -1391,8 +1391,10 @@ describe("Song theme studio looks drawer", () => {
     click(lookTile("Paper"))
     const picked = lookTile("Paper")
     expect(picked.getAttribute("aria-pressed")).toBe("true")
-    expect(picked.querySelector("[data-testid=look-check]")).not.toBeNull()
     expect(picked.querySelector(".ring-chalk")).not.toBeNull()
+    expect(picked.querySelector("[data-testid=look-check]")).toBeNull()
+    click(get("button", "Use this look"))
+    expect(lookTile("Paper").querySelector("[data-testid=look-check]")).not.toBeNull()
     expect(lookTile("Bold").querySelector("[data-testid=look-check]")).toBeNull()
   })
 })

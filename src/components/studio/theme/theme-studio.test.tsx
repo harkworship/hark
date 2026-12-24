@@ -374,6 +374,29 @@ describe("Theme Studio", () => {
       expect(lookTile("Parchment").getAttribute("aria-pressed")).toBe("true")
     })
 
+    it("ticks only the look in use while another is tried, and rings only the one being tried", () => {
+      const tiles = (mark: string) =>
+        all("button", /, /)
+          .filter((b) => b.querySelector(mark))
+          .map((b) => b.getAttribute("aria-label")!.split(",")[0])
+      const ticked = () => tiles("[data-testid=look-check]")
+      const ringed = () => tiles(".ring-chalk")
+      const pressed = () =>
+        all("button", /, /)
+          .filter((b) => b.getAttribute("aria-pressed") === "true")
+          .map((b) => b.getAttribute("aria-label")!.split(",")[0])
+      expect([ticked(), ringed(), pressed()]).toEqual(Array(3).fill(["Classic Dark"]))
+
+      click(lookTile("Parchment"))
+      expect(ticked()).toEqual(["Classic Dark"])
+      expect(lookTile("Classic Dark").getAttribute("aria-label")).toMatch(/, in use$/)
+      expect([ringed(), pressed()]).toEqual(Array(2).fill(["Parchment"]))
+
+      click(get("button", "Use this look"))
+      expect([ticked(), ringed(), pressed()]).toEqual(Array(3).fill(["Parchment"]))
+      expect(lookTile("Parchment").getAttribute("aria-label")).not.toMatch(/in use$/)
+    })
+
     it("Esc goes back from a preview", () => {
       const before = d()
       click(lookTile("Bold sans"))
