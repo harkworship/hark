@@ -267,7 +267,7 @@ export function TranscriptPanel() {
               </div>
             </div>
           )}
-          <div className="flex gap-2 px-3 pt-1 pb-2">
+          <div className="flex flex-wrap gap-2 px-3 pt-1 pb-2">
             <Button
               variant="outline"
               size="sm"
