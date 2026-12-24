@@ -534,6 +534,12 @@ describe("Song theme studio", () => {
       expect(d().song?.ownArea).toBeUndefined()
       expect(pressed().map((b) => b.getAttribute("aria-label"))).toEqual(["Centred"])
       expect(studio().textContent).not.toContain("Hymns use this theme's own text area.")
+
+      // The layout in use, picked again, is no change to undo or save.
+      const [was, steps] = [d(), themeUi.get().past.length]
+      click(get("button", "Centred"))
+      expect(themeUi.get().past).toHaveLength(steps)
+      expect(d()).toBe(was)
     })
   })
 

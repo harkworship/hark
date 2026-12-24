@@ -1,6 +1,7 @@
 /** The theme being edited, and changing it one undo step at a time. */
 import { useBroadcastStore } from "@/stores"
 import type { BroadcastTheme } from "@/types/broadcast"
+import { sameValue } from "@/lib/same-value"
 import { themeUi } from "../studio-ui"
 import type { ColourStep } from "../../colour-picker"
 
@@ -41,8 +42,11 @@ export function edit(recipe: (t: BroadcastTheme) => BroadcastTheme, record = tru
   if (!d) return
   // An edit ends a look on trial, so the canvas never hides the change.
   if (themeUi.get().trial) themeUi.set({ trial: null })
+  const next = recipe(d)
+  // Picking what is already picked is no change to undo or save.
+  if (record && sameValue(next, d)) return
   if (record) step()
-  bs().replaceDraft({ ...recipe(d), updatedAt: Date.now() })
+  bs().replaceDraft({ ...next, updatedAt: Date.now() })
 }
 
 /**
