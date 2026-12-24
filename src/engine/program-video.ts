@@ -1,4 +1,5 @@
 import {
+  comeBack,
   currentMediaRev,
   currentMediaTake,
   mediaTransition,
@@ -232,6 +233,17 @@ function onLoadedMetadata() {
 function place(v: HTMLVideoElement, m: MediaItem): number | null {
   if (v.duration > 0) return Math.min(v.currentTime, m.outPoint ?? Infinity)
   return askedPlace(m) ?? null
+}
+
+/**
+ * Send the room the live clip with the place it has reached, before the room's
+ * page starts again. That page plays the clip from the frame it finds.
+ */
+export async function keepClipPlace(): Promise<void> {
+  if (!video || !media) return
+  const programMedia = comeBack(media, place(video, media), programEnded())
+  useBroadcastStore.setState({ programMedia })
+  await useBroadcastStore.getState().syncProgramToOutput()
 }
 
 /**

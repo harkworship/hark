@@ -6,11 +6,15 @@ import { nextPlaybackToken } from "./program"
 import type { Part, BlankState } from "./state"
 
 /**
- * A held clip, set to start where it was. One with no known place starts from
- * the top. One that had ended comes back paused, since WebKitGTK plays a clip
- * that stands at its end from the top again.
+ * A clip that a player has to load again, set to start where it was. One with no
+ * known place starts from the top. One that had ended comes back paused, since
+ * WebKitGTK plays a clip that stands at its end from the top again.
  */
-function comeBack(media: MediaItem | null, at: number | null, ended: boolean): MediaItem | null {
+export function comeBack(
+  media: MediaItem | null,
+  at: number | null,
+  ended: boolean,
+): MediaItem | null {
   if (media?.kind !== "video") return media
   const over = ended && at !== null
   return {

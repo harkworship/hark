@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { ROOM_ANSWERED } from "@/lib/screens"
 import { useOutputStore } from "@/stores/output-store"
 import { notify } from "./notify"
+import { keepClipPlace } from "./program-video"
 import { on } from "./tauri"
 
 /** How long the room gets to answer a frame. It answers after a second, and a busy computer is late. */
@@ -49,23 +50,36 @@ function sayStopped() {
     id: "room-stopped",
     detail:
       "It may still show what was there before. Restart it, and what's on screen comes back after a moment of black.",
-    action: { label: "Restart it", run: () => void restartRoom().then((ok) => ok || sayStopped()) },
+    action: { label: "Restart it", run: () => void pressRestart() },
   })
 }
+
+async function pressRestart() {
+  if (!(await restartRoom()) && useOutputStore.getState().outputOpen) sayStopped()
+}
+
+/** The restart under way. The room screen can be turned off and on again before it ends. */
+let restarting: Promise<boolean> | null = null
 
 /**
  * Start the room's page again. It gets what is on screen from the backend as
  * it loads. True once it has that up.
  */
-export async function restartRoom(): Promise<boolean> {
-  back?.(false)
+export function restartRoom(): Promise<boolean> {
+  restarting ??= restart().finally(() => (restarting = null))
+  return restarting
+}
+
+async function restart(): Promise<boolean> {
   const busy = notify.busy("Restarting the room screen", { id: "room-stopped" })
   const answer = new Promise<boolean>((resolve) => (back = resolve))
   const timer = setTimeout(() => back?.(false), RESTART_WAIT_MS)
-  invoke("restart_live_output").catch((e: unknown) => {
-    console.error("[room] the room's page could not be started again", e)
-    back?.(false)
-  })
+  keepClipPlace()
+    .then(() => invoke("restart_live_output"))
+    .catch((e: unknown) => {
+      console.error("[room] the room's page could not be started again", e)
+      back?.(false)
+    })
   const ok = await answer
   clearTimeout(timer)
   back = null

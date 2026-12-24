@@ -120,12 +120,36 @@ describe("Restart it", () => {
     expect(said()).toEqual([STOPPED])
   })
 
+  it("says no more about a screen that was turned off meanwhile", async () => {
+    await press()
+    useOutputStore.setState({ outputOpen: false })
+    await pass(RESTART_WAIT_MS)
+    expect(said()).toEqual([])
+  })
+
   it("says so again when it can't be started", async () => {
     vi.mocked(invoke).mockRejectedValue("no such window")
     vi.spyOn(console, "error").mockImplementation(() => {})
     await press()
     expect(said()).toEqual([STOPPED])
   })
+})
+
+it("restarts the page once for everyone who asks while it is on its way", async () => {
+  const pressed = restartRoom()
+  await pass(100)
+  const shown = restartRoom()
+  await pass(0)
+  expect(invoke).toHaveBeenCalledTimes(1)
+  answer(9)
+  await expect(Promise.all([pressed, shown])).resolves.toEqual([true, true])
+
+  // The next one starts it again.
+  const next = restartRoom()
+  await pass(0)
+  expect(invoke).toHaveBeenCalledTimes(2)
+  answer(9)
+  await expect(next).resolves.toBe(true)
 })
 
 it("doesn't say the room stopped answering while it is being restarted", async () => {

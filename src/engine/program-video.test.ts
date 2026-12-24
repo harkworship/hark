@@ -11,14 +11,16 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: vi.fn(() => Promise.resolve()),
 }))
 
+import { invoke } from "@tauri-apps/api/core"
 import { currentMediaRev, currentMediaTake, useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
-import { MEDIA_ENDED, MEDIA_STARTED } from "@/lib/screens"
+import { MEDIA_ENDED, MEDIA_STARTED, ROOM_ANSWERED } from "@/lib/screens"
 import { scheduleActions } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { mountProgramVideo, startProgramVideo } from "./program-video"
 import { getProgress, programEnded } from "./program-progress"
 import { island } from "./island"
+import { restartRoom, watchRoomPage } from "./room-page"
 import { startUnhandledWatch } from "./unhandled"
 import { clipsLoaded, setMediaState } from "@/test/media-element"
 import type { MediaItem } from "@/types"
@@ -54,6 +56,15 @@ function outputStarted(id = "v1", take = currentMediaTake(), at = 0, r = rev()) 
 /** The output window says its player played this take of a clip to the end. */
 function outputEnded(id = "v1", take = currentMediaTake(), r = rev()) {
   handlers.get(MEDIA_ENDED)?.({ payload: { id, take, rev: r } })
+}
+
+/** The room's page starts again, and answers with the newest frame. */
+async function roomStartsAgain() {
+  onTestFinished(watchRoomPage())
+  const back = restartRoom()
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("restart_live_output"))
+  handlers.get(ROOM_ANSWERED)?.({ payload: Infinity })
+  await expect(back).resolves.toBe(true)
 }
 
 function playTo(seconds: number, duration = 10) {
@@ -160,6 +171,34 @@ describe("program video", () => {
     toggleBlack()
     toggleBlack()
     expect(useBroadcastStore.getState().programMedia?.seekTime).toBe(5)
+  })
+
+  it("has a room page that starts again go on from where the clip is", async () => {
+    vi.mocked(invoke).mockClear()
+    useBroadcastStore.getState().setProgram(null, clip({ inPoint: 2 }))
+    playTo(7)
+    await roomStartsAgain()
+    const [frame, restart] = vi.mocked(invoke).mock.calls.slice(-2)
+    expect(frame).toMatchObject([
+      "set_live_output",
+      { payload: { media: { seekTime: 7, seekToken: expect.any(Number) as number } } },
+    ])
+    expect(restart).toEqual(["restart_live_output"])
+    expect(useBroadcastStore.getState().programMedia?.paused).toBeFalsy()
+  })
+
+  it("has a room page that starts again keep a clip that had ended on its last picture", async () => {
+    vi.mocked(invoke).mockClear()
+    useBroadcastStore.getState().setProgram(null, clip())
+    playTo(10)
+    el().dispatchEvent(new Event("ended"))
+    await roomStartsAgain()
+    expect(useBroadcastStore.getState().programMedia).toMatchObject({
+      paused: true,
+      ended: true,
+      seekTime: 10,
+    })
+    expect(programEnded()).toBe(true)
   })
 
   it("starts a clip put on screen after Blank from its start", () => {
