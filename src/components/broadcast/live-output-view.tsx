@@ -38,7 +38,7 @@ import { LayeredTransition, BlackFrame } from "@/components/broadcast/transition
 import { verseFrames } from "@/components/broadcast/verse-frames"
 import { useNdiCapture } from "@/hooks/use-ndi-capture"
 import { NDI_OUTPUT_IDS } from "@/lib/ndi-status"
-import { keepMoving, playable, playFrom } from "@/lib/playable"
+import { goTo, keepMoving, playable, playFrom } from "@/lib/playable"
 
 interface LivePayload {
   theme: BroadcastTheme
@@ -390,7 +390,7 @@ function OutputMedia({ media, take, rev = 0 }: { media: MediaItem; take?: number
       // `ended` can stay true until the rewind lands, and syncVideo does not
       // play a player at its end. A clip Blank brings back comes with a seek,
       // which syncVideo makes.
-      if (media.paused) v.currentTime = trimStart(media)
+      if (media.paused) goTo(v, trimStart(media))
       else playFrom(v, trimStart(media))
     }
     const seeked = media.seekToken !== undefined && media.seekToken !== applied.current?.seekToken
@@ -449,7 +449,10 @@ function OutputMedia({ media, take, rev = 0 }: { media: MediaItem; take?: number
       playsInline
       onLoadedMetadata={(e) => startAt(e.currentTarget, media)}
       onTimeUpdate={onTimeUpdate}
-      onPlaying={(e) => report(e.currentTarget, true)}
+      onPlaying={(e) => {
+        report(e.currentTarget, true)
+        keepMoving(e.currentTarget)
+      }}
       onSeeked={(e) => report(e.currentTarget, false)}
       onEnded={(e) => {
         if (!loopFromStart(e.currentTarget, media)) tellEnded(media.id, take, syncedRev.current)

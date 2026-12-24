@@ -36,6 +36,7 @@ import type { Slide } from "@/types"
 import { invoke } from "@tauri-apps/api/core"
 import { emit, listen } from "@tauri-apps/api/event"
 import { ASK_MS, MEDIA_ENDED, MEDIA_STARTED } from "@/lib/screens"
+import { clipsLoaded, setMediaState } from "@/test/media-element"
 import { until } from "@/test/clock"
 import { LiveOutputView } from "./live-output-view"
 import { StageDisplayView } from "./stage-display-view"
@@ -415,6 +416,7 @@ describe("live output media", () => {
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue()
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {})
     vi.mocked(emit).mockClear()
+    clipsLoaded()
   })
 
   it("tells the main window once when a take of a clip starts playing", async () => {
@@ -427,6 +429,63 @@ describe("live output media", () => {
     await pushClip({ ...clip, src: "asset://other.mp4" }, 8)
     playing()
     expect(emit).toHaveBeenLastCalledWith(MEDIA_STARTED, { id: "v1", take: 8, rev: 0, at: 0 })
+  })
+
+  // WebKitGTK stands still for good, while it says it plays, once a seek was set too early.
+  it("makes no seek before the clip has loaded", async () => {
+    clipsLoaded(false)
+    await pushClip({ ...clip, seekToken: 1, seekTime: 6 }, 1)
+    const v = document.querySelector("video")!
+    expect(v.currentTime).toBe(0)
+    // A new take of the same clip, before it has loaded, goes to its start then too.
+    await pushClip({ ...clip, inPoint: 3 }, 2)
+    expect(v.currentTime).toBe(0)
+    clipsLoaded()
+    v.dispatchEvent(new Event("loadedmetadata"))
+    expect(v.currentTime).toBe(3)
+  })
+
+  it("keeps the first picture from the room until the clip is where it was", async () => {
+    await pushClip({ ...clip, seekToken: 1, seekTime: 6 }, 1)
+    const v = document.querySelector("video")!
+    v.dispatchEvent(new Event("loadedmetadata"))
+    expect(v.currentTime).toBe(6)
+    expect(v.style.visibility).toBe("hidden")
+    // The operator turns the volume down while the seek is on its way.
+    await pushClip({ ...clip, seekToken: 1, seekTime: 6, volume: 0.5 }, 1)
+    expect(v.style.visibility).toBe("hidden")
+    v.dispatchEvent(new Event("seeked"))
+    expect(v.style.visibility).toBe("")
+  })
+
+  it("shows a clip that starts at its first picture at once", async () => {
+    await pushClip(clip, 1)
+    const v = document.querySelector("video")!
+    v.style.visibility = "hidden"
+    v.dispatchEvent(new Event("loadedmetadata"))
+    expect(v.style.visibility).toBe("")
+  })
+
+  it("frees a clip that stands still in the room for as long as it plays", async () => {
+    vi.stubGlobal("__HARK_MEDIA__", "http://127.0.0.1:1/t")
+    vi.useFakeTimers()
+    try {
+      await pushClip(clip, 1)
+      const v = document.querySelector("video")!
+      setMediaState(v, { paused: false })
+      playing()
+      const pause = vi.mocked(HTMLMediaElement.prototype.pause)
+      for (let second = 0; second < 20; second++) {
+        v.currentTime++
+        vi.advanceTimersByTime(1000)
+      }
+      expect(pause).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1000)
+      expect(pause).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
   })
 
   it("waits for a seek to land before telling the main window a take started", async () => {

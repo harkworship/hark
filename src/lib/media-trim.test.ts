@@ -148,6 +148,25 @@ describe("syncVideo", () => {
     expect(v.play).toHaveBeenCalledTimes(1)
   })
 
+  it("makes no seek or restart before the clip has loaded", () => {
+    const v = Object.assign(video(), { readyState: 0 })
+    let applied = syncVideo(v, { ...base, inPoint: 5 }, null, false)
+    applied = syncVideo(v, { ...base, inPoint: 5, restartToken: 1 }, applied, false)
+    syncVideo(v, { ...base, restartToken: 1, seekToken: 2, seekTime: 30 }, applied, false)
+    expect(v.currentTime).toBe(12)
+    expect(v.play).toHaveBeenCalled()
+  })
+
+  it("stops a seek to the end just before it, where there is a picture to show", () => {
+    const v = Object.assign(video(), { duration: 20 })
+    const applied = syncVideo(v, base, null, false)
+    syncVideo(v, { ...base, seekToken: 1, seekTime: 20 }, applied, false)
+    expect(v.currentTime).toBeCloseTo(19.95)
+    Object.assign(v, { duration: 0.01 })
+    syncVideo(v, { ...base, seekToken: 2, seekTime: 20 }, applied, false)
+    expect(v.currentTime).toBe(0)
+  })
+
   it("restarts at the in-point and seeks on a new seek token", () => {
     const v = video()
     let applied = syncVideo(v, { ...base, inPoint: 5 }, null, false)
@@ -164,8 +183,14 @@ describe("syncVideo", () => {
 })
 
 describe("a looping player that never starts again", () => {
-  beforeEach(() => void vi.useFakeTimers())
-  afterEach(() => void vi.useRealTimers())
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.stubGlobal("window", { __HARK_MEDIA__: "http://127.0.0.1:41234/tok" })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
 
   /** A player at its end, or playing past its out-point. */
   const player = () => {
@@ -204,6 +229,21 @@ describe("a looping player that never starts again", () => {
     expect(v.pause).toHaveBeenCalledTimes(2)
     plays(v, 5)
     expect(v.pause).toHaveBeenCalledTimes(2)
+  })
+
+  it("is freed again when it stands still long after the loop", () => {
+    const v = player()
+    loopFromStart(el(v), loop)
+    plays(v, 60)
+    expect(v.pause).not.toHaveBeenCalled()
+    stands(2)
+    expect(v.pause).toHaveBeenCalled()
+  })
+
+  it("is not watched where the fault is not", () => {
+    vi.stubGlobal("window", {})
+    const v = player()
+    loopFromStart(el(v), loop)
     expect(vi.getTimerCount()).toBe(0)
   })
 
@@ -225,12 +265,12 @@ describe("a looping player that never starts again", () => {
     expect(v.play).toHaveBeenCalledTimes(1)
   })
 
-  it("is left alone after a few tries", () => {
-    const v = player()
+  it("is left alone once it has ended", () => {
+    const v = Object.assign(player(), { ended: false })
     loopFromStart(el(v), loop)
+    v.ended = true
     stands(60)
-    expect(v.pause.mock.calls.length).toBeGreaterThan(2)
-    expect(v.pause.mock.calls.length).toBeLessThan(10)
+    expect(v.pause).not.toHaveBeenCalled()
     expect(vi.getTimerCount()).toBe(0)
   })
 
@@ -242,7 +282,7 @@ describe("a looping player that never starts again", () => {
     }
     plays(v, 5)
     expect(v.pause).not.toHaveBeenCalled()
-    expect(vi.getTimerCount()).toBe(0)
+    expect(vi.getTimerCount()).toBe(1)
   })
 
   it("stays paused when the operator pauses it, or when it was paused already", () => {

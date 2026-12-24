@@ -31,7 +31,7 @@ import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { startProgramVideo } from "@/engine/program-video"
 import { scheduleActions } from "@/stores/schedule-store"
-import { setMediaState } from "@/test/media-element"
+import { clipsLoaded, setMediaState } from "@/test/media-element"
 import { LiveOutputView } from "./live-output-view"
 import type { MediaItem } from "@/types"
 
@@ -83,6 +83,7 @@ describe("program video and output player together", () => {
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue()
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {})
     vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {})
+    clipsLoaded()
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null)
     sent.length = 0
     // A crossfade mounts the new frame beside the old one at once, where a
@@ -106,6 +107,7 @@ describe("program video and output player together", () => {
     useBroadcastStore.getState().clearProgram()
     useOutputStore.setState({ outputOpen: false })
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
     vi.useRealTimers()
   })
 
@@ -117,7 +119,7 @@ describe("program video and output player together", () => {
 
     await deliver()
     expect(output().currentTime).toBe(8)
-    // A webview that drops a seek set before the clip loaded still lands it.
+    // A seek only counts once the clip has loaded, so it is made again then.
     output().currentTime = 0
     output().dispatchEvent(new Event("loadedmetadata"))
     expect(output().currentTime).toBe(8)
@@ -448,6 +450,7 @@ describe("program video and output player together", () => {
   })
 
   it("frees both players when a loop leaves them standing still", async () => {
+    vi.stubGlobal("__HARK_MEDIA__", "http://127.0.0.1:1/t")
     vi.useFakeTimers()
     useBroadcastStore.getState().setProgram(null, clip({ loop: true }))
     await deliver()

@@ -1,4 +1,4 @@
-import { keepMoving, nativeLoopWorks, playFrom } from "@/lib/playable"
+import { goTo, keepMoving, nativeLoopWorks, placeAt, playFrom } from "@/lib/playable"
 import type { MediaItem } from "@/types"
 
 /**
@@ -43,14 +43,9 @@ export function askedPlace(media: MediaItem): number | undefined {
   return seekToken > restartToken ? media.seekTime : undefined
 }
 
-/**
- * Put a player that has just loaded its clip where the clip is. A webview may
- * drop a seek set before the clip loaded, so it is set again here.
- */
+/** Put a player that has just loaded its clip where the clip is. A seek made before that had to wait. */
 export function startAt(v: HTMLVideoElement, media: MediaItem): void {
-  const place = askedPlace(media)
-  if (place === undefined) seekToStart(v, media)
-  else v.currentTime = place
+  placeAt(v, askedPlace(media) ?? trimStart(media))
 }
 
 /**
@@ -123,10 +118,10 @@ export function syncVideo(
     else if (media.loop) playFrom(v, trimStart(media))
   }
   if (restart) {
-    if (media.paused) v.currentTime = trimStart(media)
+    if (media.paused) goTo(v, trimStart(media))
     else playFrom(v, trimStart(media))
   }
-  if (seek) v.currentTime = media.seekTime ?? 0
+  if (seek) goTo(v, media.seekTime ?? 0)
   if (withVolume && (first || media.volume !== prev.volume)) {
     v.volume = media.volume ?? 1
   }

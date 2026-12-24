@@ -21,7 +21,7 @@ import { MEDIA_ENDED, MEDIA_STARTED, type MediaEnded, type MediaStarted } from "
 import { programEnded, setProgramEnded, setProgress } from "./program-progress"
 import { all, on } from "./tauri"
 import { mediaStyle } from "@/lib/media-frame"
-import { keepMoving, playable } from "@/lib/playable"
+import { goTo, keepMoving, playable } from "@/lib/playable"
 import type { MediaItem } from "@/types"
 import type { TransitionSpec } from "@/types/transition"
 
@@ -129,7 +129,7 @@ function onOutputStarted({ id, take, rev, at }: MediaStarted) {
   if (hold !== null) return release()
   if (rev !== currentMediaRev()) return
   if (!video || !media || Math.abs(video.currentTime - at) <= DRIFT_SECONDS) return
-  video.currentTime = at
+  goTo(video, at)
   if (!media.paused) void video.play().catch(() => {})
 }
 
@@ -333,6 +333,18 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
   } else if (!jumped && !next.loop && atEnd(v, next)) reachEnd()
 }
 
+/**
+ * Show put the clip that is on screen up again. One that had played to its end
+ * plays again from the start, and one still going is left alone. It waits until
+ * the store update that showed it has reached every listener.
+ */
+function playAgain(shown: MediaItem) {
+  queueMicrotask(() => {
+    const { programMedia, setProgramMedia } = useBroadcastStore.getState()
+    if (programMedia === shown) setProgramMedia({ restartToken: 1 })
+  })
+}
+
 /** True when a seek or restart token is new. A fresh copy of the clip drops them, which moves nothing. */
 function moved(token: number | undefined, prev: number | undefined): boolean {
   return token !== undefined && token !== prev
@@ -354,14 +366,21 @@ export function startProgramVideo(): () => void {
   video.addEventListener("loadedmetadata", onLoadedMetadata)
   video.addEventListener("seeking", onSeeking)
   video.addEventListener("ended", onEnded)
+  video.addEventListener("playing", () => video && keepMoving(video))
   holder.appendChild(video)
 
   apply(useBroadcastStore.getState().programMedia)
   const unsubscribe = all([
     useBroadcastStore.subscribe((s, prev) => {
+      const shown = s.programRev !== prev.programRev ? s.programMedia : null
+      if (shown && shown.id === media?.id && shown.src === media.src && programEnded())
+        playAgain(shown)
       if (s.programMedia === prev.programMedia) return
       if (video && media && !s.programMedia && s.preBlackMedia) {
-        useBroadcastStore.setState({ preBlackAt: place(video, media), preBlackEnded: finished })
+        useBroadcastStore.setState({
+          preBlackAt: place(video, media),
+          preBlackEnded: programEnded(),
+        })
       }
       apply(s.programMedia, prev.programTransition)
     }),

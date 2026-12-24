@@ -47,13 +47,33 @@ describe("looping", () => {
   it("loops on ended from the loopback server", () => {
     vi.stubGlobal("window", { __HARK_MEDIA__: "http://127.0.0.1:41234/tok" })
     expect(nativeLoopWorks()).toBe(false)
-    expect(loopProps(false)).toEqual({ loop: false })
+    expect(loopProps(false)).toEqual({ loop: false, onPlaying: expect.any(Function) })
     const props = loopProps(true)
     expect(props.loop).toBe(false)
     const v = { currentTime: 19.9, play: vi.fn(() => Promise.resolve()) }
     props.onEnded!({ currentTarget: v } as never)
     expect(v.currentTime).toBe(0)
     expect(v.play).toHaveBeenCalledOnce()
+  })
+
+  it.each([true, false])("frees a slide's clip that stands still, looping: %s", (loop) => {
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal("window", { __HARK_MEDIA__: "http://127.0.0.1:41234/tok" })
+      const v = {
+        currentTime: 3,
+        paused: false,
+        isConnected: true,
+        play: vi.fn(() => Promise.resolve()),
+        pause: vi.fn(),
+      }
+      loopProps(loop).onPlaying!({ currentTarget: v } as never)
+      vi.advanceTimersByTime(1000)
+      expect(v.pause).toHaveBeenCalledOnce()
+      expect(v.play).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("frees a slide or countdown video that stands still after a loop", () => {
