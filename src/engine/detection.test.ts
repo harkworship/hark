@@ -964,6 +964,18 @@ describe("heard passages and chapters", () => {
     expect(scripture().map((i) => i.reference)).toEqual(["Romans 8:1–11", "Romans 8:1–15"])
   })
 
+  it("points out a scheduled passage heard again, and leaves the row the operator picked", async () => {
+    await hear(romans(1, 11))
+    await hear(romans(28))
+    const [first, second] = useScheduleStore.getState().items
+    useScheduleStore.getState().setActiveItem(second!.id)
+    await hear(romans(1, 11))
+    expect(useScheduleStore.getState()).toMatchObject({
+      highlightedId: first!.id,
+      activeItemId: second!.id,
+    })
+  })
+
   it("titles a chapter as the chapter, quotes verse 1, and works on verse 1", async () => {
     await hear(psalm())
     const [card] = island.get().heard
@@ -1112,6 +1124,18 @@ describe("handleSongDetections", () => {
       tag: "SDA Hymnal",
       text: "Amazing Grace\nAmazing grace",
       maybe: false,
+    })
+  })
+
+  it("points out a scheduled hymn heard again, and leaves the row the operator picked", async () => {
+    await handleSongDetections([song({})])
+    const [hymn] = useScheduleStore.getState().items
+    expect(hymn?.kind).toBe("song")
+    useScheduleStore.getState().setActiveItem("announcements")
+    await handleSongDetections([song({})])
+    expect(useScheduleStore.getState()).toMatchObject({
+      highlightedId: hymn!.id,
+      activeItemId: "announcements",
     })
   })
 

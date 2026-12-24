@@ -28,8 +28,8 @@ import { onSession, transcription } from "./transcription"
 
 /**
  * Counts batches that can put something in front of the operator as they
- * arrive. Lookups finish out of order, so a batch may take or change the
- * active item only while it is still the newest one heard. An older batch
+ * arrive. Lookups finish out of order, so a batch may take only while it is
+ * still the newest one heard. An older batch
  * that finishes late still reaches the schedule and the heard queue, behind
  * newer items. Semantic-only batches never stage, so they do not count and
  * cannot cancel a direct hit whose lookup is still in flight.
@@ -340,7 +340,6 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
     if (dupIdx !== -1) {
       const existing = schedule.items[dupIdx]!
       schedule.flashItem(existing.id)
-      if (newest && !chapterOnly) schedule.setActiveItem(existing.id)
       continue
     }
     schedule.addScripture(verses, title, {
@@ -356,7 +355,6 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
     if (dupIdx !== -1) {
       const existing = schedule.items[dupIdx]!
       schedule.flashItem(existing.id)
-      if (newest) schedule.setActiveItem(existing.id)
       continue
     }
     schedule.addScripture([verse], d.verse_ref, {
@@ -455,7 +453,6 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
     )
     if (existing) {
       schedule.flashItem(existing.id)
-      if (newest) schedule.setActiveItem(existing.id)
       continue
     }
     schedule.addSong(song, { source: "ai-direct", confidence: d.confidence })
