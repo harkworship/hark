@@ -530,6 +530,17 @@ fn each_screen_gets_what_was_sent_to_it() {
     }
 }
 
+/// Only the main window has the button, and a room window that is gone is said rather than ignored.
+#[test]
+fn only_the_main_window_restarts_the_rooms_page() {
+    let hark = Hark::new();
+    let gone = hark.ask("restart_live_output", json!({})).unwrap_err();
+    assert!(gone.to_string().contains("window is gone"), "{gone}");
+    let room = window(&hark.app, LIVE_LABEL);
+    assert_eq!(hark.ask("restart_live_output", json!({})), Ok(Value::Null));
+    assert!(ask(&room, "restart_live_output", json!({})).is_err());
+}
+
 /// The main window marks a screen off when it hears this, so the name has to be the right one.
 #[test]
 fn a_hidden_screen_is_announced_by_its_own_name() {

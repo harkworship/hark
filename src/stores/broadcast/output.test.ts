@@ -82,3 +82,12 @@ describe("how a frame enters on the screens", () => {
     expect(entered().transition).toEqual(transition)
   })
 })
+
+it("numbers the frames, so the room can answer the newest one", () => {
+  const numbers = [VERSE, { ...VERSE, reference: "John 3:17" }].map((verse) => {
+    store().setProgram(verse)
+    const [, args] = invokeMock.mock.calls.filter(([cmd]) => cmd === "set_live_output").at(-1)!
+    return (args as { payload: { push: number } }).payload.push
+  })
+  expect(numbers[1]! - numbers[0]!).toBe(1)
+})

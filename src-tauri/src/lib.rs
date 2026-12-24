@@ -243,6 +243,7 @@ fn commands_for_the_windows<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R
         commands::live_output::set_live_output,
         commands::live_output::get_live_output,
         commands::live_output::hide_live_output,
+        commands::live_output::restart::restart_live_output,
         commands::live_output::live_output_is_open,
         commands::live_output::live_output_shown_on,
         commands::live_output::live_output_follow,

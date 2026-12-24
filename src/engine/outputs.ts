@@ -24,6 +24,7 @@ import {
   type ScreenTrouble,
 } from "@/lib/screens"
 import { notify } from "./notify"
+import { expectAnswer, restartRoom, watchRoomPage } from "./room-page"
 import { displayLabel } from "@/lib/display-labels"
 import { collectThemeImageUrls } from "@/lib/theme-images"
 import type { BroadcastTheme } from "@/types/broadcast"
@@ -67,7 +68,7 @@ function setOpen(screen: Screen, open: boolean, on?: Display | null, as?: ShownA
   changes[screen]++
   // It did what was asked, so an older "couldn't" no longer holds.
   notify.clear(`change-${screen}`)
-  if (screen === "live") notify.clear("room-still-hidden")
+  if (screen === "live") notify.clear(open ? "room-still-hidden" : "room-stopped")
   apply(screen, open, on, as)
 }
 
@@ -86,7 +87,9 @@ let cuts = Date.now()
  * window says it put that up. The window still holds the frame it had when
  * it was hidden, and after a reload of this window that can be a verse long
  * gone from Program, even before this window hears what the backend kept.
- * False when the push failed or no answer came within `APPLY_WAIT_MS`.
+ * With no answer within `APPLY_WAIT_MS` the room's page is started again: it
+ * may have locked up while nobody could see it. False when the push failed, or
+ * the page didn't come back.
  */
 async function programFirst(): Promise<boolean> {
   const cut = ++cuts
@@ -97,7 +100,8 @@ async function programFirst(): Promise<boolean> {
   }).catch(() => null)
   const timer = setTimeout(() => done(false), APPLY_WAIT_MS)
   try {
-    return (await useBroadcastStore.getState().syncProgramToOutput(cut)) && (await applied)
+    if (!(await useBroadcastStore.getState().syncProgramToOutput(cut))) return false
+    return (await applied) || (await restartRoom())
   } finally {
     clearTimeout(timer)
     off?.()
@@ -264,6 +268,8 @@ interface Frame {
   media?: { name?: string } | null
   slide?: unknown
   countdown?: unknown
+  /** Counts the frames sent. The room answers with it. */
+  push?: number
 }
 
 /** Whether a live payload from the backend puts anything on the room screen. */
@@ -353,7 +359,7 @@ function ask(screen: Screen, asked: number, left: number) {
 
 /**
  * The show a Show press started, per screen, until it ends. A room show can
- * wait up to `APPLY_WAIT_MS` with the screen still closed, so a second press
+ * wait for the room's page with the screen still closed, so a second press
  * then must not start another show.
  */
 const showing: Record<Screen, Promise<void> | null> = { live: null, stage: null }
@@ -438,12 +444,14 @@ export function startOutputEvents(): () => void {
     notify.clear(`hide-${screen}`)
   })
   const offTrouble = on<ScreenTrouble>(SCREEN_TROUBLE, sayTrouble)
+  const offAnswers = watchRoomPage()
   refresh()
   // The backend keeps the live frame across a reload of this window, so the
   // room can show something while Program here is still empty.
   held = { keys: frameKeys(undefined, null), kept: true }
   useOutputStore.setState({ retainedKept: true })
   const unfollow = followState<Frame>("live-output-changed", "get_live_output", (p, changed) => {
+    if (changed && p?.push !== undefined) expectAnswer(p.push)
     const keys = frameKeys(p?.backgroundKey, p?.foregroundKey)
     // What wouldn't show has left the screens. Pausing it or seeking in it keeps its keys.
     if (keys !== held.keys) for (const id of ["media-live", "media-stage"]) notify.clear(id)
@@ -462,6 +470,7 @@ export function startOutputEvents(): () => void {
   return () => {
     off()
     offTrouble()
+    offAnswers()
     unfollow()
   }
 }

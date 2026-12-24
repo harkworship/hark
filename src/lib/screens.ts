@@ -100,6 +100,30 @@ export const HIDDEN = "screen-hidden"
 export const FRAME_APPLIED = "live-output-applied"
 
 /**
+ * Sent by the room window a second after a frame came, with the number of the
+ * newest one (`LivePayload.push`). By then the frame before it has left, and a
+ * page that locked up on the way sends nothing.
+ */
+export const ROOM_ANSWERED = "live-output-answered"
+
+/** How long after a frame the room window answers. */
+const ANSWER_AFTER_MS = 1000
+
+/** Answers each new frame in the room window, once a second at most while they keep coming. */
+export function answerFrames(): (push: number | undefined) => void {
+  let newest: number | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return (push) => {
+    if (push === undefined || push === newest) return
+    newest = push
+    timer ??= setTimeout(() => {
+      timer = undefined
+      void emit(ROOM_ANSWERED, newest).catch(() => {})
+    }, ANSWER_AFTER_MS)
+  }
+}
+
+/**
  * Sent by the output window when its player for a clip starts playing. `take`
  * is the number the main window sent with that clip's frame, so the main
  * window can ignore a late event from an earlier take. `rev` is the playback

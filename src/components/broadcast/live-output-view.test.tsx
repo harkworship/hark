@@ -38,7 +38,7 @@ import type { MediaItem } from "@/types/media"
 import type { BroadcastTheme, Slide } from "@/types"
 import { invoke } from "@tauri-apps/api/core"
 import { emit, listen } from "@tauri-apps/api/event"
-import { ASK_MS, MEDIA_ENDED, MEDIA_STARTED } from "@/lib/screens"
+import { ASK_MS, MEDIA_ENDED, MEDIA_STARTED, ROOM_ANSWERED } from "@/lib/screens"
 import { clipsLoaded, setMediaState } from "@/test/media-element"
 import { pass, until } from "@/test/clock"
 import { LiveOutputView } from "./live-output-view"
@@ -151,6 +151,36 @@ describe("the room window", () => {
     expect(emitted).toEqual([])
     // The old frame is still going out.
     expect(images()).toContain("old.png")
+  })
+})
+
+describe("the answer that says the room is still going", () => {
+  it("names the newest frame, including the one the page found as it started", async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => {
+      vi.useRealTimers()
+      vi.mocked(invoke).mockImplementation(() => Promise.resolve(null))
+    })
+    const answers = () => emitted.filter((e) => e.event === ROOM_ANSWERED).map((e) => e.payload)
+    push({ media: image("one"), backgroundKey: "one", push: 1 })
+    push({ media: image("two"), backgroundKey: "two", push: 2 })
+    await pass(1000)
+    expect(answers()).toEqual([2])
+
+    // The page is started again, and reads what is on screen from the backend.
+    act(() => root.unmount())
+    vi.mocked(invoke).mockImplementation((command) =>
+      Promise.resolve(
+        command === "get_live_output"
+          ? { theme: BUILTIN_THEMES[0], verse: null, media: image("two"), push: 2 }
+          : null,
+      ),
+    )
+    root = createRoot(host)
+    await act(async () => root.render(<LiveOutputView />))
+    expect(images()).toEqual(["two.png"])
+    await pass(1000)
+    expect(answers()).toEqual([2, 2])
   })
 })
 

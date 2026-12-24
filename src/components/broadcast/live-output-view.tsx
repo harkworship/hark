@@ -22,6 +22,7 @@ import {
   trimStart,
 } from "@/lib/media-trim"
 import {
+  answerFrames,
   FRAME_APPLIED,
   followState,
   MEDIA_ENDED,
@@ -64,6 +65,8 @@ interface LivePayload {
    * the window says so with `FRAME_APPLIED`, so no old frame shows.
    */
   cut?: number
+  /** Counts the frames sent. The newest one is answered with `ROOM_ANSWERED`. */
+  push?: number
 }
 
 /** The key of the frame's foreground layer, or null when it has none. */
@@ -125,6 +128,7 @@ export function LiveOutputView() {
   /** See-through NDI: the verse goes out keyed, with no theme background. */
   const seeThroughRef = useRef(false)
   const [ndi] = useState(() => ndiDrawing("live"))
+  const [answer] = useState(answerFrames)
   const [withPicture] = useState(() =>
     slidePictures((src) => tellOperator({ screen: "live", what: "media" }, src)),
   )
@@ -197,6 +201,7 @@ export function LiveOutputView() {
       } else {
         withPicture(p?.slide, keys, () => setPayload(p))
       }
+      answer(p?.push)
       ndi.run(() => {
         if (p?.theme) {
           ensureThemeImages(p.theme, imageCacheRef.current, themeImageCame)
@@ -206,7 +211,7 @@ export function LiveOutputView() {
         drawNdi(p)
       })
     },
-    [checkThemeImage, drawNdi, ndi, redrawNdi, themeImageCame, withPicture],
+    [answer, checkThemeImage, drawNdi, ndi, redrawNdi, themeImageCame, withPicture],
   )
 
   useEffect(

@@ -5,6 +5,7 @@ import type { ScreenTrouble } from "@/lib/screens"
 import { useOutputStore } from "@/stores/output-store"
 import { island } from "./island"
 import { APPLY_WAIT_MS, outputs, PENDING_WAIT_MS, startOutputEvents } from "./outputs"
+import { ANSWER_WAIT_MS, RESTART_WAIT_MS } from "./room-page"
 
 const replies = new Map<string, (answer: unknown) => void>()
 const refusals = new Map<string, (error: unknown) => void>()
@@ -288,6 +289,9 @@ describe("showing a hidden room window", () => {
       await vi.advanceTimersByTimeAsync(0)
       replies.get("set_live_output")!(undefined)
       await vi.advanceTimersByTimeAsync(APPLY_WAIT_MS)
+      // The page may have locked up, so it is started again, once.
+      expect(asked.map((a) => a.cmd)).toEqual(["set_live_output", "restart_live_output"])
+      await vi.advanceTimersByTimeAsync(RESTART_WAIT_MS)
       await shown
       expect(asked.some((a) => a.cmd === "show_live_output")).toBe(false)
       expect(useOutputStore.getState().outputOpen).toBe(false)
@@ -309,6 +313,28 @@ describe("showing a hidden room window", () => {
     }
   })
 
+  it("shows the window once a page that never answered is back with Program", async () => {
+    vi.useFakeTimers()
+    const stop = startOutputEvents()
+    try {
+      const shown = outputs.toggle("live")
+      await vi.advanceTimersByTimeAsync(0)
+      replies.get("set_live_output")!(undefined)
+      await vi.advanceTimersByTimeAsync(APPLY_WAIT_MS)
+      expect(island.get().notice).toMatchObject({ title: "Restarting the room screen" })
+      expect(asked.some((a) => a.cmd === "show_live_output")).toBe(false)
+
+      handlers.get("live-output-answered")!({ payload: Number.MAX_SAFE_INTEGER })
+      await vi.advanceTimersByTimeAsync(0)
+      replies.get("show_live_output")!({ chosen: true, display: laptop, index: 0, on: null })
+      await shown
+      expect(useOutputStore.getState().outputOpen).toBe(true)
+    } finally {
+      stop()
+      vi.useRealTimers()
+    }
+  })
+
   it("keeps the window hidden, and says so, when the push fails", async () => {
     const shown = outputs.toggle("live")
     await flush()
@@ -318,6 +344,42 @@ describe("showing a hidden room window", () => {
     expect(useOutputStore.getState().outputOpen).toBe(false)
     expect(island.get().notice).toMatchObject({ title: "The room screen stays hidden" })
     expect(island.get().notice?.action?.label).toBe("Retry")
+  })
+})
+
+describe("a frame the room leaves unanswered", () => {
+  const errors = () => island.get().errors.map((e) => e.title)
+
+  it("is said while the room is on, and no longer once it is off", async () => {
+    vi.useFakeTimers()
+    const stop = startOutputEvents()
+    try {
+      useOutputStore.setState({ outputOpen: true })
+      handlers.get("live-output-changed")!({ payload: { backgroundKey: "sent", push: 5 } })
+      await vi.advanceTimersByTimeAsync(ANSWER_WAIT_MS)
+      expect(errors()).toEqual(["The room screen stopped answering"])
+
+      handlers.get("screen-hidden")!({ payload: "live" })
+      expect(errors()).toEqual([])
+    } finally {
+      stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it("isn't asked about when this window only read what the backend kept", async () => {
+    vi.useFakeTimers()
+    const stop = startOutputEvents()
+    try {
+      useOutputStore.setState({ outputOpen: true })
+      await vi.advanceTimersByTimeAsync(0)
+      replies.get("get_live_output")!({ backgroundKey: "kept", push: 5 })
+      await vi.advanceTimersByTimeAsync(ANSWER_WAIT_MS)
+      expect(errors()).toEqual([])
+    } finally {
+      stop()
+      vi.useRealTimers()
+    }
   })
 })
 

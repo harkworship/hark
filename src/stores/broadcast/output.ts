@@ -88,8 +88,12 @@ function outputMedia(media: MediaItem | null): MediaItem | null {
   return { ...media, seekToken: undefined, seekTime: undefined }
 }
 
-/** Counts the pushes, as only the newest one says what the room should see. */
-let pushes = 0
+/**
+ * Counts the pushes, as only the newest one says what the room should see. It
+ * starts from the clock, so the room's answer to a frame from before this
+ * window reloaded is never taken for an answer to a newer one.
+ */
+let pushes = Date.now()
 let newest: Frame | null = null
 /** The room screen missed the newest frame, and the operator has been told. */
 let missed = false
@@ -153,7 +157,7 @@ export function pushToOutput(frame: Frame, cut: number | undefined): Promise<boo
   const push = ++pushes
   newest = frame
   return invoke("set_live_output", {
-    payload: { ...frame, media: outputMedia(media), mediaTake, mediaRev, cut },
+    payload: { ...frame, media: outputMedia(media), mediaTake, mediaRev, cut, push },
   })
     .then(
       () => true,

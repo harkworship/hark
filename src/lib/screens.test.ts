@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { reportListenFailures } from "@/engine/tauri"
-import { ASK_MS, followState, isOwnName, keepAsking } from "./screens"
+import { answerFrames, ASK_MS, followState, isOwnName, keepAsking, ROOM_ANSWERED } from "./screens"
 
 const order: string[] = []
 let fire: (payload: string) => void = () => {}
 let listenFails = false
 let answer: (value: string | null) => void = () => {}
 let refuse: (error: unknown) => void = () => {}
+const sent: unknown[][] = []
 
 vi.mock("@tauri-apps/api/event", () => ({
   listen: (_event: string, handler: (e: { payload: string }) => void) => {
@@ -14,6 +15,10 @@ vi.mock("@tauri-apps/api/event", () => ({
     fire = (payload) => handler({ payload })
     if (listenFails) return Promise.reject("no event bus")
     return Promise.resolve(() => order.push("unlisten"))
+  },
+  emit: (...event: unknown[]) => {
+    sent.push(event)
+    return Promise.resolve()
   },
 }))
 
@@ -248,4 +253,43 @@ it("goes on asking after an ask that throws", async () => {
   await vi.advanceTimersByTimeAsync(ASK_MS * 2)
   expect(ask).toHaveBeenCalledTimes(3)
   stop()
+})
+
+describe("the room's answer to a frame", () => {
+  beforeEach(() => {
+    sent.length = 0
+    vi.useFakeTimers()
+    return () => void vi.useRealTimers()
+  })
+
+  it("goes out a second later, once the frame before it has left", () => {
+    const answer = answerFrames()
+    answer(4)
+    vi.advanceTimersByTime(999)
+    expect(sent).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(sent).toEqual([[ROOM_ANSWERED, 4]])
+  })
+
+  it("covers every frame that came meanwhile, so quick stepping sends one a second", () => {
+    const answer = answerFrames()
+    for (let push = 1; push <= 40; push++) {
+      answer(push)
+      vi.advanceTimersByTime(50)
+    }
+    expect(sent).toEqual([
+      [ROOM_ANSWERED, 20],
+      [ROOM_ANSWERED, 40],
+    ])
+  })
+
+  it("isn't sent for no frame, or twice for the same one", () => {
+    const answer = answerFrames()
+    answer(undefined)
+    answer(4)
+    vi.advanceTimersByTime(1000)
+    answer(4)
+    vi.advanceTimersByTime(5000)
+    expect(sent).toEqual([[ROOM_ANSWERED, 4]])
+  })
 })

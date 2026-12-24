@@ -16,6 +16,7 @@
 //! but keeps it alive so showing it again is instant.
 
 mod displays;
+pub mod restart;
 mod showing;
 
 use std::future::Future;
