@@ -1,4 +1,5 @@
 mod commands;
+mod song_calls;
 mod stems;
 
 use std::collections::HashMap;

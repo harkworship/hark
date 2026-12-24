@@ -130,6 +130,87 @@ fn reading_on_after_a_song_was_named_finds_the_place_again() {
 }
 
 #[test]
+fn a_song_or_a_report_in_passing_leaves_the_reading_its_place() {
+    let passing = [
+        "I got the report from my doctor and I was afraid.",
+        "My father played in a band when I was small.",
+        "My mother loved that hymn.",
+        "She used to sing in the kitchen every morning.",
+        "I was in the choir for 30 years.",
+        "My son is in the choir.",
+        "The choir sang so well this morning, and I was blessed.",
+        "Last week we sang hymn 245.",
+        "As the hymn writer says, it is well.",
+        "My uncle wrote a poem about it, and the whole town cried.",
+        "I got the report from my doctor, but God had the last word.",
+    ];
+    for said in passing {
+        let mut while_reading = ReadingMode::new();
+        assert!(while_reading.start(1, 44, "Acts", 15, 28, sample_verses()));
+        for mut rm in [while_reading, paused_reading()] {
+            assert_eq!(rm.check_transcript(said), None, "{said}");
+            let next = rm.check_transcript("Look at verse 30.");
+            assert_eq!(next.map(|a| a.verse), Some(30), "{said}");
+        }
+        // One breath can bring both.
+        let mut rm = ReadingMode::new();
+        assert!(rm.start(1, 44, "Acts", 15, 28, sample_verses()));
+        let both = rm.check_transcript(&format!("{said} Look at verse 30."));
+        assert_eq!(both.map(|a| a.verse), Some(30), "{said}");
+    }
+}
+
+#[test]
+fn every_way_of_calling_a_song_ends_the_reading() {
+    for song in [
+        "Let's sing.",
+        "Shall we sing?",
+        "We will now sing It Is Well.",
+        "Let us all stand and sing.",
+        "Take your hymn books.",
+        "Please open your hymnals.",
+        "Our closing hymn is Amazing Grace.",
+        "We take the next song.",
+        "Hymn 245.",
+        "Turn with me in your hymnals to number 245.",
+        "The song Amazing Grace, verse two.",
+        "Verse two of that hymn says it better.",
+        "Choir, please.",
+        "Worship team, are you ready?",
+        "Make we sing.",
+        "Now a song from the choir.",
+        "Brother Kofi will lead us in a song.",
+        "When the offering comes, we'll sing Trust and Obey.",
+        "I wanted us to sing It Is Well.",
+        "The hymn I chose this morning is Blessed Assurance.",
+        "Everybody sing.",
+        "Back to the chorus.",
+        "Time for a hymn.",
+        "We have prayed, hymn 245.",
+    ] {
+        let mut rm = ReadingMode::new();
+        assert!(rm.start(1, 44, "Acts", 15, 28, sample_verses()));
+        for said in [song, "Verse 30.", "Next verse."] {
+            assert_eq!(rm.check_transcript(said), None, "{song} {said}");
+        }
+    }
+}
+
+#[test]
+fn a_line_of_the_passage_in_other_words_calls_for_no_song() {
+    // "Let us offer the sacrifice of praise", read from another version.
+    let mut rm = ReadingMode::new();
+    let verses = chapter(&[
+        "Here have we no continuing city, but we seek one to come.",
+        "By him therefore let us offer the sacrifice of praise to God continually, that is, the fruit of our lips giving thanks to his name.",
+        "But to do good and to communicate forget not: for with such sacrifices God is well pleased.",
+    ]);
+    assert!(rm.start(1, 58, "Hebrews", 13, 2, verses));
+    rm.check_transcript("By him, let us offer a song of praise.");
+    assert_eq!(rm.check_transcript("Verse 3.").map(|a| a.verse), Some(3));
+}
+
+#[test]
 fn an_advance_carries_the_translation_its_chapter_was_loaded_in() {
     let mut rm = ReadingMode::new();
 

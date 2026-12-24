@@ -2,9 +2,7 @@
 //! chapter 4".
 
 use super::{BareNumberContext, ChapterChange, ReadingAdvance, ReadingMode, STALE_FRAGMENTS};
-use super::stems::content_stems;
-use crate::direct::detector::song_word;
-use crate::direct::parser::{number_prefix, tokenize, Kind};
+use crate::direct::parser::number_prefix;
 
 impl ReadingMode {
     /// Looks for a chapter command such as "chapter N", "next chapter", or
@@ -145,20 +143,6 @@ impl ReadingMode {
             new_chapter: chapter_num,
             start_verse: verse_num,
         })
-    }
-
-    /// Whether `text` is talk that brings up a song ("Let us sing hymn 245"). A word the chapter
-    /// has itself, such as the "new song" of Psalm 96, is still the reading.
-    pub(super) fn calls_for_song(&self, text: &str) -> bool {
-        let tokens = tokenize(text);
-        let ours = |word: &str| content_stems(word).all(|stem| self.vocab.contains_key(&stem));
-        let named = (0..tokens.len()).any(|at| {
-            song_word(&tokens, at) && matches!(tokens[at].kind, Kind::Word(word) if !ours(word))
-        });
-        named && {
-            let (_, words, unknown) = self.word_ids(text);
-            unknown * 2 >= words
-        }
     }
 
     /// Handles verse navigation commands:
