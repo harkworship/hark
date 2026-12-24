@@ -229,6 +229,19 @@ fn a_number_is_found_in_the_book_the_operator_chose() {
     }
 }
 
+/// Look for John 3:19 in a sentence that has ended, or in one still being said.
+fn search_quote(hark: &Hark, live: &Live, whole: bool) {
+    let (app, sent) = (hark.app.handle(), Mutex::default());
+    if whole {
+        // Not word for word, and said twice.
+        for _ in 0..2 {
+            run_semantic_detection(app, live, "Men loved darkness, not light", &sent);
+        }
+    } else {
+        run_early_quotes(app, live, "Men loved darkness rather than light", &mut EarlyQuotes::new(), &sent);
+    }
+}
+
 #[test]
 fn a_verse_quoted_without_its_name_is_found_early_and_by_its_whole_sentence() {
     for whole in [false, true] {
@@ -236,20 +249,34 @@ fn a_verse_quoted_without_its_name_is_found_early_and_by_its_whole_sentence() {
         let _library = open_library_to_quote(&hark);
         let found = hark.listen("verse_detections");
         let (live, _audio) = listening(&hark, 45);
-        let (app, sent) = (hark.app.handle(), Mutex::default());
-        if whole {
-            // Not word for word, and said twice.
-            for _ in 0..2 {
-                run_semantic_detection(app, &live, "Men loved darkness, not light", &sent);
-            }
-        } else {
-            run_early_quotes(app, &live, "Men loved darkness rather than light", &mut EarlyQuotes::new(), &sent);
-        }
+        search_quote(&hark, &live, whole);
         let heard = found.next();
         let card = &heard["data"][0];
         assert_eq!((&heard["session"], &card["verse_ref"]), (&json!(45), &json!("John 3:19")), "{heard}");
         assert!(whole || card["auto_queued"] == false, "an early card is only offered: {heard}");
         assert_eq!(found.so_far(), Vec::<Value>::new(), "once is enough");
+    }
+}
+
+#[test]
+fn a_search_still_going_at_the_stop_puts_nothing_up() {
+    for whole in [false, true] {
+        let hark = Hark::new();
+        let _library = open_library_to_quote(&hark);
+        let found = hark.listen("verse_detections");
+        let (live, _audio) = listening(&hark, 47);
+        stop(&hark, Some(47));
+        search_quote(&hark, &live, whole);
+        assert_eq!(found.so_far(), Vec::<Value>::new(), "whole: {whole}");
+    }
+}
+
+/// Deepgram writes what it is told to listen for, and the detector has to know it.
+#[test]
+fn deepgram_is_told_every_book_by_the_name_hark_finds_it_by() {
+    let told = hark_stt::bible_keyterms();
+    for book in hark_detection::direct::books::BOOKS {
+        assert!(told.iter().any(|term| term == book.name), "{}", book.name);
     }
 }
 

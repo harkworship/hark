@@ -1,6 +1,6 @@
 use super::*;
 use crate::command::Policy;
-use crate::status::new_shared_status;
+use crate::status::{new_shared_status, push_status};
 
 #[derive(Default)]
 struct Log(Mutex<Vec<(String, Source)>>);
@@ -59,6 +59,15 @@ fn a_bad_value_is_a_400_and_a_stopped_hub_a_503() {
     assert!(sink.0.lock().unwrap().is_empty());
     assert!(hub.new_code(Role::Operator).is_err());
     assert!(hub.new_code(Role::Preacher).is_err());
+}
+
+#[test]
+fn a_picture_is_taken_knowing_whether_the_screen_is_blanked_and_which_it_is() {
+    let (hub, _, _) = hub();
+    for (blanked, screen_rev) in [(false, 4), (true, 5), (false, 6)] {
+        push_status(&hub.status, StatusSnapshot { blanked, screen_rev, ..StatusSnapshot::default() });
+        assert_eq!(hub.screen_state(), (blanked, screen_rev));
+    }
 }
 
 #[test]

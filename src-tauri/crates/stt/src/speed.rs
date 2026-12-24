@@ -118,4 +118,12 @@ mod tests {
         assert!(phrase_seconds(100.0) < phrase_seconds(10.0));
         assert!((phrase_seconds(20.0) * 2.0 - phrase_seconds(10.0)).abs() < 1e-9);
     }
+
+    /// The i3-8145U took 0.166 s a probe and 105 s a phrase at full context. The shorter
+    /// one takes at least 3.2 times less, and the slowest of what was timed is what counts.
+    #[test]
+    fn the_i3_that_was_timed_is_told_the_time_it_took() {
+        let told = phrase_seconds(PROBE_FLOP / 1e9 / 0.166);
+        assert!((told - 105.0 / 3.2).abs() < 1.0, "{told} s");
+    }
 }

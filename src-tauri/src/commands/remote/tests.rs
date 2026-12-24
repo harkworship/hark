@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use serde_json::{json, Value};
 use tauri::Manager;
 
-use super::{HttpRuntime, Role};
+use super::{open_relay, HttpRuntime, RelayState, Role};
 use crate::test_app::Hark;
 
 const OFF: &str = "Turn on the phone remote first";
@@ -126,6 +126,24 @@ fn codes_and_the_link_from_anywhere_need_the_phone_server() {
     let address = hark.ask("get_remote_address", json!({})).unwrap();
     for link in ["phoneUrl", "relayUrl", "qrSvg", "preacher"] {
         assert_eq!(address[link], Value::Null, "{link}");
+    }
+}
+
+/// The relay here is a port of this computer that never answers.
+#[test]
+fn the_link_from_anywhere_ends_with_its_switch_and_with_the_remote() {
+    let relay = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", relay.local_addr().unwrap());
+    let hark = Hark::new();
+    start(&hark, "start_http", 0);
+    let http = hark.app.state::<Mutex<HttpRuntime>>();
+    let hub = http.lock().unwrap().hub().unwrap();
+    for switch in ["stop_relay", "stop_http"] {
+        let link = tauri::async_runtime::block_on(async { open_relay(hub.clone(), &base) }).unwrap();
+        http.lock().unwrap().relay = Some(link);
+        assert_eq!(hub.relay_state(), RelayState::Connecting);
+        hark.ask(switch, json!({})).unwrap();
+        assert_eq!(hub.relay_state(), RelayState::Off, "{switch}");
     }
 }
 

@@ -1055,21 +1055,23 @@ fn a_missing_font_is_reported_once_on_the_first_slide_that_uses_it() {
 
 #[test]
 fn a_background_or_shape_that_lost_its_picture_is_reported() {
-    for attr in LOST {
+    let damaged = [("ppt/media/broken.png", b"not a picture".to_vec())];
+    let rels = [LOST_RELS.to_vec(), vec![("rId4", "image", "../media/broken.png")]].concat();
+    for attr in LOST.into_iter().chain([r#"r:embed="rId4""#]) {
         let fill = picture_fill(attr);
         let background = slide("", "").replace(
             "<p:cSld>",
             &format!("<p:cSld><p:bg><p:bgPr>{fill}</p:bgPr></p:bg>"),
         );
-        let got = shown_and_codes(&deck_with(&[(background, LOST_RELS.to_vec())], &[], ""));
+        let got = shown_and_codes(&deck_with(&[(background, rels.clone())], &damaged, ""));
         assert_eq!(got, (0, vec!["image-missing".to_string()]), "a background with {attr}");
 
         let shape = TITLE.replace("<p:spPr/>", &format!("<p:spPr>{fill}</p:spPr>"));
-        let deck = deck_with(&[(slide(&shape, ""), LOST_RELS.to_vec())], &[], "");
+        let deck = deck_with(&[(slide(&shape, ""), rels.clone())], &damaged, "");
         let got = shown_and_codes(&deck);
         assert_eq!(got, (1, vec!["image-missing".to_string()]), "a shape with {attr}");
         let el = run(&deck).unwrap()["slides"][0]["elements"][0].clone();
-        assert!(el.to_string().contains("Hello"), "its words stay: {el}");
+        assert!(el.to_string().contains("Hello") && el.get("imageFill").is_none(), "only its words stay: {el}");
     }
 }
 

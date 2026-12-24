@@ -4633,6 +4633,8 @@ fn a_hymn_number_after_a_turn_to_him_with_me_is_a_hymn() {
         assert_eq!(numbers(&format!("Take your {books} to him 54.")), [54], "{books}");
     }
     assert_eq!(numbers("Open with me to him 100."), [100]);
+    // A comma starts afresh, so the call before it is no part of what is said to him.
+    assert_eq!(numbers("Church, him number 72."), [72]);
     assert_eq!(numbers("Let us all turn to him 300."), [300]);
     for talk in [
         "Turn to him in prayer for 2 minutes.",

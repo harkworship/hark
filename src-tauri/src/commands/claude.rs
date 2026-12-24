@@ -228,10 +228,16 @@ mod tests {
     fn cancel_stops_only_the_job_it_names() {
         let hark = crate::test_app::Hark::new();
         let jobs = hark.app.state::<DesignJobs>();
-        let task = tauri::async_runtime::spawn(std::future::pending::<()>());
+        let (go_on, told) = tokio::sync::oneshot::channel::<()>();
+        let task = tauri::async_runtime::spawn(told);
         *jobs.lock() = Some(("two".into(), task.inner().abort_handle()));
         hark.ask("claude_cancel", json!({ "jobId": "one" })).unwrap();
-        assert!(!task.inner().is_finished(), "a late cancel of the job before leaves this one");
+        let _ = go_on.send(());
+        let ended = tauri::async_runtime::block_on(task);
+        assert!(matches!(ended, Ok(Ok(()))), "a late cancel of the job before leaves this one: {ended:?}");
+
+        let task = tauri::async_runtime::spawn(std::future::pending::<()>());
+        *jobs.lock() = Some(("two".into(), task.inner().abort_handle()));
         hark.ask("claude_cancel", json!({ "jobId": "two" })).unwrap();
         let ended = tauri::async_runtime::block_on(task);
         assert!(matches!(ended, Err(tauri::Error::JoinError(e)) if e.is_cancelled()));

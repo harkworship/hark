@@ -124,6 +124,12 @@ pub(crate) fn hex16(d: &[u8]) -> String {
     })
 }
 
+/// A name to write `name` under until it is whole. No two are the same, since two decks can
+/// bring in the same picture at once.
+fn tmp_name(name: &str) -> String {
+    format!("{name}.tmp{}-{}", std::process::id(), TMP.fetch_add(1, Ordering::Relaxed))
+}
+
 /// Write `bytes` into `dir` under their content hash unless that file exists. Returns the file name.
 pub(crate) fn write_hashed(dir: &Path, bytes: &[u8], ext: &str) -> std::io::Result<String> {
     let name = format!("{}.{ext}", hash16(bytes));
@@ -133,11 +139,7 @@ pub(crate) fn write_hashed(dir: &Path, bytes: &[u8], ext: &str) -> std::io::Resu
         return Ok(name);
     }
     std::fs::create_dir_all(dir)?;
-    let tmp = dir.join(format!(
-        "{name}.tmp{}-{}",
-        std::process::id(),
-        TMP.fetch_add(1, Ordering::Relaxed)
-    ));
+    let tmp = dir.join(tmp_name(&name));
     let stored = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, &target));
     if stored.is_err() {
         // Half a picture would only take up more of a full disk.
@@ -448,6 +450,11 @@ mod tests {
                 ((x + y) * 3 % 256) as u8,
             ])
         }))
+    }
+
+    #[test]
+    fn two_decks_never_write_a_picture_under_the_same_unfinished_name() {
+        assert_ne!(tmp_name("a.png"), tmp_name("a.png"));
     }
 
     #[test]

@@ -348,6 +348,29 @@ fn reading_on_after_a_repeat_still_moves() {
     }
 }
 
+#[test]
+fn a_reader_who_goes_back_three_verses_does_not_move_the_screen_on() {
+    let mut rm = ReadingMode::new();
+    let blessed = [
+        "Blessed are the poor in spirit: for theirs is the kingdom of heaven.",
+        "Blessed are they that mourn: for they shall be comforted.",
+        "Blessed are the meek: for they shall inherit the earth.",
+        "Blessed are they which do hunger and thirst after righteousness: for they shall be filled.",
+        "Blessed are the merciful: for they shall obtain mercy.",
+        "Blessed are the pure in heart: for they shall see God.",
+        "Blessed are the peacemakers: for they shall be called the children of God.",
+        "Blessed are they which are persecuted for righteousness' sake: for theirs is the kingdom of heaven.",
+    ];
+    assert!(rm.start(1, 40, "Matthew", 5, 7, chapter(&blessed)));
+    for (text, want) in [
+        ("Blessed are the peacemakers: for they shall be called the children of God.", None),
+        ("Blessed are they which do hunger and thirst after righteousness", None),
+        ("Blessed are they which are persecuted for righteousness' sake", Some(8)),
+    ] {
+        assert_eq!(rm.check_transcript(text).map(|a| a.verse), want, "after {text:?}");
+    }
+}
+
 fn chapter(texts: &[&str]) -> Vec<(i32, String)> {
     texts
         .iter()
