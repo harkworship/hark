@@ -1,4 +1,5 @@
 import type { SyntheticEvent } from "react"
+import { holdPicture } from "./hold-picture"
 
 declare global {
   interface Window {
@@ -52,6 +53,7 @@ export function goTo(v: HTMLMediaElement, seconds: number): void {
   if (v.readyState === 0) return
   const goesOn = fromLoopback() && (!v.paused || landing.has(v))
   if (goesOn) v.pause()
+  if (fromLoopback() && v.ended && seconds > 0 && v instanceof HTMLVideoElement) holdPicture(v)
   v.currentTime =
     v.duration > 0 ? Math.max(0, Math.min(seconds, v.duration - LAST_PICTURE)) : seconds
   if (goesOn) play(v)
