@@ -41,6 +41,13 @@ export function clickInto(el: HTMLElement): void {
   el.click()
 }
 
+/** The pointer moves onto `el`, as the webview says it. */
+export function pointAt(el: Element): void {
+  const at = pointAt.count++
+  el.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, screenX: at }))
+}
+pointAt.count = 1
+
 /**
  * What the webview does for a double click. The second press can land on
  * another row than the first, when the rows moved in between.

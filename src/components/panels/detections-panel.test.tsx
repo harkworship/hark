@@ -35,7 +35,8 @@ import { useDetectionStore } from "@/stores/detection-store"
 import { useOutputStore } from "@/stores/output-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { useSongDetectionStore } from "@/stores/song-detection-store"
-import { clickInto, doubleClick, press, tabTo } from "@/test/keys"
+import { pass } from "@/test/clock"
+import { clickInto, doubleClick, pointAt, press, tabTo } from "@/test/keys"
 import type { DetectionResult } from "@/types"
 import { DetectionsPanel } from "./detections-panel"
 
@@ -73,7 +74,7 @@ beforeAll(() => {
 })
 
 beforeEach(async () => {
-  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+  vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] })
   vi.setSystemTime(new Date(2026, 10, 22, 10, 42))
   invoke.mockReset()
   invoke.mockImplementation((cmd) =>
@@ -187,11 +188,69 @@ describe("Heard today rows", () => {
 
   it("shows nothing when a verse heard mid double click moved the rows down", async () => {
     act(() => useDetectionStore.getState().addDetections([detection("John 3:17", 17)]))
+    await pass(1000)
     await act(async () => doubleClick(row("John 3:17"), row("John 3:16")))
     expect(useBroadcastStore.getState().program).toBeNull()
 
     await act(async () => doubleClick(row("John 3:16")))
     expect(useBroadcastStore.getState().program?.reference).toMatch(/^John 3:16/)
+  })
+
+  describe("while the pointer is on its way to a row", () => {
+    const names = () => rows().map((r) => r.getAttribute("aria-label"))
+    const hear = (ref: string, verse: number) =>
+      act(() => useDetectionStore.getState().addDetections([detection(ref, verse)]))
+
+    it("keeps the rows where they are, and lists what was heard once it leaves", async () => {
+      act(() => pointAt(row("John 3:16").querySelector("button")!))
+      hear("John 3:17", 17)
+      // One heard again would move up too.
+      await pass(1000)
+      hear("John 3:3", 3)
+      expect(names()).toEqual(["John 3:16", "John 3:3"])
+
+      act(() => pointAt(document.body))
+      act(
+        () => void rows()[0].closest(".overflow-y-auto")!.dispatchEvent(new Event("pointerleave")),
+      )
+      expect(names()).toEqual(["John 3:3", "John 3:17", "John 3:16"])
+    })
+
+    it("lists it once the pointer has rested, so the list never falls behind", async () => {
+      act(() => pointAt(row("John 3:16")))
+      hear("John 3:17", 17)
+      await pass(1900)
+      expect(names()).toEqual(["John 3:16", "John 3:3"])
+      // Still moving, so it waits again from here.
+      act(() => pointAt(row("John 3:3")))
+      await pass(1900)
+      expect(names()).toEqual(["John 3:16", "John 3:3"])
+      await pass(100)
+      expect(names()).toEqual(["John 3:17", "John 3:16", "John 3:3"])
+    })
+
+    it("takes a row off at once when it is removed", () => {
+      act(() => pointAt(row("John 3:16")))
+      act(() => useDetectionStore.getState().removeDetection("John 3:16"))
+      expect(names()).toEqual(["John 3:3"])
+    })
+  })
+
+  it("shows nothing for a press made as the rows moved under it", async () => {
+    act(() => useDetectionStore.getState().addDetections([detection("John 3:17", 17)]))
+    const show = () =>
+      act(
+        async () =>
+          void row("John 3:17")
+            .querySelector("button")!
+            .dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })),
+      )
+    await pass(300)
+    await show()
+    expect(useBroadcastStore.getState().program).toBeNull()
+    await pass(200)
+    await show()
+    expect(useBroadcastStore.getState().program).not.toBeNull()
   })
 
   it("keeps Add to schedule and how it was heard in the row's menu", async () => {

@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge"
 import { RoomOffTag } from "@/components/ui/monitor"
 import { Button } from "@/components/ui/button"
 import { OPENS_FINDER } from "@/components/search/search-box-press"
+import { afterAim } from "@/lib/aim"
 import { afterPresses, doublePress } from "@/lib/double-click"
 import { dragged, startDrag } from "@/lib/dragged"
 import { fadeEdges } from "@/lib/fade-edges"
@@ -60,11 +61,38 @@ function clock(seconds: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`
 }
 
+type Followed = "picked" | "live" | "heard"
+
 /** The picked, live and heard items each schedule box last scrolled to. Kept while it is off the desk. */
-const seenBy = new WeakMap<
-  HTMLElement,
-  { picked: string | null; live: string | null; heard: string | null }
->()
+const seenBy = new WeakMap<HTMLElement, Partial<Record<Followed, string | null>>>()
+
+/** Scroll an item into view when it changes, once `wait` lets the rows move. */
+function follow(box: HTMLElement, what: Followed, wait: typeof afterPresses) {
+  let frame = 0
+  let callOff = () => {}
+  const drop = () => {
+    callOff()
+    cancelAnimationFrame(frame)
+  }
+  const check = (id: string | null) => {
+    // A queued scroll is dropped even when nothing differs from what was
+    // seen, since A to B and back to A before the frame must not show B.
+    drop()
+    if (seenBy.get(box)?.[what] === id) return
+    // After React has painted the row. It only counts as seen once scrolled,
+    // so a box hidden before the frame scrolls when it shows again.
+    callOff = wait(box, () => {
+      frame = requestAnimationFrame(() => {
+        const idx = useScheduleStore.getState().items.findIndex((i) => i.id === id)
+        box
+          .querySelector(`[data-schedule-idx="${idx}"]`)
+          ?.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" })
+        seenBy.set(box, { ...seenBy.get(box), [what]: id })
+      })
+    })
+  }
+  return { check, drop }
+}
 
 /**
  * Scroll the item picked, live or just heard into view when it changes.
@@ -73,50 +101,23 @@ const seenBy = new WeakMap<
  */
 function followSchedule(box: HTMLDivElement | null) {
   if (!box) return
-  let frame = 0
-  let callOff = () => {}
-  const drop = () => {
-    callOff()
-    cancelAnimationFrame(frame)
-  }
-  const scrollTo = (id: string | null) => {
-    if (!id) return
-    const idx = useScheduleStore.getState().items.findIndex((i) => i.id === id)
-    box
-      .querySelector(`[data-schedule-idx="${idx}"]`)
-      ?.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" })
-  }
-  const check = (s: {
-    activeItemId: string | null
-    liveItem: ScheduleItem | null
-    highlightedId: string | null
-  }) => {
-    const seen = seenBy.get(box)
-    const now = { picked: s.activeItemId, live: s.liveItem?.id ?? null, heard: s.highlightedId }
-    const picked = now.picked !== seen?.picked
-    const live = now.live !== seen?.live
-    const heard = now.heard !== seen?.heard
-    // A queued scroll is dropped even when nothing differs from what was
-    // seen, since A to B and back to A before the frame must not show B.
-    drop()
-    if (!picked && !live && !heard) return
-    // After React has painted the row. It only counts as seen once scrolled,
-    // so a box hidden before the frame scrolls when it shows again.
-    callOff = afterPresses(box, () => {
-      frame = requestAnimationFrame(() => {
-        if (picked) scrollTo(now.picked)
-        if (live) scrollTo(now.live)
-        if (heard) scrollTo(now.heard)
-        seenBy.set(box, now)
-      })
-    })
+  const picked = follow(box, "picked", afterPresses)
+  const live = follow(box, "live", afterPresses)
+  // Nobody pressed for this one, so it must not move the rows under a pointer.
+  const heard = follow(box, "heard", afterAim)
+  const check = (s: ReturnType<typeof useScheduleStore.getState>) => {
+    picked.check(s.activeItemId)
+    live.check(s.liveItem?.id ?? null)
+    heard.check(s.highlightedId)
   }
   check(useScheduleStore.getState())
   const off = useScheduleStore.subscribe(check)
   const unfade = fadeEdges(box)
   return () => {
     off()
-    drop()
+    picked.drop()
+    live.drop()
+    heard.drop()
     unfade?.()
   }
 }

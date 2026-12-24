@@ -20,7 +20,8 @@ import type { MediaItem, ScheduleItem } from "@/types"
 import { startFileDropGuard } from "@/engine/file-drop"
 import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
-import { clickInto, doubleClick, press, tabTo } from "@/test/keys"
+import { pass } from "@/test/clock"
+import { clickInto, doubleClick, pointAt, press, tabTo } from "@/test/keys"
 import { menuItem, mountEnv, settle } from "./builder/test-helpers"
 import { SchedulePanel } from "./schedule-panel"
 
@@ -346,6 +347,7 @@ describe("schedule scroll", () => {
     try {
       scrolled.length = 0
       const row = document.querySelector<HTMLElement>('[data-schedule-idx="1"]')!
+      act(() => pointAt(row))
       act(() => void row.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })))
       expect(useScheduleStore.getState().activeItemId).toBe(other.id)
       // Something heard in between must not move them either.
@@ -354,9 +356,39 @@ describe("schedule scroll", () => {
       act(() => vi.advanceTimersByTime(190))
       expect(scrolled).toEqual([])
       act(() => vi.advanceTimersByTime(50))
+      expect(scrolled).toEqual([expect.stringContaining("Notices")])
+      act(() => vi.advanceTimersByTime(2000))
       expect(scrolled).toEqual([
         expect.stringContaining("Notices"),
         expect.stringContaining("Welcome"),
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("scrolls to the item heard only once the pointer is off the rows", async () => {
+    vi.useFakeTimers()
+    try {
+      // Later than the pointer of the test before.
+      act(() => vi.advanceTimersByTime(10_000))
+      scrolled.length = 0
+      const row = document.querySelector<HTMLElement>('[data-schedule-idx="0"]')!
+      act(() => pointAt(row))
+      act(() => useScheduleStore.setState({ highlightedId: other.id }))
+      await pass(1000)
+      expect(scrolled).toEqual([])
+
+      // A row picked meanwhile comes into view by itself.
+      act(() => useScheduleStore.setState({ activeItemId: item.id }))
+      await pass(100)
+      expect(scrolled).toEqual([expect.stringContaining("Welcome")])
+
+      act(() => void row.closest(".overflow-y-auto")!.dispatchEvent(new Event("pointerleave")))
+      await pass(100)
+      expect(scrolled).toEqual([
+        expect.stringContaining("Welcome"),
+        expect.stringContaining("Notices"),
       ])
     } finally {
       vi.useRealTimers()

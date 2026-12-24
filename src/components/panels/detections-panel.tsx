@@ -1,4 +1,14 @@
-import { memo, useCallback, useEffect, useRef, useState, type WheelEvent } from "react"
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type RefObject,
+  type WheelEvent,
+} from "react"
 import { PanelHeader, TITLE_GIVES_WAY } from "@/components/ui/panel-header"
 import { BAND_SLIM_COLUMN, PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
@@ -28,11 +38,14 @@ import {
   type HeardEntry,
 } from "@/engine/heard-today"
 import { songOnAir, verseOnAir } from "@/engine/heard-shown"
+import { SETTLE_MS } from "@/engine/island"
 import { focusHoldsKeys, keepFocus, pressesRow } from "@/engine/key-focus"
 import { clearHeardToday } from "@/engine/undo-clear"
+import { afterAim } from "@/lib/aim"
 import { doublePress } from "@/lib/double-click"
 import { fadeEdges } from "@/lib/fade-edges"
 import { scrollBehavior } from "@/lib/motion"
+import { pressedAt } from "@/lib/pressed-at"
 import { cn } from "@/lib/utils"
 import type { DetectionResult, SongDetectionResult } from "@/types"
 
@@ -293,6 +306,36 @@ function useEntries(): HeardEntry[] {
 }
 
 /**
+ * The rows to draw. One heard while the pointer is on its way to a row waits,
+ * since the newest goes on top and pushes the rest down: the press meant for
+ * one verse would show another. `tooSoon` turns away a press made just as the
+ * rows moved.
+ */
+function useSteadyRows(list: RefObject<HTMLElement | null>, entries: HeardEntry[]) {
+  const order = entries.map((e) => e.key).join("\n")
+  const [drawn, setDrawn] = useState(order)
+  const movedAt = useRef(0)
+
+  useLayoutEffect(() => {
+    if (!list.current || order === drawn) return
+    return afterAim(list.current, () => {
+      movedAt.current = Date.now()
+      setDrawn(order)
+    })
+  }, [list, order, drawn])
+
+  const tooSoon = (e: MouseEvent) => {
+    // A key presses the button that has focus, wherever it moved to.
+    if (e.detail > 0 && pressedAt() - movedAt.current < SETTLE_MS) e.stopPropagation()
+  }
+  const rows =
+    order === drawn
+      ? entries
+      : drawn.split("\n").flatMap((key) => entries.find((e) => e.key === key) ?? [])
+  return { rows, tooSoon }
+}
+
+/**
  * How many rows sit below the visible part of the list, kept up to date as
  * the list scrolls, resizes or changes.
  */
@@ -356,6 +399,7 @@ function useRowsBelow() {
 export function DetectionsPanel() {
   const entries = useEntries()
   const { listRef, below, seeMore, wheel } = useRowsBelow()
+  const { rows, tooSoon } = useSteadyRows(listRef, entries)
 
   return (
     // A strip under 72px tall trims its padding so a card's 44px row fits.
@@ -384,6 +428,8 @@ export function DetectionsPanel() {
         <div
           ref={listRef}
           onWheel={wheel}
+          onClickCapture={tooSoon}
+          onDoubleClickCapture={tooSoon}
           className="min-h-0 flex-1 fade-edges overflow-y-auto piece-strip:overflow-x-auto piece-strip:overflow-y-hidden piece-strip:[--fade:0px]"
         >
           <div className="flex min-h-full flex-col gap-2 piece-strip:flex-row">
@@ -394,11 +440,11 @@ export function DetectionsPanel() {
                 detail="Verses Hark hears are listed here, ready to show."
               />
             )}
-            {entries.map((e, i) =>
+            {rows.map((e) =>
               e.kind === "song" ? (
-                <SongDetectionRow key={e.key} detection={e.detection} newest={i === 0} />
+                <SongDetectionRow key={e.key} detection={e.detection} newest={e === entries[0]} />
               ) : (
-                <DetectionRow key={e.key} detection={e.detection} newest={i === 0} />
+                <DetectionRow key={e.key} detection={e.detection} newest={e === entries[0]} />
               ),
             )}
           </div>
