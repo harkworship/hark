@@ -210,6 +210,8 @@ describe("program video and output player together", () => {
       await deliver()
       for (const v of [engine(), output()]) {
         v.currentTime = 0
+        // The output's player is a new one, which jsdom gives no length.
+        set(v, { duration: 10 })
         v.dispatchEvent(new Event("loadstart"))
         expect(v.style.visibility).toBe("hidden")
         v.dispatchEvent(new Event("loadedmetadata"))
