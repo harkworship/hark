@@ -81,7 +81,7 @@ const SHORT = new Map(
   63 2jn 2jhn 2jo
   64 3jn 3jhn 3jo
   65 jd
-  66 rv`
+  66 rv revelations`
     .trim()
     .split("\n")
     .flatMap((line) => {
@@ -100,7 +100,7 @@ function shortForm(typed: string, books: Book[]): Book | undefined {
 
 /**
  * Read a typed reference. Takes ":", "." or a space between chapter and verse,
- * an en dash for a range, ignores a trailing ":" or "-" while the operator is
+ * "verse" or "v", an en dash for a range, ignores a trailing ":" or "-" while the operator is
  * still typing, and takes either numeral style for numbered books. In a book
  * of one chapter, such as Jude, one number is a verse. Chapter 0 and verse 0
  * are no place.
@@ -109,6 +109,8 @@ export function readReference(query: string, books: Book[]): ParsedReference | n
   const q = query
     .trim()
     .replace(/–/g, "-")
+    .replace(/(\p{L})\.?\s+(?:chapter|ch)\.?\s*(?=\d)/giu, "$1 ")
+    .replace(/(\d)\s*(?:v|ve|ver|vers|verses?|vs)\.?\s*(?=\d|$)/gi, "$1:")
     .replace(/[:.-]\s*$/, "")
     .replace(/(\d)\s*\.\s*(?=\d)/g, "$1:")
     .replace(/(\d)\s+(?=\d+\s*(?:-\s*\d+\s*)?$)/, "$1:")

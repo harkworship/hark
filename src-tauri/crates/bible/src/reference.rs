@@ -68,7 +68,7 @@ const SHORT: &[(i32, &[&str])] = &[
     (63, &["2jn", "2jhn", "2jo"]),
     (64, &["3jn", "3jhn", "3jo"]),
     (65, &["jd"]),
-    (66, &["rv"]),
+    (66, &["rv", "revelations"]),
 ];
 
 /// Lower case, no accents, no spaces or dots: "1 Cor." and "1cor" compare equal.
@@ -175,6 +175,29 @@ struct Numbers<'a> {
     bare_range: bool,
 }
 
+/// "3 verse 16" and "3v16" as "3:16", and "john chapter 3" as "john 3". The start of
+/// "verse" counts too, since the operator may still be typing it.
+fn without_words(query: &str) -> String {
+    let mut out = String::with_capacity(query.len());
+    let mut rest = query;
+    while let Some(at) = rest.find(char::is_alphabetic) {
+        out.push_str(&rest[..at]);
+        let end = rest[at..].find(|c: char| !c.is_alphabetic()).map_or(rest.len(), |n| at + n);
+        let word = rest[at..end].to_lowercase();
+        let typed = &rest[at..end];
+        rest = &rest[end..];
+        let after_number = out.trim_end().ends_with(|c: char| c.is_ascii_digit());
+        let before_number =
+            rest.trim_start_matches(['.', ' ']).starts_with(|c: char| c.is_ascii_digit());
+        if after_number && ("verses".starts_with(&word) || word == "vs") {
+            out.push(':');
+        } else if !(before_number && letters(&out) > 0 && matches!(word.as_str(), "chapter" | "ch")) {
+            out.push_str(typed);
+        }
+    }
+    out + rest
+}
+
 /// The numbers at the end of the query and the book name before them. A
 /// trailing ":" or "-" is ignored while the operator is still typing, and an
 /// en dash is a hyphen.
@@ -225,13 +248,15 @@ fn read_numbers(query: &str) -> Option<Numbers<'_>> {
 
 /// Read a typed reference against a translation's books.
 ///
-/// `John 3:16`, `jn 3.16`, `1 cor 13:4-7`, `I John 4` and `Jude 3-5` all work.
+/// `John 3:16`, `jn 3.16`, `john 3 verse 16`, `1 cor 13:4-7`, `I John 4` and `Jude 3-5` all
+/// work.
 /// A chapter alone has no verse. Chapter and verse 0, and a chapter the book
 /// doesn't have, are no place. In a book of one chapter a single number is a
 /// verse, as in `Jude 3`.
 #[must_use]
 pub fn parse_typed_reference<'a>(query: &str, books: &'a [Book]) -> Option<TypedReference<'a>> {
-    let numbers = read_numbers(query)?;
+    let query = without_words(query);
+    let numbers = read_numbers(&query)?;
     let book = find_book(numbers.book, books)?;
     let (mut chapter, mut verses) = (numbers.chapter, numbers.verses);
     if book.chapters == 1 && verses.is_none() && chapter > 1 {
@@ -287,6 +312,22 @@ mod tests {
         let john316 = Some((43, 3, Some(16), Some(16)));
         for q in ["john 3:16", "John 3:16", "  JOHN 3 : 16 ", "jn 3:16", "john 3.16", "john 3 16", "joh 3:16", "john 3:16:", "john 3:16-", "john 3:16–"] {
             assert_eq!(read(q), john316, "{q}");
+        }
+    }
+
+    #[test]
+    fn the_words_people_put_between_the_numbers_are_read() {
+        let john316 = Some((43, 3, Some(16), Some(16)));
+        for q in ["john 3 verse 16", "john 3 v 16", "john 3v16", "John 3 V. 16", "john 3 vs16", "john chapter 3 verse 16", "john ch. 3 v16", "john ch3v16"] {
+            assert_eq!(read(q), john316, "{q}");
+        }
+        assert_eq!(read("1 cor 13 verses 4-7"), Some((46, 13, Some(4), Some(7))));
+        // Still typing.
+        for q in ["john 3 v", "john 3 ver", "john 3 verse", "john 3 verse ", "john chapter 3"] {
+            assert_eq!(read(q), Some((43, 3, None, None)), "{q}");
+        }
+        for q in ["verse 16", "chapter 3", "3 verse 16", "john 3 vex 16", "john verse 16", "hymn 100 verse 2"] {
+            assert_eq!(read(q), None, "{q}");
         }
     }
 
@@ -405,7 +446,7 @@ mod tests {
         ("II John", "2John", "2jn 2jhn 2jo"),
         ("III John", "3John", "3jn 3jhn 3jo"),
         ("Jude", "Jude", "jd"),
-        ("Revelation", "Rev", "rv"),
+        ("Revelation", "Rev", "rv revelations"),
     ];
 
     /// The number of the book `typed` names among the 66 Hark ships.

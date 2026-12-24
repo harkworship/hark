@@ -80,6 +80,49 @@ describe("readReference", () => {
     expect(readReference("1 john 3 16", KJV)).toMatchObject({ book: { book_number: 62 } })
   })
 
+  it("reads the words people put between the numbers", () => {
+    const john316 = { book: { book_number: 43 }, chapter: 3, startVerse: 16, endVerse: 16 }
+    for (const typed of [
+      "john 3 verse 16",
+      "john 3 v 16",
+      "john 3v16",
+      "John 3 V. 16",
+      "john 3 vs16",
+      "john chapter 3 verse 16",
+      "john ch. 3 v16",
+      "john ch3v16",
+    ])
+      expect(readReference(typed, KJV), typed).toMatchObject(john316)
+    expect(readReference("1 cor 13 verses 4-7", BOOKS)).toMatchObject({
+      book: { book_number: 46 },
+      chapter: 13,
+      startVerse: 4,
+      endVerse: 7,
+    })
+    // Still typing.
+    for (const typed of [
+      "john 3 v",
+      "john 3 ver",
+      "john 3 verse",
+      "john 3 verse ",
+      "john chapter 3",
+    ])
+      expect(readReference(typed, KJV), typed).toMatchObject({ chapter: 3, startVerse: undefined })
+    for (const typed of [
+      "verse 16",
+      "chapter 3",
+      "3 verse 16",
+      "john 3 vex 16",
+      "john verse 16",
+      "hymn 100 verse 2",
+    ])
+      expect(readReference(typed, KJV), typed).toBeNull()
+    expect(readReference("revelations 3:20", [book(66, "Revelation", "Rev", 22)])).toMatchObject({
+      chapter: 3,
+      startVerse: 20,
+    })
+  })
+
   it("takes the short forms people type", () => {
     expect(readReference("jn 3:16", KJV)).toMatchObject({ book: { book_number: 43 } })
     expect(readReference("mt 5:3", KJV)).toMatchObject({ book: { book_number: 40 } })
