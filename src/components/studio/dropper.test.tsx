@@ -3,7 +3,14 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { SlideGradient } from "@/types/presentation"
-import { cssColour, gradientHexAt, setSlideSampler, stopReadingVideo, videoHexAt } from "./dropper"
+import {
+  cssColour,
+  gradientHexAt,
+  pictureHexAt,
+  setSlideSampler,
+  stopReadingVideo,
+  videoHexAt,
+} from "./dropper"
 import { ColourPicker } from "./colour-picker"
 import { editorGradient, themeGradient } from "./theme/actions"
 
@@ -62,6 +69,40 @@ describe("reading colours", () => {
     // Older themes can hold any angle; they still land between 0 and 360.
     expect(editorGradient({ ...full, angle: 300 }).angle).toBe(30)
     expect(editorGradient({ ...full, angle: -200 }).angle).toBe(250)
+  })
+})
+
+describe("reading a picture", () => {
+  const RealImage = globalThis.Image
+  afterEach(() => {
+    globalThis.Image = RealImage
+  })
+
+  it("asks for a copy it may read, and has its colour once that has loaded", () => {
+    const asked: HTMLCanvasElement[] = []
+    // A green picture that hasn't loaded yet; jsdom loads none itself.
+    globalThis.Image = class {
+      constructor() {
+        const el = document.createElement("canvas")
+        el.width = el.height = 8
+        const g = el.getContext("2d")!
+        g.fillStyle = "#00ff00"
+        g.fillRect(0, 0, 8, 8)
+        asked.push(el)
+        return el
+      }
+    } as unknown as typeof Image
+    const box = { left: 0, top: 0, width: 80, height: 80 }
+    const read = () => pictureHexAt("asset://localhost/green.png", box, "fill", 40, 40)
+    expect(read()).toBe(false)
+    expect(asked[0]).toMatchObject({
+      src: "asset://localhost/green.png",
+      crossOrigin: "anonymous",
+    })
+    Object.assign(asked[0]!, { complete: true, naturalWidth: 8, naturalHeight: 8 })
+    expect(read()).toBe("#00ff00")
+    // The copy is kept, so moving the loupe loads nothing again.
+    expect(asked).toHaveLength(1)
   })
 })
 

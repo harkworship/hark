@@ -1343,6 +1343,29 @@ describe("SlidesStudio", () => {
       expect(document.activeElement).toBe(canvas())
     })
 
+    it("keeps an item's shape when its W or H is typed in Position", () => {
+      focusCanvas()
+      act(() => ps().updateElement(shape().id, { w: 400, h: 200 }, false))
+      act(() => ps().setSelection([shape().id]))
+      click(get("button", "Position"))
+      const size = (label: "W" | "H", value: string) => {
+        const box = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
+        act(() => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+            box,
+            value,
+          )
+          box.dispatchEvent(new Event("input", { bubbles: true }))
+        })
+        key(box, "Enter")
+        return [shape().w, shape().h]
+      }
+      expect(size("W", "600")).toEqual([600, 300])
+      expect(size("H", "100")).toEqual([200, 100])
+      click(get("button", "Keep shape: on"))
+      expect(size("W", "500")).toEqual([500, 100])
+    })
+
     it("Esc in a Position box drops what was typed and closes the panel", async () => {
       focusCanvas()
       act(() => ps().setSelection([shape().id]))
@@ -3882,6 +3905,12 @@ describe("SlidesStudio", () => {
         expect(saved()).toBe(typed)
       })
 
+      it("keeps the box open when there is nothing to redo", () => {
+        openBox([{ runs: [{ text: "Grace" }] }])
+        press(true)
+        expect(studioUi.get().editingTextId).toBe(text().id)
+      })
+
       it("restores the typing in the open box, the deck and the closed slide", () => {
         act(() => ps().updateElement(shape().id, { x: shape().x + 40 }))
         const box = openBox([{ runs: [{ text: "Grace" }] }])
@@ -3939,6 +3968,29 @@ describe("SlidesStudio", () => {
           expect(pressed(name)).toBe("false")
         } finally {
           exec.mockRestore()
+          state.mockRestore()
+        }
+      })
+
+      it("Bold follows the caret between plain and bold words", () => {
+        const box = openBox([
+          { runs: [{ text: "Grace " }, { text: "to", fontWeight: 700 }, { text: " you" }] },
+        ])
+        // jsdom answers no queryCommandState, so this reads the word at the caret.
+        const state = vi.spyOn(document, "queryCommandState").mockImplementation((cmd) => {
+          const at = window.getSelection()!.anchorNode?.parentElement?.closest("span")
+          return cmd === "bold" && at?.style.fontWeight === "700"
+        })
+        try {
+          for (const [word, on] of [
+            ["Grace ", "false"],
+            ["to", "true"],
+            [" you", "false"],
+          ]) {
+            selectFrom([textNodes(box).find((n) => n.data === word)!, 1])
+            expect(pressed("Bold")).toBe(on)
+          }
+        } finally {
           state.mockRestore()
         }
       })
@@ -4180,6 +4232,15 @@ describe("SlidesStudio", () => {
         key(box, "z", { ctrlKey: true, shiftKey: true })
         key(box, "Escape")
         expect([drawn("Grace "), drawn("to"), drawn(" you")]).toEqual([true, false, true])
+      })
+
+      it("leaves a word its colour when its underline goes", () => {
+        const box = openBox([
+          { runs: [{ text: "Grace " }, { text: "to", underline: true, color: "#ff0000" }] },
+        ])
+        selectWord(box, "to")
+        click(get("button", "Underline"))
+        expect(runs()).toEqual([[{ text: "Grace " }, { text: "to", color: "#ff0000" }]])
       })
 
       it("opens a box with a run that has it off without drawing it there", () => {

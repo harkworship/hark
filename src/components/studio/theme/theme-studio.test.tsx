@@ -1635,6 +1635,18 @@ describe("Theme Studio", () => {
       expect(themeUi.get().play).toBeNull()
     })
 
+    it("plays to its end when it was stopped early and pressed again", async () => {
+      const length = playLength(d(), false)
+      click(get("button", "Play transition"))
+      await pass(length / 2)
+      key(slide(), "Escape")
+      click(get("button", "Play transition"))
+      await pass(length * 0.75)
+      expect(themeUi.get().play).not.toBeNull()
+      await pass(length / 2)
+      expect(themeUi.get().play).toBeNull()
+    })
+
     it("keeps playing when the studio around it re-renders", async () => {
       click(get("button", "Play transition"))
       await frames()
@@ -2591,6 +2603,15 @@ describe("Theme Studio", () => {
       click(get("button", "Layers"))
     })
 
+    it("marks only the row picked on the stage", () => {
+      act(() => themeUi.set({ sel: "verse" }))
+      const pressed = (name: string) =>
+        row(name).querySelector("[aria-pressed]")!.getAttribute("aria-pressed")
+      expect([pressed("Verse text"), pressed("Reference")]).toEqual(["true", "false"])
+      click(row("Reference").querySelector<HTMLElement>("[aria-pressed]")!)
+      expect([pressed("Verse text"), pressed("Reference")]).toEqual(["false", "true"])
+    })
+
     it("lands on the next row after a row is removed", async () => {
       const gone = get("button", "Remove logo")
       act(() => gone.focus())
@@ -2654,6 +2675,13 @@ describe("Theme Studio", () => {
       click(get("menuitem", "Use for Scripture"))
       expect(marked()).toEqual(["Sunday night"])
       expect(nameOf(lookTile("Classic Dark"))).not.toContain("default")
+    })
+
+    it("makes the hymns' theme Scripture's too", () => {
+      act(() => bs().setDefaultTheme("song", "own-1"))
+      menu("Sunday night")
+      click(get("menuitem", "Use for Scripture"))
+      expect(bs().scriptureThemeId).toBe("own-1")
     })
 
     it("asks first when there are unsaved changes", () => {

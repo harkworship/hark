@@ -503,6 +503,14 @@ describe("Song theme studio", () => {
       expect(songDesignOf(d()).layout).not.toBe("split-title")
     })
 
+    it("says which layout the choruses keep, while they keep one", () => {
+      click(get("button", "Layouts"))
+      click(get("button", "Two columns"))
+      expect(studio().textContent).toContain("Choruses keep Centred.")
+      click(get("switch", "Include choruses"))
+      expect(studio().textContent).not.toContain("Choruses keep")
+    })
+
     it("turns Include choruses on and off again, and choruses follow while on", () => {
       click(get("button", "Layouts"))
       click(get("switch", "Include choruses"))
@@ -600,6 +608,29 @@ describe("Song theme studio", () => {
       await frames()
       const verse = shownVerse()
       expect(diff(outputRender(d(), verse, canvas), outputRender(asVerse, verse, canvas))).toBe(0)
+    })
+
+    it("puts the chorus back to the verses' look, still styled apart", () => {
+      click(get("button", "Sections"))
+      click(get("button", "Chorus"))
+      click(get("switch", "Same as verses"))
+      click(get("button", "Chorus colour #f2c86b"))
+      click(get("button", "Reset chorus style"))
+      expect(d().song?.chorus?.text.color).toBe(d().verseText.color)
+      expect(get("switch", "Same as verses").getAttribute("aria-checked")).toBe("false")
+      click(get("button", "Chorus colour #f2c86b"))
+      expect(d().song?.chorus?.text.color).toBe("#f2c86b")
+    })
+
+    it("says choruses use the verses' darkness only while they do", () => {
+      act(() => setPhoto("data:image/png;base64,c2VjdGlvbnM="))
+      click(get("button", "Sections"))
+      const says = () => studio().textContent!.includes("Choruses use the verse darkness")
+      expect(says()).toBe(false)
+      click(get("button", "Chorus"))
+      expect(says()).toBe(true)
+      click(get("switch", "Same as verses"))
+      expect(says()).toBe(false)
     })
 
     it("sets the letter case of verses, the chorus and the title", () => {
@@ -1244,6 +1275,8 @@ describe("Song theme studio looks drawer", () => {
       expect(lookNames()).toEqual(
         SONG_LOOKS.filter((l) => l.tags.includes(feel)).map((l) => l.name),
       )
+      const on = [...chips.querySelectorAll('[aria-pressed="true"]')]
+      expect(on.map((c) => c.textContent?.toLowerCase())).toEqual([feel])
     }
     click(within(chips, "button", "All"))
     expect(lookNames()).toHaveLength(SONG_LOOKS.length)

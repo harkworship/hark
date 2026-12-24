@@ -69,6 +69,8 @@ describe("distanceChips", () => {
     expect(chips).toContainEqual(expect.objectContaining({ axis: "x", from: 500, to: 1920 }))
     expect(chips).toContainEqual(expect.objectContaining({ axis: "y", from: 0, to: 400 }))
     expect(chips).toContainEqual(expect.objectContaining({ axis: "y", from: 500, to: 1080 }))
+    // Each number sits level with the middle of the box being moved.
+    expect(chips.map((c) => c.cross)).toEqual([450, 450, 450, 450])
   })
 
   it("ignores neighbours that do not overlap on the other axis", () => {
