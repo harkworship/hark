@@ -36,13 +36,6 @@ pub struct Verse {
     pub text: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CrossReference {
-    pub from_ref: String,
-    pub to_ref: String,
-    pub votes: i32,
-}
-
 /// A compact verse row used for client-side search indexing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchVerse {

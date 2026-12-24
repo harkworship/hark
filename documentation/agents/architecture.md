@@ -9,7 +9,7 @@ The Rust side is a Tauri app (`src-tauri/src`) over a workspace of crates:
 - `audio` captures the mic with cpal, runs voice activity detection and level metering.
 - `stt` turns speech into text with Whisper offline or Deepgram online.
 - `detection` finds verses from direct references, from paraphrase through local embeddings over every verse, and from reading mode once a chapter is announced. It also catches hymn numbers and song titles.
-- `bible` reads `hark.db` (SQLite): translations, cross references, hymnals and songs, plus search.
+- `bible` reads `hark.db` (SQLite): translations, hymnals and songs, plus search.
 - `broadcast` sends frames to NDI.
 - `api` runs the OSC and HTTP servers and the phone page.
 - `notes` (`hark-notes`) is the Hark Cloud client: sign-in, the saved session and sermon summaries.

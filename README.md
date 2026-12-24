@@ -139,7 +139,7 @@ src/                 React app: components, hooks, zustand stores, lib
 src-tauri/           Tauri shell and Rust workspace
   crates/audio       mic capture and levels (cpal)
   crates/stt         Whisper and Deepgram
-  crates/bible       SQLite Bible, full-text search, cross references, hymnals
+  crates/bible       SQLite Bible, full-text search, hymnals
   crates/detection   reference parsing, embeddings search, reading mode, songs
   crates/broadcast   NDI output
   crates/api         phone server, relay client, OSC and HTTP remote control

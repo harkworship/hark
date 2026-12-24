@@ -15,7 +15,7 @@ use crate::state::{
     bible_change, bible_db, lock_or_recover, number_switch, off_workers, ActiveTranslation,
     AppState,
 };
-use hark_bible::{Book, CrossReference, Translation, Verse};
+use hark_bible::{Book, Translation, Verse};
 
 /// What went wrong when the library opened, so the main window can say so.
 #[tauri::command]
@@ -76,18 +76,6 @@ pub async fn search_verses(
 ) -> Result<Vec<Verse>, String> {
     let db = bible_db(&state)?;
     off_workers(move || db.search_verses(&query, translation_id, limit)).await
-}
-
-#[tauri::command(async)]
-pub fn get_cross_references(
-    state: State<'_, Mutex<AppState>>,
-    book_number: i32,
-    chapter: i32,
-    verse: i32,
-) -> Result<Vec<CrossReference>, String> {
-    let db = bible_db(&state)?;
-    db.get_cross_references(book_number, chapter, verse)
-        .map_err(|e| e.to_string())
 }
 
 /// Get the active translation ID

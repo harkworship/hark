@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 import { useBibleStore } from "@/stores"
 import { scheduleActions } from "@/stores/schedule-store"
-import type { Translation, Verse, CrossReference, ScheduleSource } from "@/types"
+import type { Translation, Verse, ScheduleSource } from "@/types"
 
 // Plain functions over getState(), so components can call them without
 // listing them as effect dependencies.
@@ -83,22 +83,11 @@ async function fetchVerse(
   })
 }
 
-async function loadCrossReferences(bookNumber: number, chapter: number, verse: number) {
-  const refs = await invoke<CrossReference[]>("get_cross_references", {
-    bookNumber,
-    chapter,
-    verse,
-  })
-  useBibleStore.getState().setCrossReferences(refs)
-  return refs
-}
-
 // Stable references that never change between renders
 export const bibleActions = {
   loadTranslations,
   loadChapter,
   fetchVerse,
-  loadCrossReferences,
   /**
    * Selecting a verse by click, arrow keys, detection or queue cues it into
    * Preview. It only goes live when the operator hits Take. `source` says

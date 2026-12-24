@@ -3,7 +3,7 @@ import { notify } from "@/engine/notify"
 import { openStore, saveOrReport } from "@/lib/saved-store"
 import { invoke } from "@tauri-apps/api/core"
 import type { Store } from "@tauri-apps/plugin-store"
-import type { Translation, Verse, CrossReference } from "@/types"
+import type { Translation, Verse } from "@/types"
 
 /**
  * The backend's active translation and its revision. Every change there, from
@@ -22,7 +22,6 @@ export interface BibleState {
   translationRevision: number
   selectedVerse: Verse | null
   currentChapter: Verse[]
-  crossReferences: CrossReference[]
 
   setTranslations: (translations: Translation[]) => void
   setActiveTranslation: (id: number) => void
@@ -34,7 +33,6 @@ export interface BibleState {
   followTranslation: (active: ActiveTranslation) => void
   selectVerse: (verse: Verse | null) => void
   setCurrentChapter: (verses: Verse[]) => void
-  setCrossReferences: (refs: CrossReference[]) => void
 }
 
 export const useBibleStore = create<BibleState>((set) => ({
@@ -43,7 +41,6 @@ export const useBibleStore = create<BibleState>((set) => ({
   translationRevision: 0,
   selectedVerse: null,
   currentChapter: [],
-  crossReferences: [],
 
   setTranslations: (translations) => set({ translations }),
   setActiveTranslation: (activeTranslationId) => set({ activeTranslationId }),
@@ -55,7 +52,6 @@ export const useBibleStore = create<BibleState>((set) => ({
     ),
   selectVerse: (selectedVerse) => set({ selectedVerse }),
   setCurrentChapter: (currentChapter) => set({ currentChapter }),
-  setCrossReferences: (crossReferences) => set({ crossReferences }),
 }))
 
 /**

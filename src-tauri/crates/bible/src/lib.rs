@@ -14,7 +14,6 @@ pub mod error;
 pub mod db;
 pub mod lookup;
 pub mod search;
-pub mod crossref;
 pub mod songs;
 pub mod hymnals;
 pub mod reference;

@@ -149,7 +149,6 @@ fn commands_for_the_windows() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sy
         commands::bible::get_verse,
         commands::bible::search_verses,
         commands::bible::get_translation_verses_for_search,
-        commands::bible::get_cross_references,
         commands::packs::pack_catalogue,
         commands::packs::add_bible,
         commands::packs::remove_bible,
