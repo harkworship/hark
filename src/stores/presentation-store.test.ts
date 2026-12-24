@@ -582,6 +582,22 @@ describe("summary themes in the store", () => {
     expect(s().themeDraftName).toBe("Notes copy 2")
   })
 
+  it("opens a built-in presentation theme as a copy, so two themes never share a name", async () => {
+    await stored([])
+    const { hydratePresentationThemes, usePresentationStore } = await import("./presentation-store")
+    await hydratePresentationThemes()
+    const s = () => usePresentationStore.getState()
+    const { id, name } = s().themes.find((t) => t.builtin && t.kind !== "summary")!
+    s().openThemeDesigner(id)
+    expect(s().themeDraftName).toBe(`${name} copy`)
+    s().saveThemeDesigner()
+    // Saved again, it's the same theme.
+    s().openThemeDesigner(s().themeEditingId!)
+    expect(s().themeDraftName).toBe(`${name} copy`)
+    s().openThemeDesigner(id)
+    expect(s().themeDraftName).toBe(`${name} copy 2`)
+  })
+
   it("refuses to delete a theme in use today", async () => {
     await stored([await mine("sum", { kind: "summary" })])
     const { hydratePresentationThemes, usePresentationStore } = await import("./presentation-store")

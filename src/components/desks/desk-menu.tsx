@@ -69,8 +69,9 @@ export function DeskButton() {
             data-desk-button
             aria-label={`Desk: ${current.name}${key ? `, ${key}` : ""}`}
           >
-            {/* In a small window the name needs the room more. */}
-            <LayoutGridIcon className="max-[1279px]:hidden" />
+            {/* In a small window the name needs the room more. With the icon,
+                even "Worship" is cut short below 1440 px. */}
+            <LayoutGridIcon className="bar-tight:hidden" />
             <span className="truncate">{current.name}</span>
             <ChevronDownIcon className="size-4! text-text-2 transition-transform in-aria-expanded:rotate-180" />
           </Button>

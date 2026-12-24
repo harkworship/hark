@@ -44,9 +44,9 @@ export const themeDesigner: Part<DesignerState> = (set, get) => ({
       past: [],
       future: [],
       themeEditingId: theme?.id ?? "new",
-      // A built-in is never edited in place, so a summary look opens as its own copy.
+      // A built-in is never edited in place, so it opens as its own copy.
       themeDraftName: theme
-        ? theme.builtin && themeKind === "summary"
+        ? theme.builtin
           ? copyThemeName(theme.name, get().themes)
           : theme.name
         : themeKind === "summary"

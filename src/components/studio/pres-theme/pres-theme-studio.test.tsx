@@ -443,7 +443,7 @@ describe("Presentation theme Studio", () => {
       await written()
       expect(disk.themeWrites).toBe(1)
       expect(bar().textContent).toContain("All changes saved")
-      expect((disk.saved as PresentationTheme[]).map((t) => t.name)).toEqual(["Black"])
+      expect((disk.saved as PresentationTheme[]).map((t) => t.name)).toEqual(["Black copy"])
     })
 
     it("keeps an edit made while the save was out as unsaved", async () => {

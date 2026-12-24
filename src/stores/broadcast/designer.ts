@@ -1,4 +1,5 @@
 /** The theme designer and its draft. */
+import { copyThemeName } from "@/lib/summary-theme"
 import { editsGoLive } from "./output"
 import { feedCarries } from "./on-air"
 import type { BroadcastState, Part, DesignerState } from "./state"
@@ -77,14 +78,14 @@ export const designer: Part<DesignerState> = (set, get) => ({
     const { draftTheme } = was
     if (!draftTheme) return
     // If editing a builtin, save as a new custom theme. A name the operator
-    // typed is kept. The builtin's own name gets "(Custom)" so the two differ.
+    // typed is kept. The builtin's own name gets "copy" so the two differ.
     if (draftTheme.builtin) {
       const original = get().themes.find((t) => t.id === draftTheme.id)
       const renamed = !!original && original.name !== draftTheme.name
       const customTheme = {
         ...draftTheme,
         id: crypto.randomUUID(),
-        name: renamed ? draftTheme.name : `${draftTheme.name} (Custom)`,
+        name: renamed ? draftTheme.name : copyThemeName(draftTheme.name, get().themes),
         builtin: false,
         createdAt: Date.now(),
         updatedAt: Date.now(),

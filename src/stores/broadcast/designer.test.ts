@@ -202,6 +202,11 @@ describe("saving over a built-in theme", () => {
 
   it("keeps the name typed, and marks a copy that kept the built-in's name", () => {
     expect(saved("Easter")).toMatchObject({ name: "Easter", builtin: false })
-    expect(saved()).toMatchObject({ name: `${BUILTIN_THEMES[2].name} (Custom)`, builtin: false })
+    const { name } = BUILTIN_THEMES[2]
+    expect(saved()).toMatchObject({ name: `${name} copy`, builtin: false })
+    // The built-in edited again is a second copy, and the two names differ.
+    store().startEditing(BUILTIN_THEMES[2].id)
+    store().saveDraft()
+    expect(store().themes.at(-1)).toMatchObject({ name: `${name} copy 2`, builtin: false })
   })
 })
