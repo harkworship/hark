@@ -50,6 +50,7 @@ describe("sticky media patches", () => {
 
     beforeEach(() => {
       useMediaStore.setState({ items: [photo, clip] })
+      useScheduleStore.setState({ cuedItem: null, liveItem: null })
       useScheduleStore.getState().addMedia(photo)
       useScheduleStore.getState().addMedia(clip)
     })
@@ -68,10 +69,29 @@ describe("sticky media patches", () => {
       expect(mediaOf(1)?.outPoint).toBeUndefined()
     })
 
+    it("keeps them on the copies in Preview and on screen, from the library too", () => {
+      const other = { ...clip, id: "v2" }
+      const held = (media: MediaItem) =>
+        ({
+          kind: "media",
+          id: media.id,
+          media,
+          source: "manual",
+          confidence: 1,
+          addedAt: 0,
+        }) as const
+      useScheduleStore.setState({ cuedItem: held(other), liveItem: held(clip) })
+      keepOnItem("v2", { mute: true })
+      keepOnItem(clip.id, { inPoint: 4 })
+      const { cuedItem, liveItem } = useScheduleStore.getState()
+      expect(cuedItem).toEqual(held({ ...other, mute: true }))
+      expect(liveItem).toEqual(held({ ...clip, inPoint: 4 }))
+    })
+
     it("leaves the schedule alone for a clip that isn't in it", () => {
-      const before = rows()
+      const before = useScheduleStore.getState()
       keepOnItem("another", { loop: true })
-      expect(rows()).toBe(before)
+      expect(useScheduleStore.getState()).toBe(before)
     })
   })
 })

@@ -63,7 +63,7 @@ export interface ScheduleState {
     opts?: { source?: ScheduleSource; confidence?: number; again?: boolean } & SongDisplayOpts,
   ) => void
   addMedia: (media: MediaItem, opts?: { source?: ScheduleSource }) => void
-  /** Change the settings kept on the row of this image or video, if it has one. */
+  /** Change this picture or clip's settings on its row, and on the copies cued and on screen. */
   updateMedia: (mediaId: string, patch: Partial<MediaItem>) => void
   addPresentation: (
     presentation: Presentation,

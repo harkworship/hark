@@ -150,15 +150,16 @@ export const scheduleActions = {
     const target = cuedIndex + delta
     if (target >= 0 && target < itemSlides(cuedItem).length) cueItem(cuedItem, target)
   },
+  /** Home and End. A picture or clip has one part, so it plays on. */
   firstSlide: () => {
     const { liveItem, liveSlideIndex } = useScheduleStore.getState()
-    if (!liveItem || !liveOnAir()) return
+    if (!liveItem || liveItem.kind === "media" || !liveOnAir()) return
     if (singleVerse(liveItem)) stepInChapter("live", liveItem, liveSlideIndex, "first")
     else liveGoto(liveItem, 0)
   },
   lastSlide: () => {
     const { liveItem, liveSlideIndex } = useScheduleStore.getState()
-    if (!liveItem || !liveOnAir()) return
+    if (!liveItem || liveItem.kind === "media" || !liveOnAir()) return
     if (singleVerse(liveItem)) stepInChapter("live", liveItem, liveSlideIndex, "last")
     else liveGoto(liveItem, liveSlidesOf(liveItem).length - 1)
   },

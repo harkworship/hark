@@ -89,13 +89,15 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
 
   updateMedia: (mediaId, patch) =>
     set((state) => {
-      const holds = (i: ScheduleItem) => i.kind === "media" && i.media.id === mediaId
-      if (!state.items.some(holds)) return state
-      return {
-        items: state.items.map((i) =>
-          i.kind === "media" && holds(i) ? { ...i, media: { ...i.media, ...patch } } : i,
-        ),
-      }
+      const kept = <T extends ScheduleItem | null>(i: T): T =>
+        i?.kind === "media" && i.media.id === mediaId
+          ? { ...i, media: { ...i.media, ...patch } }
+          : i
+      const items = state.items.map(kept)
+      const next = { cuedItem: kept(state.cuedItem), liveItem: kept(state.liveItem) }
+      const row = items.some((i, at) => i !== state.items[at])
+      if (!row && next.cuedItem === state.cuedItem && next.liveItem === state.liveItem) return state
+      return row ? { ...next, items } : next
     }),
 
   addPresentation: (presentation, opts) =>

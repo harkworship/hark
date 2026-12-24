@@ -133,6 +133,19 @@ describe("a row dragged in the schedule", () => {
   })
 })
 
+describe("a clip on screen", () => {
+  it("plays on through Home and End, as it has only one part", () => {
+    const clip = { id: "m1", name: "Welcome", kind: "video", src: "/w.mp4" } as unknown as MediaItem
+    scheduleActions.cueMedia(clip)
+    scheduleActions.commitLive()
+    const up = useBroadcastStore.getState()
+    expect(up.programMedia?.id).toBe("m1")
+    scheduleActions.lastSlide()
+    scheduleActions.firstSlide()
+    expect(useBroadcastStore.getState()).toBe(up)
+  })
+})
+
 describe("a verse on screen and its chapter", () => {
   it("goes to the chapter's first verse on Home and its last on End", async () => {
     await showVerse(3)
