@@ -246,7 +246,7 @@ describe("empty library", () => {
   })
 
   it("Songs offers to import a hymnal, and no Add song", async () => {
-    useSongStore.getState().setResults([])
+    useSongStore.getState().setResults([], "")
     await show(<SongsTab />)
     const e = empty()
     expect(e.title).toBe("No songs yet")
@@ -259,7 +259,7 @@ describe("empty library", () => {
     await show(<SongsTab />)
     expect(empty().el).toBeNull()
     expect(host.textContent).not.toContain("No songs yet")
-    await act(async () => useSongStore.getState().setResults([]))
+    await act(async () => useSongStore.getState().setResults([], ""))
     expect(empty().title).toBe("No songs yet")
   })
 

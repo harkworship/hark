@@ -13,15 +13,23 @@ const BROWSE_LIMIT = 2000
 
 const HYMNALS_FAILED = "hymnals-failed"
 
+/** Numbers the list requests, and the newest one whose list went in. */
+let listsAsked = 0
+let listShown = 0
+
 /**
  * Load the available hymnals and fix up the selection, or `choose` one that
  * is new to the list. If that slug doesn't exist or is turned off, and isn't
  * "All", fall back to "sda" when it's on, else the first hymnal still on,
- * else null (All). Says whether they loaded.
+ * else null (All). Says whether they loaded. A list asked for before one
+ * already shown is older, so when it lands late it changes nothing.
  */
 async function loadHymnals(choose?: string): Promise<boolean> {
+  const list = ++listsAsked
   try {
     const hymnals = await invoke<HymnalInfo[]>("list_hymnals")
+    if (list < listShown) return true
+    listShown = list
     const { selectedHymnal, setHymnals, setSelectedHymnal } = useSongStore.getState()
     setHymnals(hymnals)
     notify.clear(HYMNALS_FAILED)
@@ -38,13 +46,14 @@ async function loadHymnals(choose?: string): Promise<boolean> {
     }
     return true
   } catch (e) {
-    useSongStore.getState().setHymnals([])
+    // A newer list is in already, so nothing is missing. An older one stays to pick from.
+    if (list < listShown) return true
     notify.error("The hymnals did not load", {
       detail: String(e),
       id: HYMNALS_FAILED,
       action: {
         label: "Try again",
-        run: () => void loadHymnals().then(() => search("")),
+        run: () => void loadHymnals().then(refresh),
       },
     })
     return false
@@ -57,8 +66,6 @@ async function loadHymnals(choose?: string): Promise<boolean> {
  */
 let typed: ReturnType<typeof setTimeout> | undefined
 
-/** The last query searched, so a hymnal switch can run it again. */
-let lastQuery = ""
 /** The newest search. An older one that answers late is dropped. */
 let asked = 0
 
@@ -70,7 +77,7 @@ let asked = 0
 async function search(query: string) {
   clearTimeout(typed)
   typed = undefined
-  lastQuery = query
+  useSongStore.getState().setQuery(query)
   const ticket = ++asked
   const q = query.trim()
   const hymnal = useSongStore.getState().selectedHymnal
@@ -82,7 +89,7 @@ async function search(query: string) {
           limit: SEARCH_LIMIT,
         })
       : await invoke<SongSummary[]>("list_songs", { hymnal, limit: BROWSE_LIMIT })
-    if (ticket === asked) useSongStore.getState().setResults(rows)
+    if (ticket === asked) useSongStore.getState().setResults(rows, query)
   } catch (e) {
     console.error("[songs] search failed", e)
     if (ticket === asked) useSongStore.getState().setSearchFailed()
@@ -91,13 +98,14 @@ async function search(query: string) {
 
 /** Search once typing pauses for 200 ms. */
 function searchTyped(query: string) {
+  useSongStore.getState().setQuery(query)
   clearTimeout(typed)
   typed = setTimeout(() => void search(query), 200)
 }
 
-/** Run the last search again, after the hymnals that are on change. */
+/** Search for the words in the field again, after the hymnals change. */
 function refresh() {
-  return search(lastQuery)
+  return search(useSongStore.getState().query)
 }
 
 /** Plain functions over getState(), so the engine and components share them. */

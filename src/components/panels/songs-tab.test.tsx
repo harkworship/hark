@@ -300,6 +300,59 @@ describe("songs tab", () => {
     }
   })
 
+  it("shows the words of the last search when the tab opens again, beside what they found", async () => {
+    vi.useFakeTimers()
+    try {
+      useSongStore.setState({ selectedSong: null })
+      await act(async () => root.render(<SongsTab />))
+      type(document.querySelector("input")!, "zzz")
+      await act(() => vi.advanceTimersByTimeAsync(200))
+      expect(document.body.textContent).toContain("Nothing found for “zzz”")
+
+      act(() => root.render(null))
+      await act(async () => root.render(<SongsTab />))
+      expect(document.querySelector("input")!.value).toBe("zzz")
+      expect(document.body.textContent).toContain("Nothing found for “zzz”")
+      expect(document.body.textContent).not.toContain("No songs yet")
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("says nothing was found only for words it has searched", async () => {
+    vi.useFakeTimers()
+    try {
+      useSongStore.setState({ selectedSong: null })
+      await act(async () => root.render(<SongsTab />))
+      const field = document.querySelector("input")!
+      type(field, "zzz")
+      await act(() => vi.advanceTimersByTimeAsync(200))
+      type(field, "amazing")
+      expect(document.body.textContent).toContain("Nothing found for “zzz”")
+      expect(document.body.textContent).not.toContain("“amazing”")
+      await act(() => vi.advanceTimersByTimeAsync(200))
+      expect(document.body.textContent).toContain("Nothing found for “amazing”")
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("empties the field when something else asks for the whole list", async () => {
+    vi.useFakeTimers()
+    try {
+      useSongStore.setState({ selectedSong: null })
+      await act(async () => root.render(<SongsTab />))
+      const field = document.querySelector("input")!
+      type(field, "zzz")
+      await act(() => vi.advanceTimersByTimeAsync(200))
+      // As a hymnal just imported does.
+      await act(() => songActions.search(""))
+      expect(field.value).toBe("")
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it.each([
     ["types", () => type(document.querySelector("input")!, "grace")],
     [

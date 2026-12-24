@@ -153,7 +153,7 @@ describe("turning hymnals off and on", () => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     island.reset()
     useSettingsStore.setState({ hymnalsOff: [], numberHymnal: "sda" })
-    useSongStore.setState({ hymnals: [], selectedHymnal: null })
+    useSongStore.setState({ hymnals: [], selectedHymnal: null, query: "" })
     document.body.innerHTML = ""
     root = createRoot(document.body.appendChild(document.createElement("div")))
     onOpenChange.mockReset()
@@ -308,6 +308,20 @@ describe("turning hymnals off and on", () => {
       )
     })
 
+  it("takes a deleted hymnal's songs out of a search through every hymnal", async () => {
+    useSongStore.setState({ selectedHymnal: null, query: "grace" })
+    await act(async () => bin("My Songs").click())
+    const remove = [...document.querySelectorAll("button")].find((b) => b.textContent === "Remove")!
+    invoke.mockClear()
+    await act(async () => remove.click())
+    await settle()
+    expect(invoke).toHaveBeenLastCalledWith(
+      "search_songs",
+      expect.objectContaining({ query: "grace", hymnal: null }),
+    )
+    expect(useSongStore.getState().query).toBe("grace")
+  })
+
   it("Esc leaves a rename and keeps the dialog open, then closes it", async () => {
     await act(async () =>
       row("My Songs").querySelector<HTMLButtonElement>('[title="Rename"]')!.click(),
@@ -360,6 +374,18 @@ describe("turning hymnals off and on", () => {
       await press("Cancel")
       expect(row("My Songs").querySelector("input")).toBeNull()
       expect(invoke).not.toHaveBeenCalledWith("rename_hymnal", expect.anything())
+    })
+
+    it("shows beside the songs found when every hymnal is searched", async () => {
+      useSongStore.setState({ selectedHymnal: null, query: "grace" })
+      await typeName("Youth songs")
+      invoke.mockClear()
+      await press("Confirm rename")
+      await settle()
+      expect(invoke).toHaveBeenLastCalledWith(
+        "search_songs",
+        expect.objectContaining({ query: "grace", hymnal: null }),
+      )
     })
 
     it("is saved when the operator clicks somewhere else, as a deck's is", async () => {

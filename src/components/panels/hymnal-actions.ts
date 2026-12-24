@@ -52,6 +52,8 @@ export async function renameHymnal(slug: string, name: string) {
   forgetSongs()
   notify.success(`Renamed to "${name}"`)
   await songActions.loadHymnals()
+  // With all hymnals chosen, the rows name the hymnal each song is from.
+  await songActions.refresh()
 }
 
 export async function deleteHymnal(slug: string, name: string) {
@@ -64,12 +66,10 @@ export async function deleteHymnal(slug: string, name: string) {
   if (settings.hymnalsOff.includes(slug)) {
     await settings.setHymnalsOff(settings.hymnalsOff.filter((s) => s !== slug))
   }
-  // Loading moves the selection off a deleted hymnal. Browse the new
-  // one with an empty query.
+  // Loading moves the selection off a deleted hymnal. Browse the new one with
+  // an empty query. With all of them chosen, its songs leave the list.
   await songActions.loadHymnals()
-  if (wasSelected) {
-    await songActions.search("")
-  }
+  await (wasSelected ? songActions.search("") : songActions.refresh())
 }
 
 /**

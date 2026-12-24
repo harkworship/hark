@@ -178,7 +178,7 @@ describe("Search off the desk", () => {
     await settle()
     expect(host.textContent).toContain("Browse hymn")
     act(() => tab("Media").click())
-    act(() => useSongStore.getState().setResults([hymn(2, "Amazing Grace")]))
+    act(() => useSongStore.getState().setResults([hymn(2, "Amazing Grace")], "amazing"))
     act(() => tab("Songs").click())
     await settle()
     expect(host.textContent).toContain("Browse hymn")

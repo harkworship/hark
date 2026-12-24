@@ -44,35 +44,28 @@ const ALL_HYMNALS = "__all"
  * Hymn library tab. Search by number or title, open a hymn, then click a stanza
  * to send it to the live output. It owns its search input and list, so the
  * search panel only has to mount it. The engine loads the hymnals and the
- * first list (src/engine/songs.ts), and opening the tab browses again, so
- * coming back to the desk keeps what was typed and what it found.
+ * first list (src/engine/songs.ts). The words typed live beside the songs they
+ * found in the song store, so the field and the list agree wherever the tab
+ * opens.
  */
 export function SongsTab() {
   const selectedSong = useSongStore((s) => s.selectedSong)
-  const [query, setQuery] = useState("")
   const searchField = useRef<HTMLInputElement>(null)
   const [manageOpen, setManageOpen] = useState(false)
 
   return (
     <div className="flex min-h-0 flex-auto flex-col">
-      <HymnalSearch
-        query={query}
-        setQuery={setQuery}
-        field={searchField}
-        onManage={() => setManageOpen(true)}
-      />
+      <HymnalSearch field={searchField} onManage={() => setManageOpen(true)} />
       <ManageHymnalsDialog open={manageOpen} onOpenChange={setManageOpen} />
       <div className="min-h-0 grow basis-12 overflow-y-auto">
         {selectedSong ? (
           <OpenSong song={selectedSong} />
         ) : (
           <SongList
-            query={query}
             onClear={() => {
               // The button goes with the empty state. Focus moves to the
               // search field, so the next Space is not Take.
               if (searchField.current) keepFocus(searchField.current)
-              setQuery("")
               void songActions.search("")
             }}
             onImport={() => setManageOpen(true)}
@@ -90,21 +83,17 @@ export function SongsTab() {
 
 /** The search field, the hymnal to search in, and the way to manage hymnals. */
 function HymnalSearch({
-  query,
-  setQuery,
   field,
   onManage,
 }: {
-  query: string
-  setQuery: (query: string) => void
   field: React.Ref<HTMLInputElement>
   onManage: () => void
 }) {
+  const query = useSongStore((s) => s.query)
   // The wait before searching lives in songActions, not here, so a search
   // still lands if the desk hides this tab first. The list then matches the
   // field when the tab shows again.
   const onQueryChange = (value: string) => {
-    setQuery(value)
     // Typing asks for the list, so an open song gives way to it.
     closeSong()
     songActions.searchTyped(value)
@@ -120,7 +109,7 @@ function HymnalSearch({
         placeholder="Search hymns by number or title..."
         className="h-7 flex-1 text-xs"
       />
-      <HymnalSelect query={query} />
+      <HymnalSelect />
       <TooltipProvider>
         <Tooltip>
           <TooltipTrigger asChild>
@@ -135,7 +124,7 @@ function HymnalSearch({
   )
 }
 
-function HymnalSelect({ query }: { query: string }) {
+function HymnalSelect() {
   const hymnals = useSongStore((s) => s.hymnals)
   const hymnalsOff = useSettingsStore((s) => s.hymnalsOff)
   const selectedHymnal = useSongStore((s) => s.selectedHymnal)
@@ -150,7 +139,7 @@ function HymnalSelect({ query }: { query: string }) {
         // A new scope closes any open song and searches now. That drops a
         // typed search still waiting, so it can't race this one.
         closeSong()
-        void songActions.search(query)
+        void songActions.refresh()
       }}
     >
       <SelectTrigger {...hymnalPick.trigger} size="sm" className="h-7 w-[130px] shrink-0 text-xs">
@@ -402,12 +391,10 @@ function addToSchedule(song: Song, again: boolean) {
 
 /** What the search found, or why there is nothing to show. */
 function SongList({
-  query,
   onClear,
   onImport,
   onRetry,
 }: {
-  query: string
   onClear: () => void
   onImport: () => void
   onRetry: () => void
@@ -418,6 +405,8 @@ function SongList({
   // about the library yet.
   const browsed = useSongStore((s) => s.listed)
   const failed = useSongStore((s) => s.failed)
+  // Not the words in the field, which may still wait for their answer.
+  const answered = useSongStore((s) => s.answered)
   if (failed) {
     return (
       <EmptyState
@@ -433,7 +422,9 @@ function SongList({
     )
   }
   if (results.length === 0) {
-    return browsed ? <NoSongs typed={query.trim()} onClear={onClear} onImport={onImport} /> : null
+    return browsed ? (
+      <NoSongs words={answered.trim()} onClear={onClear} onImport={onImport} />
+    ) : null
   }
   // With all hymnals selected, show which hymnal each result is from.
   return <SongRows songs={results} showHymnal={selectedHymnal === null} />
@@ -457,18 +448,18 @@ const SongRows = memo(function SongRows({
 })
 
 function NoSongs({
-  typed,
+  words,
   onClear,
   onImport,
 }: {
-  typed: string
+  words: string
   onClear: () => void
   onImport: () => void
 }) {
-  return typed ? (
+  return words ? (
     <EmptyState
       object="found"
-      title={`Nothing found for “${typed}”`}
+      title={`Nothing found for “${words}”`}
       detail="Check the spelling or try another search."
       className="h-full"
     >

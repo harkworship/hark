@@ -63,6 +63,38 @@ describe("loading the hymnals", () => {
   })
 })
 
+describe("two hymnal lists on their way at once", () => {
+  const hymnal = (slug: string) => ({ slug, name: slug, family: null }) as HymnalInfo
+  const slugs = () => useSongStore.getState().hymnals.map((h) => h.slug)
+
+  it.each(["give", "fail"] as const)(
+    "keeps the newer list when the older one lands after it (%s)",
+    async (settle) => {
+      const slow = later<HymnalInfo[]>()
+      mockInvoke.mockReturnValueOnce(slow.answer).mockResolvedValueOnce([hymnal("new")])
+      const older = songActions.loadHymnals()
+      await songActions.loadHymnals("new")
+      slow[settle]([hymnal("old")])
+      await older
+      expect(slugs()).toEqual(["new"])
+      expect(useSongStore.getState().selectedHymnal).toBe("new")
+      expect(mockError).not.toHaveBeenCalled()
+    },
+  )
+
+  it("still shows an older list while the newer one is on its way", async () => {
+    const slow = later<HymnalInfo[]>()
+    mockInvoke.mockResolvedValueOnce([hymnal("old")]).mockReturnValueOnce(slow.answer)
+    const older = songActions.loadHymnals()
+    const newer = songActions.loadHymnals()
+    await older
+    expect(slugs()).toEqual(["old"])
+    slow.fail("db locked")
+    await newer
+    expect(slugs()).toEqual(["old"])
+  })
+})
+
 describe("hymnals turned off", () => {
   const h = (slug: string, family: string | null = null): HymnalInfo => ({
     slug,
@@ -117,7 +149,9 @@ describe("searching for a song", () => {
   const hit = (id: number) => ({ id, title: `Hymn ${id}` }) as SongSummary
   const found = () => useSongStore.getState().results.map((s) => s.id)
 
-  beforeEach(() => useSongStore.setState({ results: [], listed: false, failed: false }))
+  beforeEach(() =>
+    useSongStore.setState({ query: "", answered: "", results: [], listed: false, failed: false }),
+  )
 
   it("tells a search that failed from one that found nothing", async () => {
     mockInvoke.mockRejectedValueOnce("db locked")
@@ -127,6 +161,30 @@ describe("searching for a song", () => {
     mockInvoke.mockResolvedValueOnce([])
     await songActions.refresh()
     expect(useSongStore.getState()).toMatchObject({ results: [], listed: true, failed: false })
+  })
+
+  it("keeps the words typed beside the songs found, and says which words those are for", async () => {
+    vi.useFakeTimers()
+    try {
+      const slow = later<SongSummary[]>()
+      mockInvoke.mockReturnValue(slow.answer)
+      songActions.searchTyped("grace")
+      expect(useSongStore.getState()).toMatchObject({ query: "grace", answered: "" })
+      await vi.advanceTimersByTimeAsync(200)
+      expect(useSongStore.getState().answered).toBe("")
+      slow.give([hit(1)])
+      await vi.advanceTimersByTimeAsync(0)
+      expect(useSongStore.getState()).toMatchObject({ query: "grace", answered: "grace" })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("empties the field when it browses again", async () => {
+    mockInvoke.mockResolvedValue([])
+    await songActions.search("grace")
+    await songActions.search("")
+    expect(useSongStore.getState()).toMatchObject({ query: "", answered: "" })
   })
 
   it("drops the songs of the search before when a search fails", async () => {

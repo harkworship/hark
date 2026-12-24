@@ -8,7 +8,8 @@ import { songActions } from "@/search/songs"
 export function startSongs(): () => void {
   let stopped = false
   void songActions.loadHymnals().then(() => {
-    if (!stopped) return songActions.search("")
+    // Words typed while the hymnals loaded are searched, not dropped.
+    if (!stopped) return songActions.refresh()
   })
   return () => {
     stopped = true
