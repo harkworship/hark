@@ -108,6 +108,18 @@ describe("hymnal import notice", () => {
     expect(island.get().notice).toMatchObject({ tone: "success" })
   })
 
+  it("takes the last failure down once another file is picked and being named", async () => {
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "import_hark_hymnal" ? Promise.reject("It may be damaged.") : Promise.resolve([]),
+    )
+    await importJson()
+    expect(island.get().errors).toHaveLength(1)
+
+    await press("OpenLyrics")
+    expect(document.body.textContent).toContain("Hymnal name")
+    expect(island.get().errors).toEqual([])
+  })
+
   it("says it worked when nothing went wrong", async () => {
     result.errors = []
     await importJson()

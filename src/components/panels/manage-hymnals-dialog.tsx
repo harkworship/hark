@@ -372,9 +372,9 @@ export function ManageHymnalsDialog({
   /** Run one change to the hymnals. The dialog's buttons wait while it runs. */
   const run = async (work: () => Promise<void>, failed: string) => {
     setBusy(true)
+    notify.clear("hymnals")
     try {
       await work()
-      notify.clear("hymnals")
     } catch (err) {
       notify.error(failed, { id: "hymnals", detail: errorText(err) })
     } finally {
@@ -452,7 +452,11 @@ export function ManageHymnalsDialog({
           <ImportActionsBar
             pending={pending}
             busy={busy}
-            onPendingChange={setPending}
+            onPendingChange={(next) => {
+              // The last failure was about another file.
+              if (next) notify.clear("hymnals")
+              setPending(next)
+            }}
             onImportOpenLyrics={(path, name) =>
               run(() => importOpenLyrics(path, name), NOT_IMPORTED)
             }
