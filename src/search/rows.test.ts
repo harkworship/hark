@@ -47,6 +47,57 @@ describe("buildRows", () => {
     expect(kinds(rows({ query: "welcome" }))).toEqual(["media", "media", "deck"])
   })
 
+  describe("puts the closest name on top", () => {
+    const vow = { ...GRACE_HIT, id: 648, number: 648, title: "I Vow to Thee, My Country" }
+    const named = (names: string[]) =>
+      names.map((title, i) => ({ id: `d${i}`, title, slides: [] })) as unknown as Presentation[]
+    const pictures = (names: string[]) =>
+      names.map((name, i) => ({ id: `m${i}`, name, kind: "image" })) as MediaItem[]
+    const names = (r: ReturnType<typeof rows>) =>
+      r.map((x) =>
+        x.kind === "song"
+          ? x.hit.title
+          : x.kind === "deck"
+            ? x.deck.title
+            : x.kind === "media"
+              ? x.item.name
+              : x.kind,
+      )
+
+    it("shows a deck typed by its exact name above songs and verses that only hold the words", () => {
+      const r = rows({
+        query: "test service",
+        songs: [vow],
+        verses: [verse(43, 3, 16)],
+        media: pictures(["Our test service loop", "Test service backdrop"]),
+        decks: named(["Last test service", "Test Service"]),
+      })
+      expect(names(r)).toEqual([
+        "Test Service",
+        "Test service backdrop",
+        vow.title,
+        "verse",
+        "Our test service loop",
+        "Last test service",
+      ])
+    })
+
+    it("keeps an exact name that comes after more loose ones than All has room for", () => {
+      const loose = ["Pre-welcome", "A welcome", "The welcome", "Big welcome", "Old welcome"]
+      const all = rows({ query: "welcome", media: [], decks: named([...loose, "Welcome"]) })
+      expect(names(all)).toEqual(["Welcome", ...loose.slice(0, 3)])
+      const slides = { scope: "slides", query: "welcome" } as const
+      expect(names(rows({ ...slides, decks: named([...loose, "Welcome"]) }))[0]).toBe("Welcome")
+    })
+
+    it("counts a hymn's number as its name, and leaves a typed reference on top", () => {
+      const decks = named(["108 days of prayer", "John 3"])
+      const hymn = rows({ query: "108", songs: [vow, GRACE_HIT], media: [], decks })
+      expect(names(hymn)).toEqual([GRACE_HIT.title, "108 days of prayer", vow.title])
+      expect(names(rows({ query: "john 3", media: [], decks }))).toEqual(["reference", "John 3"])
+    })
+  })
+
   it("lists the whole library in Media and Slides with an empty field", () => {
     expect(rows({ scope: "media" })).toHaveLength(6)
     expect(kinds(rows({ scope: "slides" }))).toEqual(["deck"])

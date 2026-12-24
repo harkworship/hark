@@ -619,6 +619,29 @@ describe("Finder", () => {
     expect(search.get().open).toBe("finder")
   })
 
+  it("sends the deck with exactly the typed name on Enter, not a song that only holds the words", async () => {
+    const song = vi.spyOn(scheduleActions, "cueSong").mockImplementation(() => {})
+    const cue = vi.spyOn(scheduleActions, "cuePresentation").mockImplementation(() => {})
+    const deck = { id: "d", title: "Amaz", slides: [] } as unknown as Presentation
+    usePresentationStore.setState({ items: [deck] })
+    try {
+      await open()
+      await type("amaz")
+      expect(options()[0].textContent).toContain("Slides")
+      expect(options()[1].textContent).toContain("Amazing Grace")
+      await press("Enter")
+      expect(cue).toHaveBeenCalledTimes(1)
+      // The same when Enter comes before the answer.
+      await open("")
+      await typeAndEnter("amaz")
+      await settle()
+      expect(cue).toHaveBeenCalledTimes(2)
+      expect(song).not.toHaveBeenCalled()
+    } finally {
+      usePresentationStore.setState({ items: [] })
+    }
+  })
+
   it.each([
     ["a verse", "all", "god so love", "cueVerse"],
     ["a quote", "bible", "he gave up his only son", "cueVerse"],
