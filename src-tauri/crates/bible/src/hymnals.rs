@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use crate::db::{BibleDb, USER_DB_SCHEMA};
 use crate::error::BibleError;
 
+mod replace;
+
 /// Metadata for one hymnal collection, with its current song count.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -277,31 +279,7 @@ impl BibleDb {
         let tx = begin_user_write(&mut conn)?;
         guard_user_hymnal(&tx, slug)?;
 
-        // Delete FTS rows first by song id, then children, then parents. No foreign
-        // keys enforce this order.
-        //
-        // `songs_fts` is a standalone FTS5 table that owns its content, so a plain
-        // `DELETE ... WHERE rowid IN (...)` removes its rows. The
-        // `INSERT ... VALUES('delete', ...)` command is only for external-content or
-        // contentless tables.
-        tx.execute(
-            &format!(
-                "DELETE FROM {USER_DB_SCHEMA}.songs_fts \
-                 WHERE rowid IN (SELECT id FROM {USER_DB_SCHEMA}.songs WHERE hymnal_slug = ?1)"
-            ),
-            rusqlite::params![slug],
-        )?;
-        tx.execute(
-            &format!(
-                "DELETE FROM {USER_DB_SCHEMA}.song_sections \
-                 WHERE song_id IN (SELECT id FROM {USER_DB_SCHEMA}.songs WHERE hymnal_slug = ?1)"
-            ),
-            rusqlite::params![slug],
-        )?;
-        tx.execute(
-            &format!("DELETE FROM {USER_DB_SCHEMA}.songs WHERE hymnal_slug = ?1"),
-            rusqlite::params![slug],
-        )?;
+        delete_songs(&tx, slug)?;
         tx.execute(
             &format!("DELETE FROM {USER_DB_SCHEMA}.hymnals WHERE slug = ?1"),
             rusqlite::params![slug],
@@ -434,40 +412,7 @@ fn insert_user_hymnal(
     )?;
 
     for song in songs {
-        tx.execute(
-            &format!(
-                "INSERT INTO {USER_DB_SCHEMA}.songs (hymnal_slug, number, title, collection) \
-                 VALUES (?1, ?2, ?3, ?4)"
-            ),
-            rusqlite::params![slug, song.number, song.title, meta.name],
-        )?;
-        let song_id = tx.last_insert_rowid();
-
-        for (idx, section) in song.sections.iter().enumerate() {
-            tx.execute(
-                &format!(
-                    "INSERT INTO {USER_DB_SCHEMA}.song_sections \
-                         (song_id, position, label, kind, text) \
-                     VALUES (?1, ?2, ?3, ?4, ?5)"
-                ),
-                rusqlite::params![
-                    song_id,
-                    i64::try_from(idx).map_err(|e| BibleError::Internal(e.to_string()))?,
-                    section.label,
-                    section.kind,
-                    section.text
-                ],
-            )?;
-        }
-
-        // The FTS rowid must equal songs.id. See `fts_body` for the body format.
-        tx.execute(
-            &format!(
-                "INSERT INTO {USER_DB_SCHEMA}.songs_fts (rowid, title, body) \
-                 VALUES (?1, ?2, ?3)"
-            ),
-            rusqlite::params![song_id, song.title, fts_body(&song.sections)],
-        )?;
+        insert_song(tx, slug, &meta.name, None, song)?;
     }
 
     Ok(HymnalInfo {
@@ -480,6 +425,77 @@ fn insert_user_hymnal(
         song_count: i64::try_from(songs.len())
             .map_err(|e| BibleError::Internal(e.to_string()))?,
     })
+}
+
+/// Remove a user hymnal's songs, with their sections and search rows, inside the
+/// caller's transaction.
+///
+/// FTS rows go first by song id, then children, then parents. No foreign keys
+/// enforce this order. `songs_fts` is a standalone FTS5 table that owns its
+/// content, so a plain `DELETE ... WHERE rowid IN (...)` removes its rows. The
+/// `INSERT ... VALUES('delete', ...)` command is only for external-content or
+/// contentless tables.
+fn delete_songs(tx: &rusqlite::Transaction<'_>, slug: &str) -> Result<(), BibleError> {
+    for (table, id) in [("songs_fts", "rowid"), ("song_sections", "song_id")] {
+        tx.execute(
+            &format!(
+                "DELETE FROM {USER_DB_SCHEMA}.{table} \
+                 WHERE {id} IN (SELECT id FROM {USER_DB_SCHEMA}.songs WHERE hymnal_slug = ?1)"
+            ),
+            rusqlite::params![slug],
+        )?;
+    }
+    tx.execute(
+        &format!("DELETE FROM {USER_DB_SCHEMA}.songs WHERE hymnal_slug = ?1"),
+        rusqlite::params![slug],
+    )?;
+    Ok(())
+}
+
+/// Write one song of a user hymnal inside the caller's transaction, under `id`,
+/// or a new one when that is `None`.
+fn insert_song(
+    tx: &rusqlite::Transaction<'_>,
+    slug: &str,
+    collection: &str,
+    id: Option<i64>,
+    song: &NewSong,
+) -> Result<(), BibleError> {
+    tx.execute(
+        &format!(
+            "INSERT INTO {USER_DB_SCHEMA}.songs (id, hymnal_slug, number, title, collection) \
+             VALUES (?1, ?2, ?3, ?4, ?5)"
+        ),
+        rusqlite::params![id, slug, song.number, song.title, collection],
+    )?;
+    let song_id = tx.last_insert_rowid();
+
+    for (idx, section) in song.sections.iter().enumerate() {
+        tx.execute(
+            &format!(
+                "INSERT INTO {USER_DB_SCHEMA}.song_sections \
+                     (song_id, position, label, kind, text) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)"
+            ),
+            rusqlite::params![
+                song_id,
+                i64::try_from(idx).map_err(|e| BibleError::Internal(e.to_string()))?,
+                section.label,
+                section.kind,
+                section.text
+            ],
+        )?;
+    }
+
+    // The FTS rowid must equal songs.id. See `fts_body` for the body format.
+    tx.execute(
+        &format!(
+            "INSERT INTO {USER_DB_SCHEMA}.songs_fts (rowid, title, body) \
+             VALUES (?1, ?2, ?3)"
+        ),
+        rusqlite::params![song_id, song.title, fts_body(&song.sections)],
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]

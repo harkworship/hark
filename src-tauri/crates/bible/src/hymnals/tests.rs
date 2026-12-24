@@ -8,6 +8,8 @@ use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod replace;
+
 /// Deletes a temp DB file and its WAL and SHM files on drop. Drop the `BibleDb`
 /// holding the connection first.
 struct TempDb {

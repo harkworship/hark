@@ -934,3 +934,54 @@ fn an_import_that_brings_nothing_adds_no_hymnal() {
     assert!(said.contains("gone.xml"), "{said}");
     assert_eq!(added(&hark), []);
 }
+
+/// The corrected file takes the old hymnal's place, but only when the operator says so.
+#[test]
+fn a_hymnal_imported_again_can_take_the_place_of_the_first() {
+    let (db, _bundled, _user) = hark_bible::testing::fixture();
+    let hark = Hark::new();
+    crate::state::lock_or_recover(&hark.app.state::<Mutex<AppState>>()).bible_db =
+        Some(std::sync::Arc::new(db));
+    let file = hark.folder.join("ours.json");
+    let write = |name: &str, title: &str, words: &str| {
+        let songs = json!([{ "number": 1, "title": title, "sections": [{ "text": words }] }]);
+        std::fs::write(&file, json!({ "name": name, "songs": songs }).to_string()).unwrap();
+    };
+    let import = |choice: serde_json::Value| {
+        hark.ask("import_hark_hymnal", json!({ "path": file, "choice": choice }))
+    };
+    let song = |slug: &serde_json::Value| {
+        let songs = hark.ask("list_songs", json!({ "hymnal": slug, "limit": 9 })).unwrap();
+        hark.ask("get_song", json!({ "hymnal": slug, "id": songs[0]["id"] })).unwrap()
+    };
+
+    write("Our songs", "Morning Song", "Morning breks");
+    let first = import(json!(null)).unwrap();
+    let before = song(&first["slug"]);
+
+    // The same name again asks first, and nothing has changed.
+    write("our Songs ", "Morning Song", "Morning breaks");
+    let asked = import(json!(null)).unwrap();
+    assert_eq!(asked["same"]["slug"], first["slug"]);
+    assert_eq!((&asked["same"]["songCount"], &asked["imported"]), (&json!(1), &json!(1)));
+    assert_eq!(added(&hark), [("Our songs".to_owned(), 1)]);
+    assert_eq!(song(&first["slug"]), before);
+
+    // Replaced: one hymnal, the same song, the new words.
+    let done = import(json!({ "replace": first["slug"] })).unwrap();
+    assert_eq!(done["slug"], first["slug"]);
+    assert_eq!(added(&hark), [("our Songs".to_owned(), 1)]);
+    let after = song(&first["slug"]);
+    assert_eq!(after["id"], before["id"]);
+    assert_eq!(after["sections"][0]["text"], "Morning breaks");
+
+    let both = import(json!({ "replace": null })).unwrap();
+    assert_ne!(both["slug"], first["slug"]);
+    assert_eq!(added(&hark).len(), 2);
+
+    // A hymnal that came with Hark is neither asked about nor replaced.
+    write("SDA Hymnal", "Morning Song", "Morning breaks");
+    assert!(import(json!({ "replace": "sda" })).unwrap_err().as_str().unwrap().contains("only an imported"));
+    assert_eq!(import(json!(null)).unwrap()["imported"], 1);
+    assert_eq!(added(&hark).len(), 3);
+}

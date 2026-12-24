@@ -27,8 +27,10 @@ import {
   importOpenLyrics,
   renameHymnal,
   switchHymnal,
+  type Replacement,
 } from "./hymnal-actions"
 import { RemoveAsk, type Removal } from "./remove-ask"
+import { ReplaceAsk } from "./replace-ask"
 import { AddHymnalRows } from "@/components/settings/add-packs"
 import { Loader } from "@/components/ui/loader"
 
@@ -359,6 +361,7 @@ export function ManageHymnalsDialog({
   /** The slug of the hymnal being renamed. */
   const [renaming, setRenaming] = useState<string | null>(null)
   const [removal, setRemoval] = useState<Removal | null>(null)
+  const [replacement, setReplacement] = useState<Replacement | null>(null)
 
   // The content mounts each time the dialog opens, so this loads the list
   // then. Radix can hand the same node to the ref again, so each node loads once.
@@ -381,6 +384,17 @@ export function ManageHymnalsDialog({
       setBusy(false)
     }
   }
+
+  /** Import a file, and ask first when the operator imported one of that name before. */
+  const importFile = (work: () => Promise<Replacement | null>) =>
+    run(async () => {
+      const found = await work()
+      if (!found || loadedFor.current?.isConnected) return setReplacement(found)
+      notify.warn(`You already have a hymnal called "${found.hymnal.name}"`, {
+        id: "hymnals",
+        detail: "Nothing was imported. Import the file again to replace it or keep both.",
+      })
+    }, NOT_IMPORTED)
 
   const askDelete = ({ slug, name, songCount }: HymnalInfo, bin: HTMLElement) =>
     setRemoval({
@@ -457,16 +471,22 @@ export function ManageHymnalsDialog({
               if (next) notify.clear("hymnals")
               setPending(next)
             }}
-            onImportOpenLyrics={(path, name) =>
-              run(() => importOpenLyrics(path, name), NOT_IMPORTED)
-            }
-            onImportJson={(path) => run(() => importHarkHymnal(path), NOT_IMPORTED)}
-            onImportTxtFolder={(path, name) =>
-              run(() => importHarkHymnal(path, name), NOT_IMPORTED)
-            }
+            onImportOpenLyrics={(path, name) => importFile(() => importOpenLyrics(path, name))}
+            onImportJson={(path) => importFile(() => importHarkHymnal(path))}
+            onImportTxtFolder={(path, name) => importFile(() => importHarkHymnal(path, name))}
           />
         </div>
         <RemoveAsk removal={removal} onClose={() => setRemoval(null)} />
+        <ReplaceAsk
+          replacement={replacement}
+          onReplace={({ hymnal, replace }) =>
+            void run(replace, `Couldn't replace "${hymnal.name}"`)
+          }
+          onKeepBoth={({ keepBoth }) => void run(keepBoth, NOT_IMPORTED)}
+          onClose={() => setReplacement(null)}
+          // The button that asked waits while the import runs, so focus goes to the dialog.
+          back={() => loadedFor.current?.focus()}
+        />
       </DialogContent>
     </Dialog>
   )

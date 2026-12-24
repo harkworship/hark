@@ -10,8 +10,9 @@
 //!     hymn per file), ported from `data/download-hymnal.ts`.
 //!
 //! The `#[tauri::command]` wrappers read the file or folder, run the matching
-//! parser, and pass the resulting [`hark_bible::NewSong`]s to `BibleDb::create_user_hymnal`. If no
-//! song parses, the command returns an `Err` and creates no hymnal.
+//! parser, and pass the resulting [`hark_bible::NewSong`]s to `BibleDb::create_user_hymnal`, or to
+//! `BibleDb::replace_user_hymnal` when they correct a hymnal imported before. If no
+//! song parses, the command returns an `Err` and changes nothing.
 //!
 //! # Known limitations
 //!
@@ -28,11 +29,11 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use hark_decks::disk_reason;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::state::{bible_db, lasting_db, AppState};
-use hark_bible::{HymnalInfo, NewHymnal, NewSong};
+use hark_bible::{BibleError, HymnalInfo, NewHymnal, NewSong};
 use hark_json::{parse_hark_json_full, HymnalMeta};
 pub use hark_json::parse_hymnal_pack;
 use openlyrics::parse_openlyrics_source;
@@ -48,11 +49,11 @@ const MAX_ERRORS: usize = 20;
 
 // ── Result shape, serialized to the TS layer ─────────────────────
 
-/// Outcome of one import: the new hymnal and how many songs made it in.
+/// Outcome of one import: the hymnal and how many songs made it in.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportResult {
-    /// Slug of the newly-created user hymnal (`user-<uuid>`).
+    /// Slug of the user hymnal the songs went into (`user-<uuid>`).
     pub slug: String,
     /// Display name of the hymnal.
     pub name: String,
@@ -62,6 +63,23 @@ pub struct ImportResult {
     pub skipped: usize,
     /// Reasons for skipped songs or files, capped at [`MAX_ERRORS`].
     pub errors: Vec<String>,
+}
+
+/// What an import command answers.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum Imported {
+    Done(ImportResult),
+    /// The operator imported a hymnal of this name before, so nothing is written until they
+    /// choose: `same` is that hymnal, `imported` and `skipped` what the file holds.
+    Same { same: HymnalInfo, imported: usize, skipped: usize },
+}
+
+/// The operator's choice when they imported a hymnal of the same name before.
+#[derive(Debug, Deserialize)]
+pub struct SameName {
+    /// The slug of the hymnal whose place the songs take. Without one, both are kept.
+    replace: Option<String>,
 }
 
 // ── Section-kind / label helpers ─────────────────────────────────────────────
@@ -180,8 +198,12 @@ fn cap_errors(mut errors: Vec<String>) -> Vec<String> {
     errors
 }
 
+/// How the slug of a hymnal the operator imported starts. Those that came with Hark or were
+/// downloaded have names, like `sda` and `pcg-twi`, and an import never replaces one.
+const IMPORTED_SLUG: &str = "user-";
+
 fn new_slug() -> String {
-    format!("user-{}", uuid::Uuid::new_v4())
+    format!("{IMPORTED_SLUG}{}", uuid::Uuid::new_v4())
 }
 
 /// What the operator reads when an import came without a name for the hymnal.
@@ -211,9 +233,11 @@ async fn run_blocking<T: Send + 'static, E: std::fmt::Display + Send + 'static>(
         .map_err(|e| e.to_string())
 }
 
-/// Create a user hymnal from parsed songs and build the [`ImportResult`].
+/// Write parsed songs as a user hymnal, a new one or in the place of one
+/// imported before, as `choice` says. Without a choice, a hymnal of the same
+/// name comes back as [`Imported::Same`] and nothing is written.
 ///
-/// If no songs parsed, this returns an `Err` with the first reason and creates
+/// If no songs parsed, this returns an `Err` with the first reason and changes
 /// nothing. `meta` supplies the name, language and family. User
 /// imports never carry a license.
 async fn commit_import(
@@ -221,7 +245,8 @@ async fn commit_import(
     meta: HymnalMeta,
     songs: Vec<NewSong>,
     errors: Vec<String>,
-) -> Result<ImportResult, String> {
+    choice: Option<SameName>,
+) -> Result<Imported, String> {
     let skipped = errors.len();
     if songs.is_empty() {
         // Quotes the first reason and counts the rest, as the page does when only
@@ -236,39 +261,59 @@ async fn commit_import(
 
     let db = lasting_db(state)?;
 
-    let slug = new_slug();
     let imported = songs.len();
     let new_hymnal = NewHymnal {
-        name: meta.name.clone(),
+        name: meta.name,
         language: meta.language,
         family: meta.family,
         license: String::new(),
     };
-    let info: HymnalInfo = run_blocking(IMPORT_STOPPED, move || {
-        db.create_user_hymnal(&slug, &new_hymnal, &songs)
+    run_blocking(IMPORT_STOPPED, move || {
+        let info = match choice.map(|c| c.replace) {
+            Some(Some(slug)) if slug.starts_with(IMPORTED_SLUG) => {
+                db.replace_user_hymnal(&slug, &new_hymnal, &songs)?
+            }
+            Some(Some(slug)) => {
+                return Err(BibleError::InvalidReference(format!(
+                    "only an imported hymnal can be replaced: {slug}"
+                )))
+            }
+            None => {
+                let name = new_hymnal.name.to_lowercase();
+                // The newest is last in the list.
+                let same = db.list_hymnals()?.into_iter().rfind(|h| {
+                    h.slug.starts_with(IMPORTED_SLUG) && h.name.trim().to_lowercase() == name
+                });
+                if let Some(same) = same {
+                    return Ok(Imported::Same { same, imported, skipped });
+                }
+                db.create_user_hymnal(&new_slug(), &new_hymnal, &songs)?
+            }
+            Some(None) => db.create_user_hymnal(&new_slug(), &new_hymnal, &songs)?,
+        };
+        Ok(Imported::Done(ImportResult {
+            slug: info.slug,
+            name: info.name,
+            imported,
+            skipped,
+            errors: cap_errors(errors),
+        }))
     })
-    .await?;
-
-    Ok(ImportResult {
-        slug: info.slug,
-        name: info.name,
-        imported,
-        skipped,
-        errors: cap_errors(errors),
-    })
+    .await
 }
 
 // ── Tauri commands ───────────────────────────────────────────────────────────
 
 /// Import an `OpenLyrics` source (a `.zip`, `.xml`, or folder of `*.xml`) into a
-/// new user hymnal named `name`.
+/// user hymnal named `name`. See [`commit_import`] for `choice`.
 #[tauri::command]
 pub async fn import_openlyrics(
     state: State<'_, Mutex<AppState>>,
     path: String,
     name: String,
     language: Option<String>,
-) -> Result<ImportResult, String> {
+    choice: Option<SameName>,
+) -> Result<Imported, String> {
     let trimmed_name = name.trim().to_string();
     if trimmed_name.is_empty() {
         return Err(NO_NAME.to_string());
@@ -285,17 +330,19 @@ pub async fn import_openlyrics(
             .unwrap_or_else(|| "en".to_string()),
         family: None,
     };
-    commit_import(&state, meta, songs, errors).await
+    commit_import(&state, meta, songs, errors, choice).await
 }
 
 /// Import a Hark hymnal. `path` is either a `.json` file, which carries its own
 /// metadata, or a directory in the SDA TXT layout. A directory needs `name`.
+/// See [`commit_import`] for `choice`.
 #[tauri::command]
 pub async fn import_hark_hymnal(
     state: State<'_, Mutex<AppState>>,
     path: String,
     name: Option<String>,
-) -> Result<ImportResult, String> {
+    choice: Option<SameName>,
+) -> Result<Imported, String> {
     // A stat on a network drive can stall, so it stays off the async worker.
     let is_dir = tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_dir());
     if is_dir {
@@ -313,7 +360,7 @@ pub async fn import_hark_hymnal(
             language: "en".to_string(),
             family: None,
         };
-        commit_import(&state, meta, songs, errors).await
+        commit_import(&state, meta, songs, errors, choice).await
     } else {
         let (meta, songs, errors) = run_blocking(IMPORT_STOPPED, move || {
             let p = Path::new(&path);
@@ -321,7 +368,7 @@ pub async fn import_hark_hymnal(
             parse_hark_json_full(&text)
         })
         .await?;
-        commit_import(&state, meta, songs, errors).await
+        commit_import(&state, meta, songs, errors, choice).await
     }
 }
 
