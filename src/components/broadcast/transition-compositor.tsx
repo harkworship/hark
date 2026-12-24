@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, type ReactNode } from "react"
-import { AnimatePresence, motion, useReducedMotion } from "motion/react"
+import { AnimatePresence, useReducedMotion } from "motion/react"
 import type { TargetAndTransition, Variants } from "motion/react"
 import { animate } from "motion"
 import { renderVerse } from "@/lib/verse-renderer"
 import { ensureThemeImages } from "@/lib/theme-images"
 import { ensureThemeFonts } from "@/lib/theme-fonts"
 import { ThemeVideoBackground } from "@/components/broadcast/theme-video-background"
+import { MotionDiv } from "@/components/ui/motion-div"
 import {
   animatePresenceMode,
   buildVariants,
@@ -67,7 +68,7 @@ export function TransitionCompositor({
 
   return (
     <AnimatePresence mode={animatePresenceMode(spec)} initial={false}>
-      <motion.div
+      <MotionDiv
         key={contentKey}
         data-frame-layer={layer}
         data-frame-key={contentKey}
@@ -79,7 +80,7 @@ export function TransitionCompositor({
         style={{ position: "absolute", inset: 0 }}
       >
         {children}
-      </motion.div>
+      </MotionDiv>
     </AnimatePresence>
   )
 }
@@ -146,7 +147,7 @@ export function BackgroundMotionLayer({
 
   if (spec.type === "kenburns") {
     return (
-      <motion.div
+      <MotionDiv
         style={{ position: "absolute", inset: 0 }}
         animate={{
           scale: [1, 1 + intensity / 100],
@@ -156,20 +157,20 @@ export function BackgroundMotionLayer({
         transition={{ duration, repeat: Infinity, repeatType: "mirror", ease: "easeInOut" }}
       >
         {children}
-      </motion.div>
+      </MotionDiv>
     )
   }
 
   // Drift. The layer is oversized so its edges never show while it sways.
   const deg = Math.min(4, 1 + intensity / 4)
   return (
-    <motion.div
+    <MotionDiv
       style={{ position: "absolute", inset: 0, scale: 1.15 }}
       animate={{ rotate: [-deg, deg] }}
       transition={{ duration, repeat: Infinity, repeatType: "mirror", ease: "easeInOut" }}
     >
       {children}
-    </motion.div>
+    </MotionDiv>
   )
 }
 

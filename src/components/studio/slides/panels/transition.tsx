@@ -1,7 +1,7 @@
 import { useState } from "react"
-import { motion } from "motion/react"
 import { ArrowDownIcon, ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, PlayIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { MotionDiv } from "@/components/ui/motion-div"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import type { Slide } from "@/types/presentation"
@@ -160,7 +160,7 @@ function TransitionPreview({
     >
       {from && <ScaledSlideView slide={from} videos="still" className="absolute inset-0" />}
       {/* A new key on each Play mounts the slide again and runs its entrance. */}
-      <motion.div
+      <MotionDiv
         key={token}
         className="absolute inset-0"
         variants={buildVariants(spec)}
@@ -169,7 +169,7 @@ function TransitionPreview({
         transition={transition}
       >
         <ScaledSlideView slide={to} videos="still" className="size-full" />
-      </motion.div>
+      </MotionDiv>
     </div>
   )
 }

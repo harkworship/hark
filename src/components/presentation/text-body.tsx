@@ -1,7 +1,7 @@
 import { type CSSProperties, type ReactNode } from "react"
-import { motion } from "motion/react"
 import type { TargetAndTransition } from "motion/react"
 import type { ElementAnimation, TextBody, TextInset, TextParagraph } from "@/types/presentation"
+import { MotionDiv } from "@/components/ui/motion-div"
 import { hasRichText, runStyle } from "@/lib/rich-text"
 import { autoNumbers, formatAutoNumber } from "@/lib/bullets"
 import { fontStack } from "@/lib/font-stack"
@@ -72,7 +72,7 @@ function Para({
   if (build.revealedCount !== undefined) {
     const revealed = index < build.revealedCount
     return (
-      <motion.div
+      <MotionDiv
         initial={t.initial}
         animate={revealed ? t.animate : t.initial}
         transition={
@@ -96,12 +96,12 @@ function Para({
         style={style}
       >
         {children}
-      </motion.div>
+      </MotionDiv>
     )
   }
   const delay = build.delaySeconds + index * PARAGRAPH_STAGGER
   return (
-    <motion.div
+    <MotionDiv
       initial={t.initial}
       animate={t.animate}
       transition={
@@ -112,7 +112,7 @@ function Para({
       style={style}
     >
       {children}
-    </motion.div>
+    </MotionDiv>
   )
 }
 

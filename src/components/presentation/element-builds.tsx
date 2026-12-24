@@ -1,7 +1,7 @@
 /** Elements that come in with a build: on their own as the slide goes on air, or on a click. */
-import { motion } from "motion/react"
 import type { TargetAndTransition } from "motion/react"
 import type { ElementAnimation, SlideElement } from "@/types/presentation"
+import { MotionDiv } from "@/components/ui/motion-div"
 import { elementBoxStyle } from "@/lib/slide-style"
 import { easingToCubic, wipeClips } from "@/lib/transition"
 import { ElementContent } from "./element-content"
@@ -94,7 +94,7 @@ export function AnimatedElementView({
 
   const { initial, animate } = elementTargets(el, a, slideW, slideH)
   return (
-    <motion.div
+    <MotionDiv
       initial={initial}
       animate={animate}
       transition={
@@ -113,7 +113,7 @@ export function AnimatedElementView({
       }}
     >
       <ElementContent el={el} videos={videos} />
-    </motion.div>
+    </MotionDiv>
   )
 }
 
@@ -157,7 +157,7 @@ export function ClickBuildElementView({
             delay: a.delayMs / 1000,
           }
   return (
-    <motion.div
+    <MotionDiv
       initial={initial}
       animate={revealed ? animate : initial}
       transition={transition}
@@ -172,6 +172,6 @@ export function ClickBuildElementView({
       }}
     >
       <ElementContent el={el} videos={videos} />
-    </motion.div>
+    </MotionDiv>
   )
 }
