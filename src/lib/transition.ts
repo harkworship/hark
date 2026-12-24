@@ -194,8 +194,8 @@ export function buildVariants(spec: TransitionSpec, enterDelaySeconds = 0): Vari
     case "wipe": {
       const clips = wipeClips(spec.direction)
       return {
-        enter: { clipPath: clips.from, zIndex: 1 },
-        center: { clipPath: clips.to, zIndex: 1 },
+        enter: { clipPath: clips.from, opacity: 1, zIndex: 1 },
+        center: { clipPath: clips.to, opacity: 1, zIndex: 1 },
         exit: holdExit,
       }
     }
@@ -230,8 +230,8 @@ export function buildVariants(spec: TransitionSpec, enterDelaySeconds = 0): Vari
       }
     case "iris":
       return {
-        enter: { clipPath: "circle(0% at 50% 50%)", zIndex: 1 },
-        center: { clipPath: "circle(150% at 50% 50%)", zIndex: 1 },
+        enter: { clipPath: "circle(0% at 50% 50%)", opacity: 1, zIndex: 1 },
+        center: { clipPath: "circle(150% at 50% 50%)", opacity: 1, zIndex: 1 },
         exit: holdExit,
       }
   }
