@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react"
+import { useId, useState, type KeyboardEvent } from "react"
 
 /** Up, Down, Home and End move along the options. Enter, Space or a click picks. */
 function moveAlong(e: KeyboardEvent<HTMLElement>) {
@@ -23,15 +23,28 @@ function moveAlong(e: KeyboardEvent<HTMLElement>) {
   options[to]!.focus({ focusVisible: true })
 }
 
+/** Down from the search box goes to the list it narrows, at the option Tab would reach. */
+function downToList(e: KeyboardEvent<HTMLInputElement>) {
+  if (e.key !== "ArrowDown") return
+  e.preventDefault()
+  document
+    .getElementById(e.currentTarget.getAttribute("aria-controls")!)
+    ?.querySelector<HTMLElement>('[role="option"][tabindex="0"]')
+    ?.focus({ focusVisible: true })
+}
+
 /**
  * A long list of options with one Tab stop: the option last focused, the one
  * in use at first, or the first when a search leaves both out.
  */
 export function useListKeys(keys: string[], inUse: string | undefined) {
+  const id = useId()
   const [last, setLast] = useState<string>()
   const stop = [last, inUse].find((k) => k !== undefined && keys.includes(k)) ?? keys[0]
   return {
-    onKeyDown: moveAlong,
+    /** For the search box above the list. */
+    search: { "aria-controls": id, onKeyDown: downToList },
+    list: { id, onKeyDown: moveAlong },
     option: (key: string) => ({
       tabIndex: key === stop ? 0 : -1,
       onFocus: () => setLast(key),

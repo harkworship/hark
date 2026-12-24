@@ -75,13 +75,14 @@ export function FontPicker({
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search fonts"
           aria-label="Search fonts"
+          {...keys.search}
           className="min-w-0 flex-1 bg-transparent text-[14px] text-text outline-none placeholder:text-text-3"
         />
       </label>
       <div
         role="listbox"
         aria-label="Fonts"
-        onKeyDown={keys.onKeyDown}
+        {...keys.list}
         className="mt-2 max-h-80 overflow-y-auto"
       >
         {shown.map((f) => (

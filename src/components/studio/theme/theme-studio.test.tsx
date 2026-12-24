@@ -2277,6 +2277,14 @@ describe("Theme Studio", () => {
       expect(d().verseText.fontFamily).toBe(font)
     })
 
+    it("goes from the search to the list with Down, where Tab would land", () => {
+      const search = get("textbox", "Search fonts") as HTMLInputElement
+      typeInto(search, "geist")
+      act(() => search.focus())
+      key(search, "ArrowDown")
+      expect(document.activeElement).toBe(options()[0])
+    })
+
     it("keeps a Tab stop when the search leaves the font in use out", () => {
       typeInto(get("textbox", "Search fonts") as HTMLInputElement, "geist")
       expect(options().length).toBeGreaterThan(1)

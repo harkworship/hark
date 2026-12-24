@@ -130,8 +130,12 @@ export function FontsPanel() {
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
+          {...keys.search}
           // Esc goes on, to close the panel.
-          onKeyDown={(e) => e.key !== "Escape" && e.stopPropagation()}
+          onKeyDown={(e) => {
+            keys.search.onKeyDown(e)
+            if (e.key !== "Escape") e.stopPropagation()
+          }}
           placeholder="Search fonts"
           aria-label="Search fonts"
           className="min-w-0 flex-1 bg-transparent text-[14px] text-text outline-none placeholder:text-text-3"
@@ -150,7 +154,7 @@ export function FontsPanel() {
           </Chip>
         ))}
       </div>
-      <div role="listbox" aria-label="Fonts" onKeyDown={keys.onKeyDown}>
+      <div role="listbox" aria-label="Fonts" {...keys.list}>
         {sections.map((s) => (
           <Section key={s.title} title={s.title} action={s.action}>
             {s.fonts.map((f) => (

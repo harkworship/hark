@@ -2706,6 +2706,18 @@ describe("SlidesStudio", () => {
       expect(text().fontFamily).toBe("Inter")
     })
 
+    it("goes from the font search to the list with Down, where Tab would land", () => {
+      act(() => ps().updateElement(text().id, { fontFamily: "Inter" }, false))
+      act(() => ps().setSelection([text().id]))
+      click(get("button", /^Font: /))
+      const search = document.querySelector<HTMLElement>('input[aria-label="Search fonts"]')!
+      act(() => search.focus())
+      key(search, "ArrowDown")
+      expect(document.activeElement?.getAttribute("role")).toBe("option")
+      expect(document.activeElement?.getAttribute("aria-selected")).toBe("true")
+      expect(text().fontFamily).toBe("Inter")
+    })
+
     it("sends a hex typed again after a swatch changed the colour Enter sent", () => {
       act(() => ps().updateElement(text().id, { color: "#ffffff" }, false))
       act(() => ps().setSelection([text().id]))
