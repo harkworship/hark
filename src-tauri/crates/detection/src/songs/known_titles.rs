@@ -113,6 +113,11 @@ impl TitleIndex {
         !keys.is_empty() && self.longest_at(&keys, 0).is_some_and(|(len, _)| len == keys.len())
     }
 
+    /// The longest title or first line that starts at word `at`, and how many words it has.
+    pub(super) fn title_at(&self, keys: &[String], at: usize) -> Option<(usize, &str)> {
+        self.longest_at(keys, at).map(|(len, entry)| (len, entry.text.as_str()))
+    }
+
     /// The longest entry that starts at word `at`, and how many words it has.
     fn longest_at(&self, keys: &[String], at: usize) -> Option<(usize, &Entry)> {
         let list = self.by_first.get(&keys[at])?;
@@ -222,14 +227,14 @@ const POSSESSIVES: &[&str] = &["his", "my", "your", "her", "their", "its"];
 const SPELLINGS: &[(&str, &str)] =
     &[("saviour", "savior"), ("labour", "labor"), ("honour", "honor"), ("colour", "color")];
 
-struct Word<'a> {
-    text: &'a str,
+pub(super) struct Word<'a> {
+    pub text: &'a str,
     start: usize,
-    end: usize,
+    pub end: usize,
 }
 
 /// The words of `text`, apostrophes kept inside ("Lord's") and dropped at the ends ("'Tis").
-fn words(text: &str) -> impl Iterator<Item = Word<'_>> {
+pub(super) fn words(text: &str) -> impl Iterator<Item = Word<'_>> {
     let mut at = 0;
     std::iter::from_fn(move || {
         let rest = &text[at..];
@@ -244,7 +249,7 @@ fn words(text: &str) -> impl Iterator<Item = Word<'_>> {
 }
 
 /// A word as the index keys it: lowercase, one apostrophe, one spelling.
-fn key(word: &str) -> String {
+pub(super) fn key(word: &str) -> String {
     let lower = word.to_lowercase().replace('’', "'");
     SPELLINGS.iter().find(|(uk, _)| *uk == lower).map_or(lower, |(_, us)| (*us).to_string())
 }
@@ -621,7 +626,7 @@ fn names_singer(sentence: &str) -> bool {
 }
 
 /// What a preacher calls out on its own, a song title or not, as the cue path reads it.
-fn exclaimed(keys: &[String]) -> bool {
+pub(super) fn exclaimed(keys: &[String]) -> bool {
     among(&keys.join(" "), super::cueless::EXCLAIMED)
 }
 

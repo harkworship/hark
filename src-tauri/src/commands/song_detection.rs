@@ -6,10 +6,19 @@
 //! here. The spotter (`hark_detection`) and the DB layer (`hark_bible`) stay
 //! out of policy.
 
+mod both_said;
+
+use both_said::BothSaid;
+
 // ── Confidence constants ─────────────────────────────────────────────────────
 
 /// Auto-queue threshold, the same one the verse path uses.
 const AUTO_QUEUE_THRESHOLD: f64 = 0.80;
+
+/// A hymn number, and the title said beside it, when no hymnal has both. Neither is sure. The
+/// title goes first: it is several words heard right, and a number is one word easily misheard.
+const DISAGREES_NUMBER: f64 = 0.60;
+const DISAGREES_TITLE: f64 = 0.70;
 
 /// Set once the first-lines failure has been logged at warn.
 static PREVIEWS_WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -698,6 +707,8 @@ fn suggestion(
 /// `named` is the hymnal said with the numbers. When it isn't installed the numbers
 /// resolve to nothing and come back as [`HymnalMissing`] for the operator to hear about. So
 /// does a call for a hymn its hymnal doesn't have. An unsure one says nothing.
+///
+/// A number and the title said beside it are one hymn, checked by [`both_said`].
 pub fn resolve_queries(
     db: &hark_bible::BibleDb,
     number_hymnal: &str,
@@ -714,6 +725,7 @@ pub fn resolve_queries(
     let mut raw: Vec<SongDetectionResult> = Vec::new();
     let mut missing = None;
     let mut book = None;
+    let both = both_said::both_said(db, number_hymnal, named, queries, &mut unread);
 
     for query in queries {
         match query {
@@ -721,6 +733,12 @@ pub fn resolve_queries(
             | hark_detection::SongQuery::HymnCard { number, snippet } => {
                 // A card is a number that may not be whole yet, so it never queues.
                 let card = matches!(query, hark_detection::SongQuery::HymnCard { .. });
+                let confidence = if card { 0.75 } else { number_confidence() };
+                if let Some(BothSaid::Other { song, at_most }) = &both {
+                    let confidence = confidence.min(*at_most);
+                    raw.push(suggestion(song.clone(), confidence, "hymn-number", snippet, cooldown));
+                    continue;
+                }
                 let found = match book.get_or_insert_with(|| number_book(db, number_hymnal, named, &mut unread)) {
                     NumberBook::Installed(slug) => numbered_song(db, slug, *number, &mut unread),
                     NumberBook::Lacking(hymnal, lacks) => {
@@ -733,7 +751,8 @@ pub fn resolve_queries(
                 };
                 match found {
                     Ok(song) => {
-                        let confidence = if card { 0.75 } else { number_confidence() };
+                        let confidence =
+                            if matches!(both, Some(BothSaid::Neither)) { DISAGREES_NUMBER } else { confidence };
                         raw.push(suggestion(song, confidence, "hymn-number", snippet, cooldown));
                     }
                     Err(lacking) if !card => missing = lacking.or(missing),
@@ -752,7 +771,14 @@ pub fn resolve_queries(
                 }
             }
             hark_detection::SongQuery::Title(cand) => {
-                if let Some((song, confidence)) = title_song(db, cand, number_hymnal, &mut unread) {
+                let beside = both.as_ref().filter(|_| cand.whole);
+                if let Some((song, mut confidence)) = title_song(db, cand, number_hymnal, &mut unread) {
+                    match beside {
+                        Some(BothSaid::Other { .. }) => continue,
+                        Some(BothSaid::Number(own)) if *own != song => continue,
+                        Some(BothSaid::Neither) => confidence = confidence.min(DISAGREES_TITLE),
+                        _ => {}
+                    }
                     raw.push(suggestion(song, confidence, "title", &cand.snippet, cooldown));
                 }
             }

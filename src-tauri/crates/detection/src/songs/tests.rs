@@ -489,6 +489,37 @@ fn an_installed_title_takes_the_place_of_a_title_the_hymnals_lack() {
     );
 }
 
+/// Each hymnal numbers its hymns its own way, so the title said beside a number goes with it.
+#[test]
+fn an_installed_title_beside_a_hymn_number_is_heard_with_it() {
+    let index = Arc::new(TitleIndex::new(["Amazing Grace", "Praise the Lord"]));
+    let heard = |text: &str| {
+        let mut s = SongSpotter::new();
+        s.set_titles(index.clone());
+        s.spot(text)
+            .iter()
+            .map(|q| match q {
+                SongQuery::HymnNumber { number, .. } => number.to_string(),
+                SongQuery::Title(t) => format!("{}{}", t.text, if t.cued { "" } else { "?" }),
+                other => format!("{other:?}"),
+            })
+            .collect::<Vec<_>>()
+            .join(" + ")
+    };
+    for (said, meant) in [
+        ("Hymn number fourteen, amazing grace.", "14 + Amazing Grace?"),
+        ("Hymn 14, that's Amazing Grace.", "14 + Amazing Grace?"),
+        ("Amazing Grace, hymn number 14.", "14 + Amazing Grace?"),
+        // Already read as a title, so it keeps its place and stays as sure as it was.
+        ("Let's sing Amazing Grace, hymn 14.", "Amazing Grace + 14"),
+        ("Hymn 14, not Amazing Grace.", "14"),
+        ("Hymn 14, amazing grace is ours in Christ.", "14"),
+        ("Hymn 14. Praise the Lord!", "14"),
+    ] {
+        assert_eq!(heard(said), meant, "{said}");
+    }
+}
+
 #[test]
 fn an_installed_title_is_heard_with_no_cue_and_answers_a_waiting_hymn_word() {
     let titles = [

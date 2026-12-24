@@ -11,6 +11,7 @@ use crate::direct::parser::{
 };
 use crate::hymnal_names::{hymnal_named, HymnalName};
 
+mod beside_number;
 mod calls;
 mod codes;
 mod counts;
@@ -78,7 +79,8 @@ pub struct TitleCandidate {
     pub cued: bool,
     pub snippet: String,
     /// True when the whole fragment was the title with no cue at all ("Be Thou My Vision."),
-    /// so only a title or first line said word for word may match it.
+    /// so only a title or first line said word for word may match it. Sent with one hymn
+    /// number, it is the title said beside that number ("Hymn 14, Amazing Grace").
     pub whole: bool,
 }
 
@@ -178,6 +180,8 @@ impl SongSpotter {
             if !heard.is_empty() {
                 found = heard;
             }
+        } else {
+            self.add_title_beside(&mut found, &text);
         }
         let filler = text
             .split(|ch: char| !ch.is_alphanumeric())
@@ -286,6 +290,37 @@ impl SongSpotter {
                 })
             })
             .collect()
+    }
+
+    /// Adds the installed title said beside the one hymn number in `found`. One the cues had
+    /// already read stays in its place, as sure as it was.
+    fn add_title_beside(&self, found: &mut Vec<SongQuery>, text: &str) {
+        let Some(index) = self.titles.as_deref() else {
+            return;
+        };
+        let mut numbers = found.iter().filter_map(said);
+        let (Some(number), None) = (numbers.next(), numbers.next()) else {
+            return;
+        };
+        let line = with_carry(text, self.carry.before());
+        let Some(title) = beside_number::title_beside(index, &line, number) else {
+            return;
+        };
+        let read = found.iter_mut().find_map(|query| match query {
+            SongQuery::Title(read) if beside_number::same_words(&read.text, &title) => Some(read),
+            _ => None,
+        });
+        if let Some(read) = read {
+            read.text = title;
+            read.whole = true;
+            return;
+        }
+        found.push(SongQuery::Title(TitleCandidate {
+            text: title,
+            cued: false,
+            snippet: snippet_window(text),
+            whole: true,
+        }));
     }
 
     /// The hymnal the hymn numbers in the last [`Self::spot_at`] or [`Self::release_held`]

@@ -879,6 +879,137 @@ mod db_integration {
         assert!(spotter.wants_titles(4));
     }
 
+    /// Three hymnals that number their hymns differently, two of them in one family.
+    fn install_numbered(db: &BibleDb) {
+        let grace = "Amazing grace! how sweet the sound";
+        let assurance = "Blessed assurance, Jesus is mine";
+        let praise = song(14, "Let Us Praise the Name", "Let us praise the name of the Lord");
+        install(db, "user-own", "Our Hymnal", &[praise, song(108, "Amazing Grace", grace)]);
+        install(
+            db,
+            "user-other",
+            "Other Hymnal",
+            &[song(14, "Amazing Grace", grace), song(26, "Blessed Assurance", assurance)],
+        );
+    }
+
+    /// What `said` comes to for an operator whose numbers go to `hymnal`: hymnal, title,
+    /// confidence and whether it queues, the surest first.
+    fn heard(db: &BibleDb, hymnal: &str, said: &str) -> Vec<(String, String, f64, bool)> {
+        let index = hark_detection::songs::TitleIndex::new(db.song_titles().unwrap())
+            .with_first_lines(db.song_first_lines().unwrap());
+        let mut spotter = SessionSpotter::new();
+        spotter.set_titles(1, 0, std::sync::Arc::new(index));
+        let queries = spotter.spot(1, said);
+        let named = spotter.named_hymnal();
+        let mut cd = SongCooldown::new();
+        let mut results = resolve_queries(db, hymnal, named.as_ref(), &queries, &mut cd).results;
+        results.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
+        results
+            .into_iter()
+            .map(|r| (r.hymnal_slug, r.title, r.confidence, r.auto_queued))
+            .collect()
+    }
+
+    fn hit(slug: &str, title: &str, confidence: f64, queued: bool) -> (String, String, f64, bool) {
+        (slug.into(), title.into(), confidence, queued)
+    }
+
+    /// The preacher's number is from another hymnal, as the title said with it shows.
+    #[test]
+    fn a_number_and_title_said_together_find_the_hymn_that_has_both() {
+        let (db, _b, _u) = make_db();
+        install_numbered(&db);
+        for said in [
+            "Hymn number fourteen, Amazing Grace.",
+            "Let us sing hymn number 14, Amazing Grace.",
+            "Hymn 14. Amazing Grace.",
+            "Hymn 14, amazing grace.",
+            "Hymn 14, that's Amazing Grace.",
+            "Amazing Grace, hymn number 14.",
+        ] {
+            assert_eq!(
+                heard(&db, "user-own", said),
+                [hit("user-other", "Amazing Grace", 0.95, true)],
+                "{said}"
+            );
+        }
+        // It is no surer than the title was when that was the call.
+        assert_eq!(
+            heard(&db, "user-own", "Let's sing Amazing Grace, hymn 14."),
+            [hit("user-other", "Amazing Grace", 0.92, true)]
+        );
+        // The operator's own hymnal has both, or only one of the two was said.
+        for (said, title) in [
+            ("Hymn 108, Amazing Grace.", "Amazing Grace"),
+            ("Hymn 14, let us praise the name.", "Let Us Praise the Name"),
+            ("Hymn 14, let us praise the name of the Lord.", "Let Us Praise the Name"),
+            ("Hymn number fourteen.", "Let Us Praise the Name"),
+            ("Hymn 14, not Amazing Grace.", "Let Us Praise the Name"),
+            ("Hymn 14, amazing grace is ours in Christ.", "Let Us Praise the Name"),
+            ("Hymn 14. Praise the Lord!", "Let Us Praise the Name"),
+        ] {
+            assert_eq!(heard(&db, "user-own", said), [hit("user-own", title, 0.95, true)], "{said}");
+        }
+    }
+
+    /// No hymnal has both, so one of them was misheard. A title is several words heard right
+    /// and a number is one, so the title's card is on top, and neither queues.
+    #[test]
+    fn a_number_and_title_that_disagree_are_both_only_cards() {
+        let (db, _b, _u) = make_db();
+        install_numbered(&db);
+        for said in ["Hymn 14, Blessed Assurance.", "Let us sing Blessed Assurance, hymn 14."] {
+            assert_eq!(
+                heard(&db, "user-own", said),
+                [
+                    hit("user-other", "Blessed Assurance", 0.70, false),
+                    hit("user-own", "Let Us Praise the Name", 0.60, false),
+                ],
+                "{said}"
+            );
+        }
+        // Two hymns, not one hymn said twice.
+        assert_eq!(
+            heard(&db, "user-own", "We will sing hymn 14 and then Blessed Assurance."),
+            [hit("user-own", "Let Us Praise the Name", 0.95, true)]
+        );
+    }
+
+    /// Numbers match across a family, so the hymn called is the operator's copy of it.
+    #[test]
+    fn a_title_said_in_english_keeps_the_operators_twi_hymn() {
+        let (db, _b, _u) = make_db();
+        let twi = [song(108, "Adom Nwanwaso", "Adom nwanwaso a ne nne ye de")];
+        let english = [song(108, "Amazing Grace", "Amazing grace! how sweet the sound")];
+        install_twi(&db, "user-twi", "Twi Hymnal", "ours", &twi);
+        install_twi(&db, "user-english", "English Hymnal", "ours", &english);
+        assert_eq!(
+            heard(&db, "user-twi", "Hymn 108, Amazing Grace."),
+            [hit("user-twi", "Adom Nwanwaso", 0.95, true)]
+        );
+    }
+
+    /// A call the operator's hymnal can't answer was never a sure one, and it still isn't.
+    #[test]
+    fn a_title_beside_a_number_the_hymnal_lacks_is_only_a_card() {
+        let (db, _b, _u) = make_db();
+        install_numbered(&db);
+        assert_eq!(
+            heard(&db, "user-own", "Hymn 26, Blessed Assurance."),
+            [hit("user-other", "Blessed Assurance", 0.75, false)]
+        );
+        assert_eq!(
+            heard(&db, "user-own", "Hymn 90, Blessed Assurance."),
+            [hit("user-other", "Blessed Assurance", 0.70, false)]
+        );
+        assert_eq!(
+            heard(&db, "user-own", "Let's sing Blessed Assurance, hymn 26."),
+            [hit("user-other", "Blessed Assurance", 0.92, true)],
+            "called by its title"
+        );
+    }
+
     /// A read that finishes after the next session started is dropped.
     #[test]
     fn titles_read_for_an_old_session_are_dropped() {
