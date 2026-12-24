@@ -426,6 +426,21 @@ describe("Bible picker", () => {
       expect(search.get().open).toBeNull()
     })
 
+    it("keeps the arrow keys off the Bible choice until the books are there", async () => {
+      const release = slowBooks(121)
+      const [kjv] = useBibleStore.getState().translations
+      useBibleStore.setState({
+        activeTranslationId: 121,
+        translations: [kjv!, { ...kjv!, id: 121, abbreviation: "RVR" }],
+      })
+      await act(async () => search.openPicker())
+      expect(field()).toBeNull()
+      expect(document.activeElement).toBe(document.querySelector('[role="dialog"]'))
+      release()
+      await settle()
+      expect(document.activeElement).toBe(field())
+    })
+
     it("opens a book named in the new names once they arrive", async () => {
       const release = slowBooks(83)
       await open("John 3:16")

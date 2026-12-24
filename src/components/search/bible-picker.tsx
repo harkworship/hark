@@ -15,6 +15,7 @@ import { booksOf, retryBooks, retryChapter } from "@/search/data"
 import { type PickerStep } from "@/lib/bible-reference"
 import { search, useSearch } from "@/search/store"
 import { askForBible, useBibleStore } from "@/stores/bible-store"
+import { focusTheField } from "./focus-field"
 import { Choice, Hints } from "./parts"
 import { Loader } from "@/components/ui/loader"
 
@@ -30,7 +31,7 @@ export function BiblePicker() {
       <DialogContent
         showCloseButton={false}
         aria-describedby={undefined}
-        onOpenAutoFocus={focusReference}
+        onOpenAutoFocus={focusTheField}
         onCloseAutoFocus={search.returnFocus}
         // Below the top bar, so it never cuts through the island.
         className="top-[max(7vh,5rem)] flex max-h-[min(86vh,calc(100dvh-6rem))] translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-[1040px]"
@@ -49,21 +50,6 @@ export function BiblePicker() {
       </DialogContent>
     </Dialog>
   )
-}
-
-/**
- * Start in the Reference field, not on the Bible choice before it. A menu that
- * opened the picker is still closing and pulls focus back out of the field, so
- * the field's own autoFocus isn't enough. While the books load there is no
- * field yet, and its autoFocus takes over once it shows.
- */
-function focusReference(e: Event) {
-  const field = (e.currentTarget as HTMLElement).querySelector<HTMLInputElement>(
-    '[role="combobox"]',
-  )
-  if (!field) return
-  e.preventDefault()
-  field.focus()
 }
 
 function PickerHead() {

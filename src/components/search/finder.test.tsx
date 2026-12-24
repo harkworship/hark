@@ -1103,6 +1103,26 @@ describe("Finder", () => {
       useBibleStore.setState({ activeTranslationId: 1 })
     })
 
+    it("opens with the keys on no button of a notice, then in the field", async () => {
+      const pressedIt = vi.fn()
+      island.notify({
+        tone: "warn",
+        title: "Listening on this computer is slow",
+        action: { label: "Timer only", run: pressedIt },
+      })
+      slowBooks(21)
+      useBibleStore.setState({ activeTranslationId: 21 })
+      await act(async () => search.openFinder())
+      const dialog = document.querySelector('[role="dialog"]')!
+      expect(dialog.textContent).toContain("Timer only")
+      expect(field()).toBeNull()
+      expect(document.activeElement).toBe(dialog)
+      await act(async () => release())
+      await settle()
+      expect(document.activeElement).toBe(field())
+      expect(pressedIt).not.toHaveBeenCalled()
+    })
+
     it("opens a verse hit in the picker by its place, in the new Bible's names", async () => {
       slowBooks(11)
       await open()

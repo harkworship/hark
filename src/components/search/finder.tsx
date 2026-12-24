@@ -22,6 +22,7 @@ import {
 import { FinderRow } from "./finder-row"
 import { SongVerses } from "./finder-song"
 import { sendLabel } from "./finder-words"
+import { focusTheField } from "./focus-field"
 import { Choice, Hints, TryAgain } from "./parts"
 import { Loader } from "@/components/ui/loader"
 
@@ -41,6 +42,7 @@ export function Finder() {
       <DialogContent
         showCloseButton={false}
         aria-describedby={undefined}
+        onOpenAutoFocus={focusTheField}
         onCloseAutoFocus={search.returnFocus}
         // Pinned near the top, so the box doesn't jump as results come and go.
         // It starts below the top bar, so it never cuts through the island.
