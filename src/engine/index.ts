@@ -1,5 +1,6 @@
 import { startDeskSaving } from "@/desks/store"
 import { startDeckFollow, startPassageFollow, startSongFollow } from "@/stores/schedule-store"
+import { startBookNames } from "./book-names"
 import { startCloud } from "./cloud"
 import { startCountdownWatch } from "./countdown"
 import { refreshRenderedDeck } from "./deck-render"
@@ -31,6 +32,7 @@ const parts: Record<string, () => () => void> = {
   // First, so a failure while the rest start is not silent.
   "failure watch": startUnhandledWatch,
   songs: startSongs,
+  "book names": startBookNames,
   desks: startDeskSaving,
   transcription: startTranscriptionEvents,
   mic: startMicWatch,
