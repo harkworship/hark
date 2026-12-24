@@ -28,7 +28,7 @@ This is obfuscation, not real protection. Anyone determined can pull a key out o
 
 A thin client that only does what Hark needs. It follows the `crates/notes` pattern: build the body, post it, parse the reply, typed errors.
 
-Dependencies: `reqwest` 0.12 with `json`, `serde`, `serde_json`, `tokio`, `thiserror`, `base64`, and `image` 0.25 with `jpeg`, `png`, `webp`, `gif` and `bmp`, the picture types the media library takes. The `image` decoders are new to the tree. Measured on Linux in a release build without the key, the Rust side adds about 1.4 MB to the binary and the kit art, previews and fonts about 9.6 MB, 11 MB in all (64.1 MB to 75.1 MB).
+Dependencies: `reqwest` 0.12 with `json`, `serde`, `serde_json`, `log`, `tokio`, `thiserror`, `base64`, `zip` and `quick-xml` to read Word notes, and `image` 0.25 with `jpeg`, `png`, `webp`, `gif` and `bmp`, the picture types the media library takes. The `image` decoders are new to the tree. Measured on Linux in a release build without the key, the Rust side adds about 1.4 MB to the binary and the kit art, previews and fonts about 9.6 MB, 11 MB in all (64.1 MB to 75.1 MB).
 
 ### Request
 
