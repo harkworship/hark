@@ -1,5 +1,5 @@
 /** Works out where a hymn slide's words, title and tag go. */
-import type { VerseRenderData, BroadcastTheme, RenderOptions } from "@/types/broadcast"
+import type { VerseRenderData, BroadcastTheme } from "@/types/broadcast"
 import {
   splitColumns,
   songDesignOf,
@@ -15,7 +15,6 @@ import {
   type SongFit,
 } from "../song-style"
 import { applyTextTransform, resolveTextTransform, fontOf, wrapText } from "./words"
-import { buildScaledTheme } from "./theme-scale"
 import {
   columnLayout,
   alignY,
@@ -28,17 +27,16 @@ import { widestWord, measureVerseHeight } from "./measure"
 
 // A hymn slide draws through the song look in the theme: the layout places
 // the words, a chorus can take its own style, long verses shrink to fit
-// (never below SONG_MIN_PT), and the title runs along the bottom. Fitting is
-// worked out on the design size, so the Song designer and the output pick the
-// same size at any scale.
+// (never below SONG_MIN_PT), and the title runs along the bottom.
 
 /** The title line runs at this share of the title size. */
 export const FOOTER_SIZE = 0.6
 /** The section tag runs at this share of the title size. */
 export const TAG_SIZE = 0.5
 
-function scaleRect(r: SongRect, k: number): VerseLayoutRect {
-  return { x: r.x * k, y: r.y * k, width: r.width * k, height: r.height * k }
+/** A box where the theme's own offset puts it. */
+function offsetBy(theme: BroadcastTheme, r: SongRect): VerseLayoutRect {
+  return { ...r, x: r.x + theme.layout.offsetX, y: r.y + theme.layout.offsetY }
 }
 
 /** The words to draw: with Two columns, the second half of the lines becomes the right column. */
@@ -69,25 +67,18 @@ function computeTitleMetrics(
   ctx: CanvasRenderingContext2D,
   theme: BroadcastTheme,
   verse: VerseRenderData,
-  options?: RenderOptions,
 ): VerseLayoutMetrics {
   const info = verse.song!
   const design = songDesignOf(theme)
-  const k = options?.scale ?? 1
   const { width: W, height: H } = theme.resolution
   const boxes = songBoxes("centred", W, H, design.footer)
-  const scaledTheme = buildScaledTheme(theme, k)
-  const dx = (options?.offsetX ?? 0) + scaledTheme.layout.offsetX
-  const dy = (options?.offsetY ?? 0) + scaledTheme.layout.offsetY
-  const area = scaleRect(boxes.lyrics, k)
-  area.x += dx
-  area.y += dy
-  const ref = scaledTheme.reference
+  const area = offsetBy(theme, boxes.lyrics)
+  const ref = theme.reference
   const size = ref.fontSize * TITLE_SLIDE_SIZE
   const small = ref.fontSize * TAG_SIZE * 1.2
   ctx.save()
   ctx.font = fontOf(ref, size, "sans-serif")
-  const lines = wrapText(ctx, titleOf(scaledTheme, info.title), area.width * 0.85)
+  const lines = wrapText(ctx, titleOf(theme, info.title), area.width * 0.85)
   let widest = 1
   for (const line of lines) widest = Math.max(widest, ctx.measureText(line).width)
   ctx.restore()
@@ -104,7 +95,7 @@ function computeTitleMetrics(
     height: lines.length * lineH,
   }
   return {
-    scaledTheme,
+    theme,
     textAreaRect: area,
     textRect: area,
     referenceRect,
@@ -116,7 +107,7 @@ function computeTitleMetrics(
       band: null,
       column: null,
       bar: null,
-      footer: scaleRect(boxes.footer, k),
+      footer: boxes.footer,
       columnText: null,
       tag: null,
       title: {
@@ -226,27 +217,17 @@ export function computeSongMetrics(
   ctx: CanvasRenderingContext2D,
   original: BroadcastTheme,
   verse: VerseRenderData,
-  options?: RenderOptions,
 ): VerseLayoutMetrics {
   const info = verse.song!
-  if (info.kind === "title") return computeTitleMetrics(ctx, original, verse, options)
-  // Fit on the design size.
+  if (info.kind === "title") return computeTitleMetrics(ctx, original, verse)
   const { theme, design, boxes, lyrics, align, placed, fit } = fitSongWords(ctx, original, verse)
   const layout = layoutFor(design, verse)
-  const k = options?.scale ?? 1
   const { width: W, height: H } = theme.resolution
 
-  const scaledTheme = buildScaledTheme(
-    { ...placed, verseText: { ...placed.verseText, fontSize: fit.size } },
-    k,
-  )
-  const dx = (options?.offsetX ?? 0) + scaledTheme.layout.offsetX
-  const dy = (options?.offsetY ?? 0) + scaledTheme.layout.offsetY
-  const area = scaleRect(boxes.lyrics, k)
-  area.x += dx
-  area.y += dy
+  const fitted = { ...placed, verseText: { ...placed.verseText, fontSize: fit.size } }
+  const area = offsetBy(theme, boxes.lyrics)
 
-  const block = measureVerseHeight(ctx, scaledTheme, lyrics, area.width)
+  const block = measureVerseHeight(ctx, fitted, lyrics, area.width)
   const anchor = theme.layout.anchor
   const room = area.height - block.height
   // The theme's own area places the words the way it always did.
@@ -274,22 +255,21 @@ export function computeSongMetrics(
         : area.x
   const verseRect: VerseLayoutRect = { x: left, y: top, width: blockW, height: block.height }
 
-  const ref = scaledTheme.reference
-  const footer = scaleRect(boxes.footer, k)
+  const { reference: ref } = fitted
+  const { column, footer } = boxes
   const footerSize = ref.fontSize * FOOTER_SIZE
   let referenceRect: VerseLayoutRect | null = null
   let columnText: SongMetrics["columnText"] = null
-  const column = boxes.column ? scaleRect(boxes.column, k) : null
   ctx.save()
   if (column) {
-    const pad = W * 0.05 * k
+    const pad = W * 0.05
     const x = column.x + pad
     const width = column.width - pad * 2
     ctx.font = fontOf(ref, ref.fontSize, "sans-serif")
-    const title = wrapText(ctx, titleOf(scaledTheme, info.title), width)
+    const title = wrapText(ctx, titleOf(fitted, info.title), width)
     const lineH = ref.fontSize * 1.2
     const numberSize = ref.fontSize * TAG_SIZE
-    const titleY = H * 0.05 * k * 2 + numberSize * 1.8
+    const titleY = H * 0.05 * 2 + numberSize * 1.8
     columnText = {
       number: info.number != null ? `HYMN ${info.number}` : "HYMN",
       title,
@@ -307,7 +287,7 @@ export function computeSongMetrics(
     }
   } else if (design.footer) {
     ctx.font = fontOf(ref, footerSize, "sans-serif")
-    const text = titleOf(scaledTheme, footerText(info))
+    const text = titleOf(fitted, footerText(info))
     const width = Math.min(footer.width * 0.6, Math.max(1, ctx.measureText(text).width))
     referenceRect = {
       x: footer.x,
@@ -325,17 +305,17 @@ export function computeSongMetrics(
     const h = size * 1.7
     tag = {
       text: info.label,
-      rect: { x: W * k * 0.95 - w, y: H * k * 0.05, width: w, height: h },
+      rect: { x: W * 0.95 - w, y: H * 0.05, width: w, height: h },
     }
   }
   ctx.restore()
 
   const bar = boxes.bar
-    ? { x: area.x - W * 0.03 * k, y: verseRect.y, width: Math.max(2, 6 * k), height: block.height }
+    ? { x: area.x - W * 0.03, y: verseRect.y, width: 6, height: block.height }
     : null
 
   return {
-    scaledTheme,
+    theme: fitted,
     textAreaRect: area,
     textRect: area,
     referenceRect,
@@ -344,7 +324,7 @@ export function computeSongMetrics(
       layout,
       fit,
       lyrics,
-      band: boxes.band ? scaleRect(boxes.band, k) : null,
+      band: boxes.band ?? null,
       column,
       bar,
       footer,

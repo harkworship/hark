@@ -1314,14 +1314,14 @@ describe("Song theme studio looks drawer", () => {
       })!
       const a = main.verseRect!
       const b = chorus.verseRect!
-      const mainText = main.scaledTheme.verseText
-      const text = chorus.scaledTheme.verseText
+      const mainText = main.theme.verseText
+      const text = chorus.theme.verseText
       // Under the lyric, with no overlap, and inside the tile.
       expect(a.y + a.height, l.name).toBeLessThanOrEqual(b.y)
       expect(b.y + b.height, l.name).toBeLessThanOrEqual(77)
       // Smaller, on one line.
       expect(text.fontSize, l.name).toBeLessThan(mainText.fontSize)
-      expect(b.height, l.name).toBeLessThan(text.fontSize * text.lineHeight * 1.5)
+      expect(b.height, l.name).toBeLessThan(text.fontSize * scale * text.lineHeight * 1.5)
       // In the look's chorus colour, weight and case.
       const style = songDesignOf(l.source).chorus?.text ?? l.source.verseText
       expect(text.color, l.name).toBe(style.color)
@@ -1374,9 +1374,10 @@ describe("Song theme studio looks drawer", () => {
       const t = lookTileTheme(l.source)
       expect(t.background).toEqual(l.source.background)
       expect(t.verseText.fontFamily).toBe(l.source.verseText.fontFamily)
-      const m = renderVerse(ctx, t, TILE_ONE, { scale: 136 / t.resolution.width })!
+      const scale = 136 / t.resolution.width
+      const m = renderVerse(ctx, t, TILE_ONE, { scale })!
       // At least 12 px on the tile, where the full slide drew about 4 px.
-      expect(m.scaledTheme.verseText.fontSize).toBeGreaterThanOrEqual(12)
+      expect(m.theme.verseText.fontSize * scale).toBeGreaterThanOrEqual(12)
     }
   })
 

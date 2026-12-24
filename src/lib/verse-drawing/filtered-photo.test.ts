@@ -61,7 +61,7 @@ function canvas(extra: object = {}) {
     rect: () => {},
     clip: () => {},
     clearRect: () => {},
-    getTransform: () => ({ a: 1 }),
+    getTransform: () => ({ a: 1, b: 0 }),
     drawImage: (what: unknown) => drawn.push(what),
     ...extra,
   }
@@ -72,7 +72,7 @@ describe("a photo with a filter", () => {
   it("is drawn from a filtered copy where the canvas has no filter, made once", () => {
     const { theme, img, cache } = photoTheme(50)
     const { ctx, drawn } = canvas()
-    drawBackground(ctx, theme, cache, 1)
+    drawBackground(ctx, theme, cache)
     expect(drawn[0]).toBeInstanceOf(HTMLCanvasElement)
     expect(put).toEqual([[50, 50, 50, 255]])
     // Sliding the photo along needs no new copy.
@@ -80,7 +80,6 @@ describe("a photo with a filter", () => {
       ctx,
       { ...theme, background: { ...theme.background, focus: { x: 0, y: 0 } } },
       cache,
-      1,
     )
     expect(drawn[1]).toBe(drawn[0])
     expect(reads).toBe(1)
@@ -91,7 +90,7 @@ describe("a photo with a filter", () => {
   it("uses the canvas's own filter where there is one", () => {
     const { theme, img, cache } = photoTheme(50)
     const { ctx, drawn } = canvas({ filter: "none" })
-    drawBackground(ctx, theme, cache, 1)
+    drawBackground(ctx, theme, cache)
     expect(ctx.filter).toBe("brightness(0.5)")
     expect(drawn).toEqual([img])
     expect(reads).toBe(0)
@@ -101,8 +100,8 @@ describe("a photo with a filter", () => {
     readable = false
     const { theme, img, cache } = photoTheme(50)
     const { ctx, drawn } = canvas()
-    drawBackground(ctx, theme, cache, 1)
-    drawBackground(ctx, theme, cache, 1)
+    drawBackground(ctx, theme, cache)
+    drawBackground(ctx, theme, cache)
     expect(drawn).toEqual([img, img])
     expect(reads).toBe(1)
   })
@@ -111,7 +110,7 @@ describe("a photo with a filter", () => {
     const { ctx, drawn } = canvas()
     for (let i = 0; i < 6; i++) {
       const { theme, cache } = photoTheme(50)
-      drawBackground(ctx, theme, cache, 1)
+      drawBackground(ctx, theme, cache)
     }
     const sizes = (drawn as HTMLCanvasElement[]).map((c) => c.width * c.height)
     expect(Math.max(...sizes)).toBeLessThanOrEqual(1920 * 1440)

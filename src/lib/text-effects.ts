@@ -4,6 +4,7 @@
  * what the operator picks is what the screen shows.
  */
 import type { BroadcastTheme, TextEffectKind, ThemeTextEffect } from "@/types/broadcast"
+import { pixelsPerUnit } from "./verse-drawing/scale"
 
 export const EFFECT_KINDS: TextEffectKind[] = [
   "none",
@@ -205,10 +206,11 @@ export function drawStyledText(
   let filled = false
   if (style.shadow && style.fill) {
     ctx.save()
+    const px = pixelsPerUnit(ctx)
     ctx.shadowColor = style.shadow.color
-    ctx.shadowBlur = style.shadow.blur
-    ctx.shadowOffsetX = style.shadow.x
-    ctx.shadowOffsetY = style.shadow.y
+    ctx.shadowBlur = style.shadow.blur * px
+    ctx.shadowOffsetX = style.shadow.x * px
+    ctx.shadowOffsetY = style.shadow.y * px
     ctx.fillText(text, x, ty)
     ctx.restore()
     filled = true

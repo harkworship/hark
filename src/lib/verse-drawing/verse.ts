@@ -1,7 +1,7 @@
 /** Works out where a passage's words go. */
 import type { BroadcastTheme, VerseRenderData, RenderOptions } from "@/types/broadcast"
 import { computeSongMetrics } from "./song-layout"
-import { buildScaledTheme } from "./theme-scale"
+import { scaleMetrics } from "./scale"
 import {
   anchorPosition,
   resolveHorizontalAlign,
@@ -25,27 +25,34 @@ export function computeVerseLayoutMetrics(
   verse: VerseRenderData | null,
   options?: RenderOptions,
 ): VerseLayoutMetrics {
-  if (verse?.song) return computeSongMetrics(ctx, theme, verse, options)
-  const scale = options?.scale ?? 1
-  const scaledTheme = buildScaledTheme(theme, scale)
-  const canvasW = scaledTheme.resolution.width
-  const canvasH = scaledTheme.resolution.height
-  const layout = scaledTheme.layout
+  const metrics = verse?.song
+    ? computeSongMetrics(ctx, theme, verse)
+    : layOutVerse(ctx, theme, verse)
+  return scaleMetrics(metrics, options?.scale ?? 1)
+}
+
+/** Where a passage's words go at the theme's full size. */
+export function layOutVerse(
+  ctx: CanvasRenderingContext2D,
+  theme: BroadcastTheme,
+  verse: VerseRenderData | null,
+): VerseLayoutMetrics {
+  const canvasW = theme.resolution.width
+  const canvasH = theme.resolution.height
+  const layout = theme.layout
 
   const bgW = (layout.backgroundWidth / 100) * canvasW
   const bgH = (layout.backgroundHeight / 100) * canvasH
   const textAreaW = (layout.textAreaWidth / 100) * bgW
   const textAreaH = (layout.textAreaHeight / 100) * bgH
-  const globalOffsetX = (options?.offsetX ?? 0) + layout.offsetX
-  const globalOffsetY = (options?.offsetY ?? 0) + layout.offsetY
   const pos = anchorPosition(
     layout.anchor,
     textAreaW,
     textAreaH,
     canvasW,
     canvasH,
-    globalOffsetX,
-    globalOffsetY,
+    layout.offsetX,
+    layout.offsetY,
   )
 
   const pad = layout.padding
@@ -68,7 +75,7 @@ export function computeVerseLayoutMetrics(
 
   if (!verse) {
     return {
-      scaledTheme,
+      theme,
       textAreaRect,
       textRect,
       referenceRect: null,
@@ -76,40 +83,37 @@ export function computeVerseLayoutMetrics(
     }
   }
 
-  const referenceHeight = scaledTheme.reference.fontSize * 1.5
+  const referenceHeight = theme.reference.fontSize * 1.5
   const verseAlign = resolveHorizontalAlign(
-    scaledTheme.verseText.horizontalAlign,
-    scaledTheme.layout.textAlign,
+    theme.verseText.horizontalAlign,
+    theme.layout.textAlign,
     true,
   )
   const referenceAlign = resolveHorizontalAlign(
-    scaledTheme.reference.horizontalAlign,
-    scaledTheme.layout.textAlign,
+    theme.reference.horizontalAlign,
+    theme.layout.textAlign,
     false,
   )
   const blockVerticalAlign = resolveVerticalAlign(
-    scaledTheme.reference.position === "above"
-      ? (scaledTheme.reference.verticalAlign ?? scaledTheme.verseText.verticalAlign)
-      : (scaledTheme.verseText.verticalAlign ?? scaledTheme.reference.verticalAlign),
+    theme.reference.position === "above"
+      ? (theme.reference.verticalAlign ?? theme.verseText.verticalAlign)
+      : (theme.verseText.verticalAlign ?? theme.reference.verticalAlign),
   )
-  const referenceGap = Math.max(
-    0,
-    scaledTheme.layout.referenceGap ?? scaledTheme.reference.fontSize * 0.5,
-  )
+  const referenceGap = Math.max(0, theme.layout.referenceGap ?? theme.reference.fontSize * 0.5)
   // A verse too tall for its room shrinks, and the block is placed by its
   // shrunk height, so a middle or bottom aligned verse stays inside the box.
   const room = calculateMaxAvailableVerseHeight(
-    scaledTheme,
+    theme,
     textRect,
     Math.min(referenceHeight, textRectH),
   )
   // Words start at the size their slide was split for: the Word size, or the
   // size part of a long verse was cut at. So they keep the lines they were given.
   const atSize = (fontSize: number): BroadcastTheme => ({
-    ...scaledTheme,
-    verseText: { ...scaledTheme.verseText, fontSize },
+    ...theme,
+    verseText: { ...theme.verseText, fontSize },
   })
-  let verseFontSize = scaledTheme.verseText.fontSize * (verse.textScale ?? 1)
+  let verseFontSize = theme.verseText.fontSize * (verse.textScale ?? 1)
   let verseMetrics = measureVerseHeight(ctx, atSize(verseFontSize), verse, textRectW)
   if (verseMetrics.height > room) {
     verseFontSize = calculateScaledFontSize(ctx, atSize(verseFontSize), verse, textRectW, room)
@@ -130,25 +134,25 @@ export function computeVerseLayoutMetrics(
   )
 
   const refText = applyTextTransform(
-    scaledTheme.reference.uppercase ? verse.reference.toUpperCase() : verse.reference,
-    resolveTextTransform(scaledTheme.reference.textTransform),
+    theme.reference.uppercase ? verse.reference.toUpperCase() : verse.reference,
+    resolveTextTransform(theme.reference.textTransform),
   )
   ctx.save()
-  ctx.font = fontOf(scaledTheme.reference, scaledTheme.reference.fontSize, "sans-serif")
+  ctx.font = fontOf(theme.reference, theme.reference.fontSize, "sans-serif")
   const referenceWidth = Math.max(1, Math.min(textRectW, ctx.measureText(refText).width))
   ctx.restore()
 
   const blockHeight =
-    scaledTheme.reference.position === "above"
+    theme.reference.position === "above"
       ? referenceHeight + verseHeight
-      : scaledTheme.reference.position === "below"
+      : theme.reference.position === "below"
         ? verseHeight + referenceGap + referenceHeight
         : verseHeight + referenceHeight
   const blockStartY = alignY(blockVerticalAlign, textRectY, textRectH, blockHeight)
 
   let referenceRect: VerseLayoutRect
   let verseRect: VerseLayoutRect
-  if (scaledTheme.reference.position === "above") {
+  if (theme.reference.position === "above") {
     const refY = blockStartY
     const verseY = blockStartY + referenceHeight
     referenceRect = rectForAlignedText(
@@ -167,7 +171,7 @@ export function computeVerseLayoutMetrics(
       verseHeight,
       textRect,
     )
-  } else if (scaledTheme.reference.position === "below") {
+  } else if (theme.reference.position === "below") {
     const verseY = blockStartY
     const refY = blockStartY + verseHeight + referenceGap
     verseRect = rectForAlignedText(
@@ -209,7 +213,7 @@ export function computeVerseLayoutMetrics(
 
   const verseOverflow = verseHeight > room + 0.5
   return {
-    scaledTheme,
+    theme,
     textAreaRect,
     textRect,
     referenceRect,

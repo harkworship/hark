@@ -77,7 +77,7 @@ export function placePicture(
 /**
  * The canvas filter for a background image. `legacyBlur` and
  * `legacyBrightness` are the older image fields, kept so old themes look the
- * same. `scale` is the render scale. The preset comes first, as on a slide photo.
+ * same. `scale` is the canvas pixels in one of the theme's. The preset comes first, as on a slide photo.
  */
 export function imageFilter(
   legacyBlur: number,
@@ -87,7 +87,7 @@ export function imageFilter(
   preset: ThemeBackgroundFilter | null = null,
 ): string | null {
   const a = adjust ?? NO_ADJUST
-  const blur = legacyBlur + (a.blur / 100) * MAX_BLUR_PX * scale
+  const blur = (legacyBlur + (a.blur / 100) * MAX_BLUR_PX) * scale
   const brightness = (legacyBrightness / 100) * (1 + a.brightness / 200)
   const contrast = 1 + a.contrast / 200
   const parts: string[] = []

@@ -137,8 +137,8 @@ export function renderSong(
   verse: VerseRenderData,
   options?: RenderOptions,
 ): VerseLayoutMetrics {
-  const m = computeSongMetrics(ctx, theme, verse, options)
-  const t = m.scaledTheme
+  const m = computeSongMetrics(ctx, theme, verse)
+  const t = m.theme
   const song = m.song!
   const opacity = options?.opacity ?? 1
   const layer = options?.layer ?? "all"
@@ -147,7 +147,7 @@ export function renderSong(
 
   ctx.save()
   if (options?.opacity !== undefined) ctx.globalAlpha = options.opacity
-  if (drawBg) drawBackground(ctx, t, options?.imageCache, options?.scale ?? 1)
+  if (drawBg) drawBackground(ctx, t, options?.imageCache)
 
   // The band, the title column or the text box sit behind the words, with them.
   if (drawFg && !isLayerHidden(t, "shade")) {

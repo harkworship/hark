@@ -1,7 +1,8 @@
 /** Draws a slide. */
 import type { BroadcastTheme, VerseRenderData, RenderOptions } from "@/types/broadcast"
 import { renderSong } from "./song"
-import { computeVerseLayoutMetrics } from "./verse"
+import { layOutVerse } from "./verse"
+import { scaleMetrics } from "./scale"
 import { drawBackground, roundRect, drawOverlays } from "./shapes"
 import { isLayerHidden, type VerseLayoutMetrics } from "./layout"
 import { drawVerseText } from "./verse-text"
@@ -13,8 +14,13 @@ export function renderVerse(
   verse: VerseRenderData | null,
   options?: RenderOptions,
 ): VerseLayoutMetrics | null {
+  const scale = options?.scale ?? 1
   try {
-    return renderVerseImpl(ctx, theme, verse, options)
+    ctx.save()
+    ctx.scale(scale, scale)
+    const metrics = renderVerseImpl(ctx, theme, verse, options)
+    ctx.restore()
+    return scaleMetrics(metrics, scale)
   } catch (e) {
     console.error("[verse-renderer] render error:", e)
     return null
@@ -28,8 +34,7 @@ function renderVerseImpl(
   options?: RenderOptions,
 ): VerseLayoutMetrics {
   if (verse?.song) return renderSong(ctx, theme, verse, options)
-  const metrics = computeVerseLayoutMetrics(ctx, theme, verse, options)
-  const scaledTheme = metrics.scaledTheme
+  const metrics = layOutVerse(ctx, theme, verse)
 
   ctx.save()
 
@@ -45,21 +50,21 @@ function renderVerseImpl(
   const drawFg = layer !== "background"
 
   // Draw background
-  if (drawBg) drawBackground(ctx, scaledTheme, options?.imageCache, options?.scale ?? 1)
+  if (drawBg) drawBackground(ctx, theme, options?.imageCache)
 
   // Draw the text box if enabled. Its backdrop belongs to the foreground layer
   // with the text, so it stays with the verse during transitions and bg motion.
-  if (drawFg && scaledTheme.textBox.enabled && !isLayerHidden(scaledTheme, "shade")) {
+  if (drawFg && theme.textBox.enabled && !isLayerHidden(theme, "shade")) {
     ctx.save()
-    ctx.globalAlpha = (options?.opacity ?? 1) * scaledTheme.textBox.opacity
-    ctx.fillStyle = scaledTheme.textBox.color
+    ctx.globalAlpha = (options?.opacity ?? 1) * theme.textBox.opacity
+    ctx.fillStyle = theme.textBox.color
     roundRect(
       ctx,
       metrics.textAreaRect.x,
       metrics.textAreaRect.y,
       metrics.textAreaRect.width,
       metrics.textAreaRect.height,
-      scaledTheme.textBox.borderRadius,
+      theme.textBox.borderRadius,
     )
     ctx.fill()
     ctx.restore()
@@ -69,20 +74,20 @@ function renderVerseImpl(
   if (drawBg)
     drawOverlays(
       ctx,
-      scaledTheme.overlays,
+      theme.overlays,
       "behind",
       options?.imageCache,
       options?.opacity ?? 1,
-      scaledTheme.layers,
+      theme.layers,
     )
 
   if (drawFg && verse) {
     const referenceRect = metrics.referenceRect
     const verseRect = metrics.verseRect
-    if (verseRect && !isLayerHidden(scaledTheme, "verse")) {
+    if (verseRect && !isLayerHidden(theme, "verse")) {
       drawVerseText(
         ctx,
-        scaledTheme,
+        theme,
         verse,
         metrics.textRect.x,
         metrics.textRect.width,
@@ -91,10 +96,10 @@ function renderVerseImpl(
         options?.reveal?.progress,
       )
     }
-    if (referenceRect && !isLayerHidden(scaledTheme, "reference")) {
+    if (referenceRect && !isLayerHidden(theme, "reference")) {
       drawReference(
         ctx,
-        scaledTheme,
+        theme,
         verse.reference,
         metrics.textRect.x,
         metrics.textRect.width,
@@ -104,18 +109,17 @@ function renderVerseImpl(
     }
   }
 
-  if (drawFg && scaledTheme.label?.text && !isLayerHidden(scaledTheme, "label"))
-    drawLabel(ctx, scaledTheme.label)
+  if (drawFg && theme.label?.text && !isLayerHidden(theme, "label")) drawLabel(ctx, theme.label)
 
   // Front overlays (logos / watermarks) on top of the text.
   if (drawFg)
     drawOverlays(
       ctx,
-      scaledTheme.overlays,
+      theme.overlays,
       "front",
       options?.imageCache,
       options?.opacity ?? 1,
-      scaledTheme.layers,
+      theme.layers,
     )
 
   ctx.restore()

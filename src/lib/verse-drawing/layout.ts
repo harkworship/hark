@@ -15,7 +15,8 @@ export interface VerseLayoutRect {
 }
 
 export interface VerseLayoutMetrics {
-  scaledTheme: BroadcastTheme
+  /** The theme the slide drew with, at its full size. */
+  theme: BroadcastTheme
   textAreaRect: VerseLayoutRect
   textRect: VerseLayoutRect
   referenceRect: VerseLayoutRect | null
@@ -28,10 +29,10 @@ export interface VerseLayoutMetrics {
   song?: SongMetrics
 }
 
-/** Where a hymn slide's parts sit, in render pixels, and how its words were fitted. */
+/** Where a hymn slide's parts sit at the theme's full size, and how its words were fitted. */
 export interface SongMetrics {
   layout: SongLayoutId
-  /** Sizes in design points, the same at every render scale. Null on the title slide. */
+  /** Null on the title slide. */
   fit: SongFit | null
   /** The words as drawn, with a two column split filled in. */
   lyrics: VerseRenderData

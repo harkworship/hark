@@ -16,6 +16,7 @@ import {
   drawAdjustFills,
 } from "../background-adjust"
 import { drawFiltered } from "./filtered-photo"
+import { pixelsPerUnit } from "./scale"
 
 export function roundRect(
   ctx: CanvasRenderingContext2D,
@@ -89,10 +90,11 @@ function drawOverlayShape(ctx: CanvasRenderingContext2D, o: ThemeShapeOverlay): 
 
   ctx.save()
   if (o.shadow) {
+    const px = pixelsPerUnit(ctx)
     ctx.shadowColor = o.shadow.color
-    ctx.shadowBlur = o.shadow.blur
-    ctx.shadowOffsetX = o.shadow.x
-    ctx.shadowOffsetY = o.shadow.y
+    ctx.shadowBlur = o.shadow.blur * px
+    ctx.shadowOffsetX = o.shadow.x * px
+    ctx.shadowOffsetY = o.shadow.y * px
   }
 
   if (o.shape === "line") {
@@ -205,7 +207,6 @@ export function drawBackground(
   ctx: CanvasRenderingContext2D,
   theme: BroadcastTheme,
   imageCache?: Map<string, HTMLImageElement>,
-  scale = 1,
 ): void {
   const { width, height } = theme.resolution
   const bg = theme.background
@@ -270,7 +271,15 @@ export function drawBackground(
 
       ctx.save()
 
-      const filter = imageFilter(bg.image.blur, bg.image.brightness, adjust, scale, filterOf(theme))
+      // Setting a filter a canvas doesn't have would make it look as if it did.
+      const own = "filter" in ctx
+      const filter = imageFilter(
+        bg.image.blur,
+        bg.image.brightness,
+        adjust,
+        own ? pixelsPerUnit(ctx) : 1,
+        filterOf(theme),
+      )
       const at = placePicture(
         img.naturalWidth,
         img.naturalHeight,
@@ -280,8 +289,6 @@ export function drawBackground(
         focusOf(theme),
       )
 
-      // Setting a filter a canvas doesn't have would make it look as if it did.
-      const own = "filter" in ctx
       if (filter && own) ctx.filter = filter
       if (!filter || own || !drawFiltered(ctx, img, bg.image.url, at, filter))
         ctx.drawImage(img, at.x, at.y, at.w, at.h)

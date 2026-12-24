@@ -1,5 +1,6 @@
 /** Photos with their filter already on, for a webview whose canvas has no `filter`. */
 import { filterPixels, filterSteps } from "../css-filter"
+import { pixelsPerUnit } from "./scale"
 
 /** Whether this webview's canvas can draw through a CSS filter. WebKit's can't. */
 export const canvasFilters = () =>
@@ -42,8 +43,7 @@ export function drawFiltered(
   filter: string,
 ): boolean {
   if (unreadable.has(img)) return false
-  // A sharp screen has more pixels than the slide's own size.
-  const density = ctx.getTransform().a
+  const density = pixelsPerUnit(ctx)
   const key = `${filter} ${Math.round(at.w * density)}x${Math.round(at.h * density)}`
   const i = copies.findIndex((c) => c.key === key && c.src === src)
   const copy = i >= 0 ? copies.splice(i, 1)[0]! : makeCopy(img, at, filter, density)
