@@ -122,6 +122,8 @@ export interface BlankState {
   preBlackMedia: MediaItem | null
   /** Where a held video was, in seconds. The engine says, as it plays the clip. Null when unknown. */
   preBlackAt: number | null
+  /** The held video had already ended. The engine says this too. */
+  preBlackEnded: boolean
   preBlackSlide: Slide | null
   /** A countdown blanked with `B`. It keeps its end time, so it comes back where it would be. */
   preBlackCountdown: CountdownState | null

@@ -6,13 +6,14 @@ import { nextPlaybackToken } from "./program"
 import type { Part, BlankState } from "./state"
 
 /** A held clip, set to start where it was. One with no known place starts from the top. */
-function comeBack(media: MediaItem | null, at: number | null): MediaItem | null {
+function comeBack(media: MediaItem | null, at: number | null, ended: boolean): MediaItem | null {
   if (media?.kind !== "video") return media
   return {
     ...media,
     seekToken: at === null ? undefined : nextPlaybackToken(),
     seekTime: at ?? undefined,
     restartToken: undefined,
+    ended: (ended && at !== null) || undefined,
   }
 }
 
@@ -21,6 +22,7 @@ export const blank: Part<BlankState> = (set, get) => ({
   preBlackProgram: null,
   preBlackMedia: null,
   preBlackAt: null,
+  preBlackEnded: false,
   preBlackSlide: null,
   preBlackCountdown: null,
   preBlackKind: null,
@@ -40,6 +42,7 @@ export const blank: Part<BlankState> = (set, get) => ({
         preBlackProgram: s.program,
         preBlackMedia: s.programMedia,
         preBlackAt: null,
+        preBlackEnded: false,
         preBlackSlide: s.programSlide,
         preBlackCountdown: s.programCountdown,
         preBlackKind: s.programKind,
@@ -57,7 +60,7 @@ export const blank: Part<BlankState> = (set, get) => ({
     } else if (isHeld(s)) {
       set({
         program: s.preBlackProgram,
-        programMedia: comeBack(s.preBlackMedia, s.preBlackAt),
+        programMedia: comeBack(s.preBlackMedia, s.preBlackAt, s.preBlackEnded),
         programSlide: s.preBlackSlide,
         // A go-black countdown that ran out while blank has nothing left to show.
         programCountdown: countdownEnded(s.preBlackCountdown) ? null : s.preBlackCountdown,

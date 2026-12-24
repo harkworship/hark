@@ -153,6 +153,43 @@ describe("program video", () => {
     expect(el().currentTime).toBe(2)
   })
 
+  it.each(["next", "black"] as const)(
+    "brings a clip that had ended back on its last frame, without running its end (%s) again",
+    (onEnd) => {
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
+      const { setProgram, toggleBlack } = useBroadcastStore.getState()
+      setProgram(null, clip({ onEnd: "next" }))
+      playTo(10)
+      el().dispatchEvent(new Event("ended"))
+      expect(advance).toHaveBeenCalledTimes(1)
+      useBroadcastStore.getState().setProgramMedia({ onEnd })
+
+      // Twice, since the second Blank holds a clip that came back ended.
+      for (let press = 0; press < 2; press++) {
+        toggleBlack()
+        toggleBlack()
+        expect(programEnded()).toBe(true)
+        // It loads, goes back to where it was and ends there.
+        el().dispatchEvent(new Event("loadedmetadata"))
+        expect(el().currentTime).toBe(10)
+        el().dispatchEvent(new Event("seeking"))
+        el().dispatchEvent(new Event("ended"))
+        expect(advance).toHaveBeenCalledTimes(1)
+        expect(useBroadcastStore.getState().programMedia).not.toBeNull()
+        expect(programEnded()).toBe(true)
+      }
+
+      // Play again runs the clip, so its end counts again.
+      useBroadcastStore.getState().setProgramMedia({ restartToken: 1, paused: false })
+      el().dispatchEvent(new Event("seeking"))
+      expect(programEnded()).toBe(false)
+      playTo(10)
+      el().dispatchEvent(new Event("ended"))
+      expect(advance).toHaveBeenCalledTimes(onEnd === "next" ? 2 : 1)
+      expect(useBroadcastStore.getState().programMedia === null).toBe(onEnd === "black")
+    },
+  )
+
   it("marks a held clip ended at its end, and clears it on a seek back", () => {
     useBroadcastStore.setState({ programMedia: clip() })
     expect(programEnded()).toBe(false)

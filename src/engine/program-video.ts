@@ -73,7 +73,10 @@ let video: HTMLVideoElement | null = null
 let holder: HTMLDivElement | null = null
 let media: MediaItem | null = null
 let applied: ReturnType<typeof syncVideo> | null = null
-/** Set once the end behavior has run, so it runs once per play-through. */
+/**
+ * Set once the end behavior has run, so it runs once per play-through. A clip
+ * that Blank held after that comes back with it still set.
+ */
 let finished = false
 /** The fallback timer for a held clip. Null when not holding. */
 let hold: ReturnType<typeof setTimeout> | null = null
@@ -225,9 +228,11 @@ function place(v: HTMLVideoElement, m: MediaItem): number | null {
 /**
  * A seek or restart back before the end lets the end behavior run again.
  * This copy pauses itself at its end, so it plays again if the operator has
- * not paused the clip and it is not holding for the output.
+ * not paused the clip and it is not holding for the output. The seek that
+ * puts a clip back on its last frame after Blank is not one of those.
  */
 function onSeeking() {
+  if (finished && media?.ended) return
   finished = false
   stoppedShort = false
   setProgramEnded(false)
@@ -266,9 +271,9 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
     endedWhilePaused = false
     v.src = playable(next.src)
     applied = null
-    finished = false
+    finished = !!next.ended
     stoppedShort = false
-    setProgramEnded(false)
+    setProgramEnded(finished)
     setProgress({ currentTime: 0, duration: 0 })
     if (useOutputStore.getState().outputOpen) {
       hold = setTimeout(release, holdCeilingSeconds(outgoing) * 1000)
@@ -277,7 +282,8 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
   // The seek or restart has not reached the element yet, so `seeking` has not
   // fired. An end from before it no longer holds.
   const jumped =
-    moved(next.seekToken, media?.seekToken) || moved(next.restartToken, media?.restartToken)
+    !next.ended &&
+    (moved(next.seekToken, media?.seekToken) || moved(next.restartToken, media?.restartToken))
   // The button offers Pause again at once, since the clip plays from there.
   if (jumped) {
     endedWhilePaused = false
@@ -355,7 +361,7 @@ export function startProgramVideo(): () => void {
     useBroadcastStore.subscribe((s, prev) => {
       if (s.programMedia === prev.programMedia) return
       if (video && media && !s.programMedia && s.preBlackMedia) {
-        useBroadcastStore.setState({ preBlackAt: place(video, media) })
+        useBroadcastStore.setState({ preBlackAt: place(video, media), preBlackEnded: finished })
       }
       apply(s.programMedia, prev.programTransition)
     }),
