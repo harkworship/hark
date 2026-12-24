@@ -133,14 +133,16 @@ async function write(): Promise<boolean> {
     // Don't save is true and a later save starts from here.
     // Only this save's entry goes back, so a delete or New theme made while the
     // write was out stays.
+    const open = ps().themeEditingId === assigned
     usePresentationStore.setState((s) => ({
       themes: before
         ? s.themes.map((t) => (t.id === assigned ? before : t))
         : s.themes.filter((t) => t.id !== assigned),
-      themeEditingId: s.themeEditingId === assigned ? editingBefore : s.themeEditingId,
+      ...(open && { themeEditingId: editingBefore }),
     }))
-    // flushPresentationThemes has said in the island that the write failed.
-    presThemeUi.set({ saving: "failed" })
+    // flushPresentationThemes has said in the island that the write failed. A
+    // theme opened while the write was out has its own saved state.
+    presThemeUi.set({ saving: open ? "failed" : null })
     return false
   }
   // A theme opened while the write was out has its own saved state.

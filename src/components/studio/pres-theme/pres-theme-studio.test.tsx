@@ -659,6 +659,30 @@ describe("Presentation theme Studio", () => {
       expect(isDirty()).toBe(false)
     })
 
+    it("a save that fails doesn't mark a theme opened meanwhile Not saved", async () => {
+      let release!: () => void
+      disk.hold = new Promise<void>((r) => (release = r))
+      disk.fail = true
+      addTextBox()
+      click(doneButton())
+      await written()
+      act(() => openTheme(ps().themes.find((t) => t.builtin && t.id !== open())!.id))
+      release()
+      await written()
+      expect(isDirty()).toBe(false)
+      addTextBox()
+      expect(bar().textContent).toContain("Unsaved changes")
+    })
+
+    it("zooms out from the size on the stage after another theme is opened", () => {
+      act(() => openTheme(ps().themes.find((t) => t.builtin && t.id !== open())!.id))
+      const page = document.querySelector<HTMLElement>("[data-studio-canvas]")!
+      // The stage fits the slide at 59%, so the next step out is 50%.
+      expect(Math.round(parseFloat(page.style.width) / 19.2)).toBe(59)
+      key(studio(), "-", { ctrlKey: true })
+      expect(Math.round(parseFloat(page.style.width) / 19.2)).toBe(50)
+    })
+
     it("Delete removes the selected element and undo brings it back", () => {
       addTextBox()
       act(() => ps().setSelection([texts()[0].id]))

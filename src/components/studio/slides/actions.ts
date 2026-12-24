@@ -86,12 +86,16 @@ export function focusLost(): boolean {
 /**
  * After something that removes the focused control (a delete from a toolbar or
  * menu, or a side panel closing), put focus back once the old control has
- * gone: on the text box if one is still open, else on the canvas.
+ * gone: on the text box if one is still open, else on the canvas, or on the
+ * grid's current slide while the grid is up.
  */
 export function refocusIfLost() {
   requestAnimationFrame(() => {
     if (!focusLost()) return
-    if (studioUi.get().editingTextId && liveText.current) liveText.current.focus()
+    const { editingTextId, view } = studioUi.get()
+    if (editingTextId && liveText.current) liveText.current.focus()
+    else if (view === "grid")
+      document.querySelector<HTMLElement>('[data-grid-button][tabindex="0"]')?.focus()
     else focusCanvas()
   })
 }
@@ -263,8 +267,11 @@ export const act = {
     if (sel.length === 0) return
     studioUi.set({ clipboard: structuredClone(sel), pasteCount: 0 })
   },
+  /** Locked items stay, so only the rest are copied. */
   cut() {
-    act.copy()
+    const sel = selectedElements().filter((e) => !e.locked)
+    if (sel.length === 0) return
+    studioUi.set({ clipboard: structuredClone(sel), pasteCount: 0 })
     act.remove()
   },
   paste() {

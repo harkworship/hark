@@ -38,6 +38,7 @@ export function openTheme(id: string): void {
   bs().startEditing(id)
   themeUi.set({
     savedDraft: draft(),
+    saving: null,
     past: [],
     future: [],
     sel: null,
@@ -119,31 +120,31 @@ async function write(): Promise<boolean> {
     // The store took the save before the disk did. Put back only what this
     // save changed, so a theme deleted or added while the write was out stays
     // that way. The draft goes back only if this theme is still the one open.
-    useBroadcastStore.setState((s) => {
-      const open = s.editingThemeId === assigned
-      return {
-        themes: before
-          ? s.themes.map((t) => (t.id === assigned ? before : t))
-          : s.themes.filter((t) => t.id !== assigned),
-        scriptureThemeId:
-          isCopy && s.scriptureThemeId === assigned ? scriptureThemeId : s.scriptureThemeId,
-        songThemeId: isCopy && s.songThemeId === assigned ? songThemeId : s.songThemeId,
-        ...(open && {
-          editingThemeId,
-          draftTheme:
-            s.draftTheme === saved
-              ? unsaved
-              : s.draftTheme && unsaved
-                ? { ...s.draftTheme, id: unsaved.id, builtin: unsaved.builtin }
-                : s.draftTheme,
-        }),
-      }
-    })
+    const open = bs().editingThemeId === assigned
+    useBroadcastStore.setState((s) => ({
+      themes: before
+        ? s.themes.map((t) => (t.id === assigned ? before : t))
+        : s.themes.filter((t) => t.id !== assigned),
+      scriptureThemeId:
+        isCopy && s.scriptureThemeId === assigned ? scriptureThemeId : s.scriptureThemeId,
+      songThemeId: isCopy && s.songThemeId === assigned ? songThemeId : s.songThemeId,
+      ...(open && {
+        editingThemeId,
+        draftTheme:
+          s.draftTheme === saved
+            ? unsaved
+            : s.draftTheme && unsaved
+              ? { ...s.draftTheme, id: unsaved.id, builtin: unsaved.builtin }
+              : s.draftTheme,
+      }),
+    }))
+    // The room may be in the look that was never saved. Put it back in the one it uses.
+    if (!open) void bs().syncProgramToOutput()
     if (isCopy) followPicks(assigned, editingThemeId)
-    themeUi.set({ saving: "failed" })
+    themeUi.set({ saving: open ? "failed" : null })
     notify.error("Theme not saved", {
       id: "theme-save",
-      detail: `Hark could not write it to disk. Your changes are still here. ${String(e)}`,
+      detail: `Hark could not write it to disk.${open ? " Your changes are still here." : ""} ${String(e)}`,
     })
     return false
   }

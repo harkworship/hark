@@ -9,7 +9,7 @@ import { MOD } from "@/lib/keys"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { Slide } from "@/types/presentation"
 import { HintRow } from "../shell"
-import { openSlide } from "./actions"
+import { openSlide, refocusIfLost } from "./actions"
 import { GridTile } from "./grid-tile"
 import { GridToolbar } from "./grid-toolbar"
 import { ZoomControl } from "./page-strip"
@@ -47,7 +47,14 @@ export function SlideGrid() {
       <div className="flex h-16 shrink-0 items-center gap-4 px-6">
         <h2 className="font-display text-[22px] font-semibold text-text">All slides</h2>
         {picked.length > 1 && (
-          <GridToolbar slides={slides} picked={picked} onDeleted={() => setSel([])} />
+          <GridToolbar
+            slides={slides}
+            picked={picked}
+            onDeleted={() => {
+              setSel([])
+              refocusIfLost()
+            }}
+          />
         )}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-1 pb-4">

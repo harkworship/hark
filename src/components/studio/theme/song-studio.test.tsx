@@ -606,6 +606,27 @@ describe("Song theme studio", () => {
       expect(studio().textContent).toContain("Song theme · Used for all hymns")
     })
 
+    it("puts the hymn theme back when the disk refuses the save, then saves on a second press", async () => {
+      click(get("button", "Layouts"))
+      click(get("button", "Left aligned"))
+      disk.save.mockImplementationOnce(() => Promise.reject(new Error("No space left on device")))
+      click(saveButton())
+      await settle()
+      expect(bs().themes).toEqual(BUILTIN_THEMES)
+      expect(bs().songThemeId).toBe(BUILTIN_THEMES[1].id)
+      expect(studio().textContent).toContain("Not saved")
+      expect(d().song?.layout).toBe("left-aligned")
+      click(saveButton())
+      await settle()
+      expect(
+        bs()
+          .themes.filter((t) => !t.builtin)
+          .map((t) => t.id),
+      ).toEqual([bs().songThemeId])
+      expect(studio().textContent).toContain("All changes saved")
+      act(() => island.reset())
+    })
+
     it("never saves a look on trial", () => {
       click(lookTile("Bold"))
       key(stageCanvas(), "s", { ctrlKey: true })
@@ -957,6 +978,28 @@ describe("Song theme studio hymns and slides", () => {
     expect(hymnName()).toBe("Amazing Grace")
   })
 
+  it.each([
+    ["can't be read", () => Promise.reject(new Error("database is locked"))],
+    ["is read", () => Promise.resolve()],
+  ])("lets go of a picked hymn that %s after the Studio closed", async (_, answer) => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    hymnal.songs = [HYMN, GRACE]
+    open()
+    await settle()
+    let read = () => {}
+    const slow = new Promise<void>((done) => (read = done))
+    hymnal.read = () => slow.then(answer)
+    await pickHymn("Amazing Grace")
+    act(() => bs().setDesignerOpen(false))
+    await settle()
+    expect(picker()).toBeNull()
+    const shown = themeUi.get().hymn
+    read()
+    await settle()
+    expect(island.get().notice).toBeNull()
+    expect(themeUi.get().hymn).toBe(shown)
+  })
+
   it("drops the rows for old words at once, and a late answer for them", async () => {
     hymnal.songs = [HYMN, GRACE]
     open()
@@ -1043,6 +1086,23 @@ describe("Song theme studio hymns and slides", () => {
     click(get("button", "Undo"))
     click(get("button", "Undo"))
     expect(slideNames()).toEqual(["Slide 1 · Verse 1", "Slide 2 · Verse 2"])
+  })
+
+  it("stays on the same slide, or its section, when the slide settings change", async () => {
+    useSongStore.setState({ selectedSong: LONG })
+    open()
+    await settle()
+    const shown = () => themeUi.get().samples[themeUi.get().sample].chip
+    click(get("button", "Layouts"))
+    click(get("button", /^Slide settings/))
+    click(get("button", "2 lines"))
+    click(get("button", /Verse 2b$/))
+    click(get("switch", "Title slide"))
+    expect(shown()).toBe("Verse 2b")
+    // Whole again, so there is no b to stay on.
+    click(get("button", "Auto"))
+    expect(slideNames()).toHaveLength(7)
+    expect(shown()).toBe("Verse 2")
   })
 
   it("redraws only the thumbs whose slide changed, at most once a frame", async () => {

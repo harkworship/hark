@@ -97,6 +97,7 @@ export function placeLogo(src: string): void {
 }
 
 export function removeOverlay(id: string): void {
+  const picked = themeUi.get().sel === "logo" && logoOf(draft())?.id === id
   edit((t) => ({ ...t, overlays: (t.overlays ?? []).filter((o) => o.id !== id) }))
-  if (themeUi.get().sel === id) themeUi.set({ sel: null })
+  if (picked) themeUi.set({ sel: null })
 }

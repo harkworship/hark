@@ -52,12 +52,14 @@ const GRADIENTS: { name: string; gradient: SlideGradient }[] = [
   { name: "Slate", gradient: twoStops("linear", 180, "#2b3440", "#0c0f13") },
 ]
 
+/** Use a video as the background. Like a new photo, it starts centred. */
 function setVideo(path: string) {
   edit((t) => ({
     ...t,
     background: {
       ...t.background,
       type: "video",
+      focus: null,
       video: { path, fit: "cover", loop: true, mute: true },
     },
   }))

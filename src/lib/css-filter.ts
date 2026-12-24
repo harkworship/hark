@@ -90,15 +90,23 @@ export function filterPixels(
   }
 }
 
+/**
+ * The sums come from tables of whole numbers, 65536 to the unit. WebKit takes
+ * about four times as long to turn a fraction back into a colour.
+ */
 function mixChannels(px: Uint8ClampedArray, matrix: readonly number[]): void {
-  const [rr = 1, rg = 0, rb = 0, gr = 0, gg = 1, gb = 0, br = 0, bg = 0, bb = 1] = matrix
+  const times = (at: number) =>
+    Int32Array.from({ length: 256 }, (_, c) => Math.round(c * matrix[at]! * 65536))
+  const [rr, rg, rb] = [times(0), times(1), times(2)]
+  const [gr, gg, gb] = [times(3), times(4), times(5)]
+  const [br, bg, bb] = [times(6), times(7), times(8)]
   for (let p = 0; p < px.length; p += 4) {
     const r = px[p]!
     const g = px[p + 1]!
     const b = px[p + 2]!
-    px[p] = r * rr + g * rg + b * rb
-    px[p + 1] = r * gr + g * gg + b * gb
-    px[p + 2] = r * br + g * bg + b * bb
+    px[p] = (rr[r]! + rg[g]! + rb[b]! + 32768) >> 16
+    px[p + 1] = (gr[r]! + gg[g]! + gb[b]! + 32768) >> 16
+    px[p + 2] = (br[r]! + bg[g]! + bb[b]! + 32768) >> 16
   }
 }
 

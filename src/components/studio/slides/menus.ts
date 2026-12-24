@@ -33,7 +33,7 @@ import { useSettingsStore } from "@/stores/settings-store"
 import type { MenuEntry, MenuSpec } from "../shell"
 import { KEY } from "../keys"
 import type { AlignMode } from "../geometry"
-import { act, selectedElements } from "./actions"
+import { act, refocusIfLost, selectedElements } from "./actions"
 import { studioUi } from "./studio-ui"
 import { slideTitle } from "@/lib/slide-title"
 import type { TransitionType } from "@/types/transition"
@@ -234,7 +234,10 @@ export function slideMenu(slideId: string): MenuSpec {
       label: many ? `Delete ${targets.length} slides` : "Delete",
       hint: KEY.delete,
       icon: Trash2Icon,
-      onSelect: () => s.deleteSlides(targets),
+      onSelect: () => {
+        s.deleteSlides(targets)
+        refocusIfLost()
+      },
       disabled: targets.length >= draft.slides.length,
     },
   ]

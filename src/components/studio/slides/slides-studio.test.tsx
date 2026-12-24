@@ -55,7 +55,7 @@ import { effectiveParagraphs } from "@/lib/rich-text"
 import { saveOnClose } from "../save-on-close"
 import { liveText } from "./actions"
 import { ELEMENTS } from "./templates"
-import { toggleLockEls } from "./ops"
+import { toggleHiddenEls, toggleLockEls } from "./ops"
 import { slideLayers } from "@/components/broadcast/slide-layers"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
@@ -230,6 +230,18 @@ function focusCanvas() {
   const c = canvas()
   act(() => c.focus())
   return c
+}
+
+/** Drag a slide's tile to one side of another and let go. jsdom has no sizes, so 0 is the middle. */
+function dragSlide(from: Element, to: Element, side: "before" | "after", letGo = "drop") {
+  const send = (el: Element, type: string) => {
+    const e = new Event(type, { bubbles: true, cancelable: true })
+    Object.assign(e, { dataTransfer: {}, clientX: side === "before" ? -1 : 1 })
+    act(() => void el.dispatchEvent(e))
+  }
+  send(from, "dragstart")
+  send(to, "dragover")
+  send(to, letGo)
 }
 
 describe("SlidesStudio", () => {
@@ -425,6 +437,223 @@ describe("SlidesStudio", () => {
       expect(shape().rotation).toBe(0)
       key(c, "z", { ctrlKey: true, shiftKey: true })
       expect(shape().rotation).toBe(15)
+    })
+
+    describe("with several items picked, one of them locked and one hidden", () => {
+      /** The text and square of the deck, with a locked square and a hidden circle over them. */
+      function openMixed() {
+        const last = () => els().at(-1)!.id
+        const [text, rect] = els().map((e) => e.id)
+        let locked = ""
+        let hidden = ""
+        act(() => {
+          addShape("square")
+          locked = last()
+          ps().commitElements((list) => toggleLockEls(list, [locked]))
+          addShape("circle")
+          hidden = last()
+          ps().commitElements((list) => toggleHiddenEls(list, [hidden]))
+          usePresentationStore.setState({
+            selectedIds: [text!, rect!, locked],
+            past: [],
+            future: [],
+          })
+        })
+        return { c: focusCanvas(), text: text!, rect: rect!, locked, hidden }
+      }
+      const at = (id: string) => {
+        const e = els().find((x) => x.id === id)!
+        return [e.x, e.y]
+      }
+      const ids = () => els().map((e) => e.id)
+
+      it("Delete leaves the locked one, focus stays on the canvas, and undo brings the rest back", async () => {
+        const { c, text, rect, locked, hidden } = openMixed()
+        key(c, "Delete")
+        await frames()
+        expect(ids()).toEqual([locked, hidden])
+        expect(ps().selectedIds).toEqual([])
+        expect(document.activeElement).toBe(c)
+        key(c, "z", { ctrlKey: true })
+        expect(ids()).toEqual([text, rect, locked, hidden])
+        expect(ps().past).toHaveLength(0)
+      })
+
+      it("an arrow moves all but the locked one", () => {
+        const { c, text, rect, locked } = openMixed()
+        const was = [at(text), at(rect), at(locked)]
+        key(c, "ArrowRight", { shiftKey: true })
+        expect([at(text), at(rect), at(locked)]).toEqual([
+          [was[0]![0]! + 10, was[0]![1]],
+          [was[1]![0]! + 10, was[1]![1]],
+          was[2],
+        ])
+      })
+
+      it("Select all takes the locked one and passes the hidden one", () => {
+        const { c, text, rect, locked } = openMixed()
+        key(c, "a", { ctrlKey: true })
+        expect(ps().selectedIds).toEqual([text, rect, locked])
+      })
+
+      it("Duplicate picks the copies, which can be moved, in one undo step", () => {
+        const { c, text, locked } = openMixed()
+        const before = ids()
+        key(c, "d", { ctrlKey: true })
+        const copies = els().slice(before.length)
+        expect(copies).toHaveLength(3)
+        expect(ps().selectedIds).toEqual(copies.map((e) => e.id))
+        expect(copies.some((e) => e.locked)).toBe(false)
+        expect([copies[0]!.x, copies[0]!.y]).toEqual(at(text).map((n) => n! + 24))
+        expect(els().find((e) => e.id === locked)?.locked).toBe(true)
+        key(c, "z", { ctrlKey: true })
+        expect(ids()).toEqual(before)
+      })
+
+      it("copies keep the order the items are stacked in, not the order they were added", () => {
+        const { c, text, rect } = openMixed()
+        // The text was added first. Bring it over the square, then copy the two.
+        act(() => ps().setSelection([text]))
+        key(c, "]", { ctrlKey: true })
+        const z = (id: string) => els().find((e) => e.id === id)!.zIndex
+        expect(z(text)).toBeGreaterThan(z(rect))
+        act(() => ps().setSelection([text, rect]))
+        key(c, "d", { ctrlKey: true })
+        const copy = (type: string) =>
+          els().find((e) => e.type === type && ps().selectedIds.includes(e.id))!
+        expect(copy("text").zIndex).toBeGreaterThan(copy("shape").zIndex)
+      })
+
+      it("each Paste lands a step further on, on whichever slide is open", () => {
+        const { c, text } = openMixed()
+        const [x] = at(text)
+        const count = els().length
+        key(c, "c", { ctrlKey: true })
+        key(c, "v", { ctrlKey: true })
+        key(c, "v", { ctrlKey: true })
+        const texts = els().filter((e) => e.type === "text")
+        expect(texts.map((e) => e.x)).toEqual([x, x! + 24, x! + 48])
+        expect(els()).toHaveLength(count + 6)
+        act(() => ps().setActiveSlide(order()[1]!))
+        key(canvas(), "v", { ctrlKey: true })
+        expect(els()).toHaveLength(3)
+      })
+
+      describe("dragged with the mouse", () => {
+        const pointer = (
+          to: EventTarget,
+          type: string,
+          x = 0,
+          y = 0,
+          held: MouseEventInit = {},
+        ) => {
+          const at = { button: 0, clientX: x, clientY: y, ...held }
+          const ev = new MouseEvent(type, { bubbles: true, cancelable: true, ...at })
+          Object.defineProperty(ev, "pointerId", { value: 1 })
+          act(() => void to.dispatchEvent(ev))
+        }
+        /** Lets go of the snapping, so a move is the pointer's own. */
+        const ALT = { altKey: true }
+        const page = () => document.querySelector<HTMLElement>("[data-studio-canvas]")!
+        const item = (id: string) => document.querySelector(`[data-eid="${id}"]`)!
+        /** Slide pixels for so many on the screen, by how large the page is drawn. */
+        const slide = (px: number) => (px * ps().draft!.size.w) / parseFloat(page().style.width)
+
+        it("moves all but the locked one, in one undo step", () => {
+          const { c, text, rect, locked } = openMixed()
+          const was = [at(text), at(rect), at(locked)]
+          pointer(item(rect), "pointerdown")
+          pointer(window, "pointermove", 20, 10, ALT)
+          pointer(window, "pointermove", 60, 30, ALT)
+          expect(at(rect)).toEqual(was[1])
+          pointer(window, "pointerup", 60, 30, ALT)
+          const moved = ([x, y]: number[]) => [
+            Math.round(x! + slide(60)),
+            Math.round(y! + slide(30)),
+          ]
+          expect([at(text), at(rect), at(locked)]).toEqual([moved(was[0]!), moved(was[1]!), was[2]])
+          expect(ps().past).toHaveLength(1)
+          key(c, "z", { ctrlKey: true })
+          expect([at(text), at(rect), at(locked)]).toEqual(was)
+        })
+
+        it("goes back on Esc, with no undo step and the same items picked", () => {
+          const { c, text, rect, locked } = openMixed()
+          const was = [at(text), at(rect)]
+          pointer(item(rect), "pointerdown")
+          pointer(window, "pointermove", 60, 30)
+          key(c, "Escape")
+          pointer(window, "pointerup", 60, 30)
+          expect([at(text), at(rect)]).toEqual(was)
+          expect(ps().past).toHaveLength(0)
+          expect(ps().selectedIds).toEqual([text, rect, locked])
+        })
+
+        it("picks just the one clicked when the mouse doesn't move", () => {
+          const { rect } = openMixed()
+          pointer(item(rect), "pointerdown")
+          pointer(window, "pointerup")
+          expect(ps().selectedIds).toEqual([rect])
+          expect(ps().past).toHaveLength(0)
+        })
+
+        it("resizes from a corner, keeping the shape and the far corner, in one undo step", () => {
+          const { c, rect } = openMixed()
+          act(() => ps().setSelection([rect]))
+          const was = shape()
+          const corner = [...document.querySelectorAll<HTMLElement>("[data-studio-handle]")].find(
+            (h) => h.style.cursor === "se-resize",
+          )!
+          pointer(corner, "pointerdown")
+          pointer(window, "pointermove", 60, 10)
+          expect(shape()).toEqual(was)
+          pointer(window, "pointerup", 60, 10)
+          // The corner runs along the diagonal: 60 across and 10 down is 35 of each.
+          const w = Math.round(was.w + slide(35))
+          expect(shape()).toMatchObject({ x: was.x, y: was.y, w, h: w })
+          expect(ps().past).toHaveLength(1)
+          key(c, "z", { ctrlKey: true })
+          expect(shape()).toEqual(was)
+        })
+
+        it("turns an item by its handle, in one undo step", () => {
+          const { c, rect } = openMixed()
+          act(() => ps().setSelection([rect]))
+          const { x, y, w, h } = shape()
+          const [cx, cy] = [(x + w / 2) / slide(1), (y + h / 2) / slide(1)]
+          // From under the middle round to its left is a quarter turn.
+          pointer(
+            document.querySelector("[data-studio-handle][title=Rotate]")!,
+            "pointerdown",
+            cx,
+            cy + 100,
+          )
+          pointer(window, "pointermove", cx - 100, cy, { shiftKey: true })
+          pointer(window, "pointerup", cx - 100, cy, { shiftKey: true })
+          expect(shape().rotation).toBe(90)
+          expect(ps().past).toHaveLength(1)
+          key(c, "z", { ctrlKey: true })
+          expect(shape().rotation).toBe(0)
+        })
+
+        it("picks what a box drawn from the empty slide touches, but nothing hidden", () => {
+          const { text, rect, locked } = openMixed()
+          pointer(page(), "pointerdown", 1, 1)
+          expect(ps().selectedIds).toEqual([])
+          pointer(window, "pointermove", 1200, 700)
+          pointer(window, "pointerup", 1200, 700)
+          expect(ps().selectedIds).toEqual([text, rect, locked])
+          expect(ps().past).toHaveLength(0)
+        })
+      })
+
+      it("Cut takes away and pastes back the same items, so the locked one isn't doubled", () => {
+        const { c, locked, hidden } = openMixed()
+        key(c, "x", { ctrlKey: true })
+        expect(ids()).toEqual([locked, hidden])
+        key(c, "v", { ctrlKey: true })
+        expect(els().slice(2)).toHaveLength(2)
+      })
     })
 
     it("stops once on each group and leaves after the last one", () => {
@@ -701,6 +930,38 @@ describe("SlidesStudio", () => {
         nudge()
         await wait(700)
         expect(saveLabel()).toBe("Not saved")
+      })
+
+      it("a failed write says so only while it is the newest, and a later change is saved", async () => {
+        nudge()
+        const release = hold()
+        disk.fail = true
+        await wait(700)
+        key(canvas(), "ArrowRight")
+        await release()
+        // The write that failed is old news: a newer change is on its way.
+        expect(saveLabel()).toBe("Saving")
+        await wait(700)
+        expect(saveLabel()).toBe("Not saved")
+        disk.fail = false
+        key(canvas(), "ArrowRight")
+        expect(saveLabel()).toBe("Saving")
+        await wait(700)
+        expect(saveLabel()).toBe("All changes saved")
+        expect(onDisk()!.slides[0].elements.find((e) => e.type === "shape")?.x).toBe(shape().x)
+      })
+
+      it("saves an undo made after a save, like any other change", async () => {
+        const was = shape().x
+        nudge()
+        await wait(700)
+        expect(saveLabel()).toBe("All changes saved")
+        key(canvas(), "z", { ctrlKey: true })
+        expect(shape().x).toBe(was)
+        expect(saveLabel()).toBe("Saving")
+        await wait(700)
+        expect(saveLabel()).toBe("All changes saved")
+        expect(onDisk()!.slides[0].elements.find((e) => e.type === "shape")?.x).toBe(was)
       })
 
       it("never saves a template on trial and saves once it is used", async () => {
@@ -1375,6 +1636,17 @@ describe("SlidesStudio", () => {
       expect(nameOf(document.activeElement!)).toMatch(/^Slide 2,/)
     })
 
+    it("drags every slide picked, or just the one held when it isn't picked", () => {
+      const ids = order()
+      const tile = (n: number) => get("option", new RegExp(`^Slide ${n},`))
+      key(openGrid(), "ArrowRight", { shiftKey: true })
+      dragSlide(tile(1), tile(3), "after")
+      expect(order()).toEqual([ids[2], ids[0], ids[1]])
+      expect(get("status", "Moved 2 slides to position 2")).toBeTruthy()
+      dragSlide(tile(1), tile(2), "after")
+      expect(order()).toEqual([ids[0], ids[2], ids[1]])
+    })
+
     it("moves and deletes only the slide with focus when it isn't one of those picked", () => {
       const ids = order()
       const first = openGrid()
@@ -1398,6 +1670,29 @@ describe("SlidesStudio", () => {
       expect(left).not.toContain(ids[0])
       expect(left).not.toContain(ids[1])
     })
+
+    it("keeps the keys on a slide after a delete from a slide's menu or the bar", async () => {
+      const ids = order()
+      openGrid()
+      const dots = document.querySelector<HTMLElement>(
+        `[data-grid-slide="${ids[0]}"] [aria-label="Slide options"]`,
+      )!
+      act(() => dots.focus())
+      key(dots, "Enter")
+      click(get("menuitem", /^Delete/))
+      await frames(3)
+      expect(order()).toEqual([ids[1], ids[2]])
+      expect(nameOf(document.activeElement!)).toMatch(/^Slide 1,/)
+
+      act(() => ps().duplicateSlides(order()))
+      key(document.activeElement!, "ArrowRight", { shiftKey: true })
+      const bar = get("button", "Delete")
+      act(() => bar.focus())
+      click(bar)
+      await frames(3)
+      expect(order()).toHaveLength(2)
+      expect(nameOf(document.activeElement!)).toMatch(/^Slide \d,/)
+    })
   })
 
   describe("page strip", () => {
@@ -1419,6 +1714,87 @@ describe("SlidesStudio", () => {
       act(() => strip.focus())
       key(strip, "ArrowRight")
       expect(ps().activeSlideId).toBe(ids[1])
+    })
+
+    it("puts a dragged slide where it is dropped, in one undo step", () => {
+      const ids = order()
+      const strip = (n: number) => get("button", new RegExp(`^Slide ${n},`))
+      const steps = ps().past.length
+      dragSlide(strip(1), strip(2), "after")
+      expect(order()).toEqual([ids[1], ids[0], ids[2]])
+      expect(ps().past).toHaveLength(steps + 1)
+      dragSlide(strip(3), strip(1), "before")
+      expect(order()).toEqual([ids[2], ids[1], ids[0]])
+      dragSlide(strip(1), strip(3), "after", "dragend")
+      expect(order()).toEqual([ids[2], ids[1], ids[0]])
+    })
+
+    /** The slide whose thumb has focus in the strip. */
+    const onThumb = () => document.activeElement?.getAttribute("data-strip-button")
+    /** Press an entry in the "…" menu of a slide in the strip. */
+    function fromMenu(id: string, entry: RegExp) {
+      const dots = document.querySelector<HTMLElement>(
+        `[data-strip-slide="${id}"] [aria-label="Slide options"]`,
+      )!
+      act(() => dots.focus())
+      key(dots, "Enter")
+      click(get("menuitem", entry))
+    }
+
+    it("keeps focus on the slide it steps to or moves", async () => {
+      const ids = order()
+      const strip = get("button", /^Slide 1,/)
+      act(() => strip.focus())
+      key(strip, "ArrowRight")
+      await frames()
+      expect(onThumb()).toBe(ids[1])
+      key(document.activeElement!, "ArrowRight", { altKey: true })
+      await frames()
+      expect(order()).toEqual([ids[0], ids[2], ids[1]])
+      expect(onThumb()).toBe(ids[1])
+      // Past the end it stays where it is and takes no undo step.
+      const steps = ps().past.length
+      key(document.activeElement!, "ArrowRight", { altKey: true })
+      await frames()
+      expect(order()).toEqual([ids[0], ids[2], ids[1]])
+      expect(ps().past).toHaveLength(steps)
+      key(document.activeElement!, "z", { ctrlKey: true })
+      await frames()
+      expect(order()).toEqual(ids)
+      expect(onThumb()).toBe(ids[1])
+    })
+
+    it("deletes the slide its menu is on, opens the one in its place, and undo brings it back", async () => {
+      const ids = order()
+      fromMenu(ids[0]!, /^Delete/)
+      await frames(3)
+      expect(order()).toEqual([ids[1], ids[2]])
+      expect(ps().activeSlideId).toBe(ids[1])
+      // The menu went with its slide, so the keys go back to the canvas.
+      expect(document.activeElement).toBe(canvas())
+      key(canvas(), "z", { ctrlKey: true })
+      expect(order()).toEqual(ids)
+      expect(ps().activeSlideId).toBe(ids[0])
+    })
+
+    it("duplicates the slide its menu is on and opens the copy", async () => {
+      const ids = order()
+      fromMenu(ids[0]!, /^Duplicate/)
+      await frames(3)
+      expect(order()).toHaveLength(4)
+      expect([order()[0], ...order().slice(2)]).toEqual(ids)
+      expect(ps().activeSlideId).toBe(order()[1])
+    })
+
+    it("acts on every slide picked in the grid, and only on one that isn't picked", async () => {
+      const ids = order()
+      act(() => studioUi.set({ slideSel: [ids[0]!, ids[1]!] }))
+      fromMenu(ids[2]!, /^Hide slide$/)
+      await frames(3)
+      expect(ps().draft!.slides.map((x) => !!x.hidden)).toEqual([false, false, true])
+      fromMenu(ids[0]!, /^Delete 2 slides/)
+      await frames(3)
+      expect(order()).toEqual([ids[2]])
     })
 
     describe("with more slides than fit", () => {
@@ -3479,6 +3855,56 @@ describe("SlidesStudio", () => {
       expect(document.activeElement?.getAttribute("data-layer")).toBeTruthy()
       act(() => ps().undo())
       expect(has()).toBe(true)
+    })
+
+    const row = (id: string) => document.querySelector<HTMLElement>(`[data-layer="${id}"]`)!
+
+    it("acts on the row's own item, whatever else is picked", () => {
+      act(() => addShape("circle"))
+      const [text, rect, circle] = els().map((e) => e.id)
+      act(() => ps().setSelection([text!, rect!]))
+      click(get("button", "Layers"))
+
+      const other = (verb: string) =>
+        [...row(circle!).closest("li")!.querySelectorAll<HTMLElement>("button")].find((b) =>
+          nameOf(b).startsWith(verb),
+        )!
+      click(other("Hide "))
+      click(other("Lock "))
+      expect(els().map((e) => [!!e.hidden, !!e.locked])).toEqual([
+        [false, false],
+        [false, false],
+        [true, true],
+      ])
+
+      // The square is one of two picked, but only its row was asked to go.
+      act(() => row(rect!).focus())
+      key(row(rect!), "Delete")
+      expect(els().map((e) => e.id)).toEqual([text, circle])
+    })
+
+    it("picks more rows with Shift, and lets go of one the same way", () => {
+      const [text, rect] = els().map((e) => e.id)
+      click(get("button", "Layers"))
+      click(row(text!))
+      click(row(rect!), { shiftKey: true })
+      expect(ps().selectedIds).toEqual([text, rect])
+      click(row(text!), { shiftKey: true })
+      expect(ps().selectedIds).toEqual([rect])
+    })
+
+    it("moves between rows with the arrows, and goes back to the canvas once the last is gone", async () => {
+      const [text, rect] = els().map((e) => e.id)
+      click(get("button", "Layers"))
+      act(() => row(rect!).focus())
+      key(row(rect!), "ArrowDown")
+      expect(document.activeElement).toBe(row(text!))
+      key(row(text!), "Delete")
+      expect(document.activeElement).toBe(row(rect!))
+      key(row(rect!), "Delete")
+      await frames()
+      expect(els()).toHaveLength(0)
+      expect(document.activeElement).toBe(canvas())
     })
   })
 

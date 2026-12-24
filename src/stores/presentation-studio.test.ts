@@ -98,6 +98,16 @@ describe("Studio slide actions with undo and redo", () => {
     expect(ids()).toHaveLength(5)
   })
 
+  it("deleteSlides at the end of the deck opens the slide that is now last", async () => {
+    const { get } = await openDeck()
+    get().setActiveSlide("s4")
+    get().deleteSlides(["s4"])
+    expect(get().activeSlideId).toBe("s3")
+    get().setActiveSlide("s2")
+    get().deleteSlides(["s1", "s2", "s3"])
+    expect(get().activeSlideId).toBe("s0")
+  })
+
   it("duplicateSlides puts each copy after its slide with new element ids", async () => {
     const { get, ids } = await openDeck()
     get().addText()
@@ -622,6 +632,32 @@ describe("applying a deck theme", () => {
     expect(store.getState().activeThemeId).toBe(x.id)
     store.getState().redo()
     expect(store.getState().activeThemeId).toBe(y.id)
+  })
+
+  it("a theme saved or updated from a 4:3 deck keeps the middle in the middle on a wide one", async () => {
+    const { usePresentationStore: store } = await import("./presentation-store")
+    const { textEl } = await import("@/components/studio/slides/templates")
+    const get = () => store.getState()
+    const place = (el: { x: number; y: number; w: number; h: number }) =>
+      get().replaceMaster((m) => ({ ...m, elements: [textEl({ text: "Grace", ...el })] }))
+    const onWide = (id: string) => {
+      get().openNew()
+      get().applyTheme(id)
+      return get().draft!.master.elements[0]
+    }
+    const square = () => {
+      get().openNew()
+      get().setDeckSize({ w: 1440, h: 1080 })
+    }
+    square()
+    place({ x: 620, y: 490, w: 200, h: 100 })
+    get().saveMasterAsTheme("Square")
+    const id = get().activeThemeId!
+    expect(onWide(id)).toMatchObject({ x: 860, y: 490, w: 200, h: 100 })
+    square()
+    place({ x: 520, y: 440, w: 400, h: 200 })
+    get().overwriteTheme(id)
+    expect(onWide(id)).toMatchObject({ x: 760, y: 440, w: 400, h: 200 })
   })
 
   it("Update theme after an undo does not touch the theme that was applied", async () => {

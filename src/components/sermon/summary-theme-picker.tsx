@@ -32,7 +32,8 @@ const STEP: Record<string, number> = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1,
 
 /**
  * Arrow keys move along the list and leave the pick to Enter, Space or a click,
- * since a pick closes the list.
+ * since a pick closes the list. WebKit draws no ring for a move from code when
+ * the mouse opened the list, unless it is asked to.
  */
 function moveAlong(e: KeyboardEvent<HTMLElement>) {
   const d = STEP[e.key]
@@ -41,7 +42,7 @@ function moveAlong(e: KeyboardEvent<HTMLElement>) {
   e.stopPropagation()
   const rows = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')]
   const at = rows.indexOf(e.target as HTMLElement)
-  rows[(at + d + rows.length) % rows.length]?.focus()
+  rows[(at + d + rows.length) % rows.length]?.focus({ focusVisible: true })
 }
 
 export function SummaryThemeList({

@@ -30,6 +30,10 @@ function layerIcon(el: SlideElement) {
   return ShapesIcon
 }
 
+/** WebKit draws no ring for a move from code after a click, unless it is asked to. */
+const focusRow = (id: string) =>
+  document.querySelector<HTMLElement>(`[data-layer="${id}"]`)?.focus({ focusVisible: true })
+
 export function LayersTab() {
   const elements = useCurrentElements()
   const selectedIds = usePresentationStore((s) => s.selectedIds)
@@ -63,7 +67,7 @@ export function LayersTab() {
       if (el.locked) return
       // Focus moves to a neighbour first, so it stays in the list.
       const near = rows[i + 1] ?? rows[i - 1]
-      if (near) document.querySelector<HTMLElement>(`[data-layer="${near.id}"]`)?.focus()
+      if (near) focusRow(near.id)
       select([el.id])
       act.remove()
       return
@@ -75,13 +79,11 @@ export function LayersTab() {
       // Alt with an arrow moves the layer itself, and focus follows it.
       select([el.id])
       act.stack(e.key === "ArrowUp" ? "forward" : "backward")
-      requestAnimationFrame(() =>
-        document.querySelector<HTMLElement>(`[data-layer="${el.id}"]`)?.focus(),
-      )
+      requestAnimationFrame(() => focusRow(el.id))
       return
     }
     const next = rows[i + (e.key === "ArrowUp" ? -1 : 1)]
-    if (next) document.querySelector<HTMLElement>(`[data-layer="${next.id}"]`)?.focus()
+    if (next) focusRow(next.id)
   }
 
   return (

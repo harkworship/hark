@@ -133,10 +133,14 @@ function renumber(els: SlideElement[], bottomFirst: SlideElement[]): SlideElemen
   return els.map((e) => (e.zIndex === z.get(e.id) ? e : { ...e, zIndex: z.get(e.id)! }))
 }
 
-/** Copies with new ids, shifted by `offset`. Groups stay together under new group ids. */
+/**
+ * Copies with new ids, shifted by `offset`, back to front, so they stack as
+ * the originals do. Groups stay together under new group ids.
+ */
 export function cloneEls(source: SlideElement[], offset: number): SlideElement[] {
   const groups = new Map<string, string>()
-  return source.map((e) => {
+  const backToFront = [...source].sort((a, b) => a.zIndex - b.zIndex)
+  return backToFront.map((e) => {
     const copy = structuredClone(e)
     copy.id = newId()
     copy.x += offset

@@ -26,7 +26,7 @@ vi.mock("@/lib/theme-designer-files", async (importOriginal) => ({
 }))
 
 import { invoke } from "@tauri-apps/api/core"
-import type { BroadcastTheme } from "@/types/broadcast"
+import type { BroadcastTheme, ThemeImageOverlay } from "@/types/broadcast"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { ThemeDesigner } from "@/components/broadcast/theme-designer"
 import { useBroadcastStore } from "@/stores"
@@ -44,6 +44,7 @@ import {
   HOVER_DELAY_MS,
   isDirty,
   openTheme,
+  placeLogo,
   playLength,
   readCache,
   setAdjust,
@@ -126,6 +127,8 @@ afterEach(async () => {
   act(() => root.unmount())
   host.remove()
   bs().setDesignerOpen(false)
+  bs().clearProgram()
+  useOutputStore.setState({ outputOpen: false })
   // jsdom starts no new frames while one is still due, so one left on this
   // test's clock would stop every animation in the tests after it.
   await pass(100)
@@ -1138,6 +1141,33 @@ describe("Theme Studio", () => {
       expect(bs().draftTheme?.name).toBe(BUILTIN_THEMES[1].name)
     })
 
+    it("a save that fails doesn't mark the other theme Not saved", async () => {
+      act(() => island.reset())
+      const settle = saveOut()
+      await written()
+      act(() => openTheme(BUILTIN_THEMES[1].id))
+      await settle(true)
+      await written()
+      click(get("button", "Smaller"))
+      expect(get("status", /Unsaved changes/)).toBeTruthy()
+      // The changes went when the other theme was opened, so the notice doesn't promise them.
+      const said = island.get().errors.at(-1)
+      expect(said?.title).toBe("Theme not saved")
+      expect(said?.detail).not.toContain("still here")
+      act(() => island.reset())
+    })
+
+    it("a theme opened after a failed save starts out clean", async () => {
+      const settle = saveOut()
+      await written()
+      await settle(true)
+      await written()
+      expect(get("status", /Not saved/)).toBeTruthy()
+      act(() => openTheme(BUILTIN_THEMES[1].id))
+      click(get("button", "Smaller"))
+      expect(get("status", /Unsaved changes/)).toBeTruthy()
+    })
+
     it("a save that fails puts back only its own theme", async () => {
       const mine: BroadcastTheme = { ...BUILTIN_THEMES[2], id: "mine", builtin: false }
       act(() => bs().saveTheme(mine))
@@ -1149,6 +1179,75 @@ describe("Theme Studio", () => {
       // The copy of the built-in is gone, and the delete made while the write was out stays.
       expect(bs().themes).toEqual(BUILTIN_THEMES)
     })
+  })
+
+  it("keeps an edit made while the save was out as unsaved, and the next save writes it", async () => {
+    click(get("button", "Text"))
+    click(get("button", "Smaller"))
+    let land: () => void = () => {}
+    disk.save.mockImplementationOnce(() => new Promise<void>((r) => (land = r)))
+    click(saveButton())
+    await written()
+    click(get("button", "Smaller"))
+    const size = d().reference.fontSize
+    await act(async () => land())
+    await written()
+    expect(get("status", /Unsaved changes/)).toBeTruthy()
+    click(saveButton())
+    await written()
+    expect(
+      bs()
+        .themes.filter((t) => !t.builtin)
+        .map((t) => t.reference.fontSize),
+    ).toEqual([size])
+    expect(get("status", /All changes saved/)).toBeTruthy()
+  })
+
+  it("counts an undo after a save as a change, and saves that too", async () => {
+    const size = d().reference.fontSize
+    click(get("button", "Text"))
+    click(get("button", "Smaller"))
+    click(saveButton())
+    await written()
+    click(get("button", "Undo"))
+    expect(get("status", /Unsaved changes/)).toBeTruthy()
+    click(saveButton())
+    await written()
+    expect(
+      bs()
+        .themes.filter((t) => !t.builtin)
+        .map((t) => t.reference.fontSize),
+    ).toEqual([size])
+    // Redo takes the saved look away again.
+    click(get("button", "Redo"))
+    expect(get("status", /Unsaved changes/)).toBeTruthy()
+  })
+
+  it("stays closed, with the themes as they were, when a save out at Don't save fails", async () => {
+    act(() => bs().setProgram({ reference: "John 3:16", segments: [{ text: "For God" }] }))
+    click(get("button", "Text"))
+    click(get("button", "Smaller"))
+    let refuse: (e: Error) => void = () => {}
+    disk.save.mockImplementationOnce(() => new Promise<void>((_, no) => (refuse = no)))
+    click(saveButton())
+    await written()
+    click(get("button", "Back"))
+    click(get("button", "Don't save"))
+    vi.mocked(invoke).mockClear()
+    await act(async () => refuse(new Error("No space left on device")))
+    await written()
+    // The room had the look that was never saved. It goes back with the default.
+    const sent = vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "set_live_output")
+    expect(
+      sent.map(([, a]) => (a as { payload: { theme: BroadcastTheme } }).payload.theme.id),
+    ).toEqual([BUILTIN_THEMES[0].id])
+    expect(bs().isDesignerOpen).toBe(false)
+    expect(bs().themes).toEqual(BUILTIN_THEMES)
+    expect(bs().scriptureThemeId).toBe(BUILTIN_THEMES[0].id)
+    act(() => bs().setDesignerOpen(true))
+    expect(d()).toEqual({ ...BUILTIN_THEMES[0], updatedAt: d().updatedAt })
+    expect(get("status", /All changes saved/)).toBeTruthy()
+    act(() => island.reset())
   })
 
   it("leaves on Save and leave once the save already out lands, with no second write", async () => {
@@ -1670,6 +1769,30 @@ describe("Theme Studio", () => {
       expect(all("application", "Move the photo")).toHaveLength(0)
     })
 
+    it("starts a new photo or video centred, wherever the last one was moved to", () => {
+      const file = { photo: PHOTO + "#new", video: "/library/new.mp4" }
+      act(() =>
+        themeUi.set({
+          uploads: [
+            { kind: "image", src: file.photo },
+            { kind: "video", src: file.video },
+          ],
+        }),
+      )
+      useVideo()
+      click(get("button", "Background"))
+      const moved = { x: 0.5, y: 0.2 }
+      act(() => bs().updateDraft({ background: { ...d().background, focus: moved } }))
+      click(get("button", "Uploaded photo"))
+      expect(d().background.image?.url).toBe(file.photo)
+      expect(d().background.focus ?? null).toBeNull()
+
+      act(() => bs().updateDraft({ background: { ...d().background, focus: moved } }))
+      click(get("button", "Video new.mp4"))
+      expect(d().background.video?.path).toBe(file.video)
+      expect(d().background.focus ?? null).toBeNull()
+    })
+
     it("takes the video off with Del, as its hint and menu say", () => {
       useVideo()
       pointer(slide(), "pointerdown")
@@ -1941,6 +2064,72 @@ describe("Theme Studio", () => {
       const back = studio().querySelector<HTMLElement>('button[aria-label="Back"]')!
       act(() => back.focus())
       expect(dialog.contains(document.activeElement)).toBe(true)
+    })
+  })
+
+  describe("a picked logo that goes", () => {
+    beforeEach(async () => {
+      picked.image = PHOTO
+      click(get("button", "Text"))
+      await act(async () => {
+        get("button", "Add the logo").click()
+        await Promise.resolve()
+      })
+      expect(themeUi.get().sel).toBe("logo")
+    })
+
+    it.each([
+      ["Del on the stage", () => key(get("button", "Logo"), "Delete")],
+      [
+        "Remove in Layers",
+        () => {
+          click(get("button", "Layers"))
+          click(all("button", "Remove logo").find((b) => b.closest("li"))!)
+        },
+      ],
+    ])("is no longer picked after %s", (_, go) => {
+      go()
+      expect(d().overlays ?? []).toHaveLength(0)
+      expect(themeUi.get().sel).toBeNull()
+    })
+
+    it("leaves an older theme's other picture alone when Del is pressed again", () => {
+      const logo = d().overlays![0] as ThemeImageOverlay
+      act(() => bs().updateDraft({ overlays: [logo, { ...logo, id: "old", role: undefined }] }))
+      key(get("button", "Logo"), "Delete")
+      expect(d().overlays!.map((o) => o.id)).toEqual(["old"])
+      expect(themeUi.get().sel).toBeNull()
+    })
+  })
+
+  describe("where the keys go in Layers", () => {
+    const row = (name: string) =>
+      [...document.querySelectorAll('ul[aria-label="Layers"] > li')].find((li) =>
+        li.textContent?.startsWith(name),
+      )!
+    const focusRowName = () => document.activeElement?.closest("li")?.textContent
+
+    beforeEach(() => {
+      act(() => placeLogo(PHOTO))
+      click(get("button", "Layers"))
+    })
+
+    it("lands on the next row after a row is removed", async () => {
+      const gone = get("button", "Remove logo")
+      act(() => gone.focus())
+      click(gone)
+      await frames()
+      expect(focusRowName()).toContain("Reference")
+    })
+
+    it("lands on the row a hidden layer's Show brings back", async () => {
+      click(row("Verse text").querySelector<HTMLElement>('[aria-label="Hide Verse text"]')!)
+      const show = all("button", "Show Verse text").find((b) => !b.closest("li"))!
+      act(() => show.focus())
+      click(show)
+      await frames()
+      expect(d().layers?.verse?.hidden).toBe(false)
+      expect(focusRowName()).toContain("Verse text")
     })
   })
 
