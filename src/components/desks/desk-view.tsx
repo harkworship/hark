@@ -453,7 +453,7 @@ function removePiece(id: PieceId) {
   })
 }
 
-/** Remove a piece. Preview and On screen ask first, since they show the output. */
+/** Remove a piece. Preview and On screen ask first, since the operator goes by them. */
 function RemoveButton({ id }: { id: PieceId }) {
   const name = PIECE_NAME[id]
   const deskName = useDesks((s) => activeDesk(s).name)
@@ -477,7 +477,10 @@ function RemoveButton({ id }: { id: PieceId }) {
           Remove {name} from {deskName}?
         </p>
         <p className="text-text-2">
-          The output keeps running. You just won't see it on this desk. Undo brings it back.
+          {id === "preview"
+            ? "You won't see what's next on this desk, but Enter and Space still put it on screen."
+            : "The output keeps running. You just won't see it on this desk."}{" "}
+          Undo brings it back.
         </p>
         <div className="flex justify-end gap-2 pt-1">
           <PopoverClose asChild>

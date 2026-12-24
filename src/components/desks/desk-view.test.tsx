@@ -649,5 +649,14 @@ describe("DeskView", () => {
       act(() => remove.click())
       expect(desks.get().edit!.draft.program).toBeUndefined()
     })
+
+    it("says that Enter still shows what is next before taking Preview off", () => {
+      act(() => desks.startEdit())
+      act(() => byLabel("Remove Preview").click())
+      expect(desks.get().edit!.draft.preview).toBeDefined()
+      const question = document.querySelector('[role="dialog"]')!.textContent
+      expect(question).toContain("Enter and Space still put it on screen")
+      expect(question).not.toContain("The output keeps running")
+    })
   })
 })
