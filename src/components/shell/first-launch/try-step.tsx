@@ -52,7 +52,7 @@ function useNothingHeard(listening: boolean, heard: boolean): boolean {
 }
 
 /** The most of what Hark heard that Try it shows, from the end. */
-const CLIP = 150
+const CLIP = 110
 
 export function TryStep() {
   const starting = useSetup((s) => s.starting)
@@ -145,9 +145,10 @@ export function TryStep() {
                   />
                   <span className="truncate text-sm text-text-2">{mic}</span>
                 </div>
+                {/* Two lines at most, and it's the newest words that stay. */}
                 <p
                   className={cn(
-                    "line-clamp-2 text-xl leading-snug short:text-lg",
+                    "flex max-h-[2lh] flex-col justify-end overflow-hidden text-xl leading-snug short:text-lg",
                     words ? "text-text" : "text-text-3",
                   )}
                 >
