@@ -51,7 +51,8 @@ export function LayersTab() {
     const r = e.currentTarget.getBoundingClientRect()
     setDropAt(e.clientY < r.top + r.height / 2 ? i : i + 1)
   }
-  const onDrop = () => {
+  const onDrop = (e: DragEvent) => {
+    e.preventDefault()
     if (dragId && dropAt !== null) {
       const from = rows.findIndex((x) => x.id === dragId)
       const to = dropAt > from ? dropAt - 1 : dropAt
@@ -92,7 +93,10 @@ export function LayersTab() {
       <ul
         aria-label="Layers, top first"
         className="flex flex-col gap-1"
+        // The landing line sits between rows, so letting go on it counts too.
+        onDragOver={(e) => dropAt !== null && e.preventDefault()}
         onDragLeave={(e) => e.currentTarget === e.target && setDropAt(null)}
+        onDrop={onDrop}
       >
         {rows.map((el, i) => {
           const Icon = layerIcon(el)
@@ -110,7 +114,6 @@ export function LayersTab() {
                 setDropAt(null)
               }}
               onDragOver={(e) => onDragOver(e, i)}
-              onDrop={onDrop}
               className={cn(
                 "relative flex h-12 items-center gap-1 rounded-md pr-1 pl-1.5",
                 on ? "bg-control-hover" : "hover:bg-control",

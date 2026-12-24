@@ -171,8 +171,9 @@ export function useGridDrag(slides: Slide[], picks: ReturnType<typeof useGridPic
     onDragOver: (e: DragEvent<HTMLElement>) => {
       if (!drag) return
       const tile = (e.target as HTMLElement).closest<HTMLElement>("[data-grid-slide]")
+      // The landing line sits between tiles, so letting go on it counts too.
+      if (tile || gap !== null) e.preventDefault()
       if (!tile) return
-      e.preventDefault()
       const i = slides.findIndex((s) => s.id === tile.dataset.gridSlide)
       const r = tile.getBoundingClientRect()
       setGap(gapAt(i, e.clientX, r.left, r.right))

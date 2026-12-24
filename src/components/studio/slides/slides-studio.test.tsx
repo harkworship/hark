@@ -235,8 +235,15 @@ function focusCanvas() {
 /**
  * Drag a tile or row to one side of another and let go. jsdom has no sizes, so 0
  * is the middle. As in WebKitGTK, a drag that carries nothing is offered to nothing.
+ * `between` is a place it passes on the way and is let go on, such as the landing line.
  */
-function dragSlide(from: Element, to: Element, side: "before" | "after", letGo = "drop") {
+function dragSlide(
+  from: Element,
+  to: Element,
+  side: "before" | "after",
+  letGo = "drop",
+  between?: Element,
+) {
   const carried = new Map<string, string>()
   const dataTransfer = {
     setData: (type: string, data: string) => void carried.set(type, data),
@@ -247,11 +254,15 @@ function dragSlide(from: Element, to: Element, side: "before" | "after", letGo =
     const at = side === "before" ? -1 : 1
     Object.assign(e, { dataTransfer, clientX: at, clientY: at })
     act(() => void el.dispatchEvent(e))
+    return e.defaultPrevented
   }
   send(from, "dragstart")
   if (carried.size > 0) {
-    send(to, "dragover")
-    send(to, letGo)
+    const last = between ?? to
+    let taken = send(to, "dragover")
+    if (between) taken = send(between, "dragover")
+    // A page drops nothing on a spot that didn't take the last move over it.
+    send(last, letGo === "drop" && !taken ? "dragend" : letGo)
   }
 }
 
@@ -1715,6 +1726,14 @@ describe("SlidesStudio", () => {
       expect(order()).toEqual([ids[0], ids[2], ids[1]])
     })
 
+    it("takes a slide let go on the landing line between two tiles", () => {
+      const ids = order()
+      const tile = (n: number) => get("option", new RegExp(`^Slide ${n},`))
+      openGrid()
+      dragSlide(tile(1), tile(2), "after", "drop", tile(1).closest("ul")!)
+      expect(order()).toEqual([ids[1], ids[0], ids[2]])
+    })
+
     it("shows one landing line, before the next tile or after the last one", () => {
       const tile = (n: number) => get("option", new RegExp(`^Slide ${n},`))
       openGrid()
@@ -1832,6 +1851,13 @@ describe("SlidesStudio", () => {
       expect(order()).toEqual([ids[2], ids[1], ids[0]])
       dragSlide(strip(1), strip(3), "after", "dragend")
       expect(order()).toEqual([ids[2], ids[1], ids[0]])
+    })
+
+    it("takes a slide let go on the landing line in the strip", () => {
+      const ids = order()
+      const strip = (n: number) => get("button", new RegExp(`^Slide ${n},`))
+      dragSlide(strip(1), strip(2), "after", "drop", get("group", /^Slides\. Arrows/))
+      expect(order()).toEqual([ids[1], ids[0], ids[2]])
     })
 
     /** The slide whose thumb has focus in the strip. */
@@ -4113,6 +4139,14 @@ describe("SlidesStudio", () => {
         text,
         circle,
       ])
+    })
+
+    it("takes a row let go on the landing line between two rows", () => {
+      const [text, rect] = els().map((e) => e.id) as [string, string]
+      click(get("button", "Layers"))
+      const li = (id: string) => row(id).closest("li")!
+      dragSlide(li(rect), li(text), "after", "drop", li(text).parentElement!)
+      expect([...els()].sort((a, b) => b.zIndex - a.zIndex).map((e) => e.id)).toEqual([text, rect])
     })
 
     it("moves between rows with the arrows, and goes back to the canvas once the last is gone", async () => {

@@ -415,8 +415,9 @@ export function PageStrip() {
         onDragOver={(e) => {
           if (!drag) return
           const tile = (e.target as HTMLElement).closest<HTMLElement>("[data-strip-slide]")
+          // The landing line sits between thumbs, so letting go on it counts too.
+          if (tile || gap !== null) e.preventDefault()
           if (!tile) return
-          e.preventDefault()
           const i = slides.findIndex((s) => s.id === tile.dataset.stripSlide)
           const r = tile.getBoundingClientRect()
           setGap(gapAt(i, e.clientX, r.left, r.right))
