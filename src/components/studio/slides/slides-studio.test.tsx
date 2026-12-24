@@ -4806,6 +4806,20 @@ describe("SlidesStudio", () => {
       ])
     })
 
+    it("puts a row let go in the middle of the list where its landing line was", () => {
+      act(() => addShape("circle"))
+      const [text, rect, circle] = els().map((e) => e.id) as [string, string, string]
+      click(get("button", "Layers"))
+      const li = (id: string) => row(id).closest("li")!
+      // Top first: circle, rect, text. The line shows between the last two.
+      dragSlide(li(circle), li(rect), "after")
+      expect([...els()].sort((a, b) => b.zIndex - a.zIndex).map((e) => e.id)).toEqual([
+        rect,
+        circle,
+        text,
+      ])
+    })
+
     it("takes a row let go on the landing line between two rows", () => {
       const [text, rect] = els().map((e) => e.id) as [string, string]
       click(get("button", "Layers"))
