@@ -126,7 +126,7 @@ impl ReadingMode {
             self.lost = false;
             return None;
         }
-        if verse_num.is_none() && !asks_for_chapter(trimmed, &self.book_name) {
+        if verse_num.is_none() && !asks_for_chapter(trimmed, &self.book_name, self.reading_on()) {
             log::debug!("[READING] Chapter {chapter_num} is only talked of");
             return None;
         }
@@ -311,7 +311,8 @@ fn chapter_step(text: &str) -> Option<i32> {
 /// Whether the first "chapter N" of `text` asks to go there, as "let's go to chapter 4" and
 /// "Chapter 4." do. "In chapter 4 Jesus meets a woman", "remember chapter 2" and "we'll look at
 /// chapter 5 next week" only talk of it. `text` is lowercase and `book` is the one being read.
-fn asks_for_chapter(text: &str, book: &str) -> bool {
+/// Once nobody is `reading_on`, "Chapter 7, begin with another hard word" is talk too.
+fn asks_for_chapter(text: &str, book: &str, reading_on: bool) -> bool {
     const ORDERS: &[&str] = &[
         "let's", "lets", "let", "turn", "turning", "go", "going", "open", "read", "reading",
         "move", "moving", "look", "looking", "continue", "jump", "skip", "flip", "start", "begin",
@@ -373,7 +374,9 @@ fn asks_for_chapter(text: &str, book: &str) -> bool {
     let plain = |word: &String| FILLERS.contains(&word.as_str()) || book.contains(word);
     let ends = after.is_empty() && !rest[clause..].starts_with([',', ';', ':']);
     if before.iter().all(|word| plain(word) || ends && PLACES.contains(&word.as_str())) {
-        return after.is_empty() || is(after.first(), CALL_AFTER);
+        let next = words(&rest[clause..]);
+        let alone = ends || next.is_empty() || reading_on || is(next.first(), CALL_AFTER);
+        return after.is_empty() && alone || is(after.first(), CALL_AFTER);
     }
     // "Let's hear chapter 4", whatever the verb.
     if let [.., lets, verb] = before.as_slice() {

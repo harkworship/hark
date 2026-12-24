@@ -314,6 +314,11 @@ impl ReadingMode {
         self.active
     }
 
+    /// Whether what was last heard was the passage itself, and not preaching on it.
+    fn reading_on(&self) -> bool {
+        self.active && !self.preaching && self.stale < STALE_FRAGMENTS
+    }
+
     /// True after the speaker went to a chapter that couldn't be opened.
     pub fn is_lost(&self) -> bool {
         self.lost

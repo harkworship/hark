@@ -876,6 +876,52 @@ fn next_and_previous_chapter_after_a_filler() {
     }
 }
 
+/// Isaiah 41:10 just named, then five sentences of preaching on it.
+fn preached_past() -> ReadingMode {
+    let mut rm = ReadingMode::new();
+    let verses = chapter(&[
+        "Fear thou not; for I am with thee: be not dismayed; for I am thy God.",
+        "Behold, all they that were incensed against thee shall be ashamed.",
+    ]);
+    assert!(rm.start(1, 23, "Isaiah", 41, 1, verses));
+    for said in [
+        "Fear thou not, for I am with thee. Be not dismayed, for I am thy God.",
+        "There are five things I want you to notice in that one verse.",
+        "The man who wrote that was not writing in a time of peace.",
+        "The army was at the gate.",
+        "The people had every reason to be afraid.",
+        "If any of you lack wisdom, let him ask of God.",
+    ] {
+        assert_eq!(rm.check_chapter_command(said), None, "{said}");
+        assert_eq!(rm.check_transcript(said), None, "{said}");
+    }
+    rm
+}
+
+#[test]
+fn a_chapter_talked_of_long_after_the_reading_brings_up_no_verse() {
+    let next = |said: &str| {
+        let mut rm = preached_past();
+        assert_eq!(rm.check_chapter_command(said), None, "{said}");
+        rm.check_chapter_command("Somebody say amen.").map(|change| change.new_chapter)
+    };
+    for said in [
+        "Chapter 7, begin with another hard word. We will leave that one for next Sunday.",
+        "Chapter 7, begins with another hard word.",
+        "Chapter 7, my friends, is a hard one.",
+    ] {
+        assert_eq!(next(said), None, "{said}");
+    }
+    for said in [
+        "Chapter 42.",
+        "Chapter 42, behold my servant, whom I uphold.",
+        "Chapter 42, please.",
+        "Let us go to chapter 42, my friends.",
+    ] {
+        assert_eq!(next(said), Some(42), "{said}");
+    }
+}
+
 #[test]
 fn a_chapter_only_talked_of_stays_put() {
     let verses: Vec<(i32, String)> = (1..=12).map(|i| (i, format!("Verse {i} text."))).collect();
