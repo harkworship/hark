@@ -9,6 +9,7 @@
     "store:default",
     "dialog:default",
     "fs:default",
-    "fs:allow-write-text-file"
+    "fs:allow-write-text-file",
+    { "identifier": "fs:allow-exists", "allow": [{ "path": "$APPLOCALDATA/media/**" }] }
   ]
 }

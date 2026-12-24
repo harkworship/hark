@@ -57,6 +57,7 @@ function View() {
   )
   if (now === "bad") throw new Error("can't draw this")
   if (now === "clip") return <video src="asset://localhost/gone.mp4" />
+  if (now === "picture") return <img src="asset://localhost/gone.png" alt="" />
   return <p>{now}</p>
 }
 
@@ -149,6 +150,17 @@ it("tells the operator when a clip on the screen won't load or play", async () =
   events.emit.mockClear()
   window.dispatchEvent(new Event("error"))
   expect(events.emit).not.toHaveBeenCalled()
+})
+
+it("shows the room nothing in place of a picture that won't load, until one does", async () => {
+  await show("picture")
+  const picture = document.querySelector("img")!
+  picture.dispatchEvent(new Event("error"))
+  expect(picture.style.visibility).toBe("hidden")
+  expect(events.emit.mock.calls).toEqual([["screen-trouble", { screen: "live", what: "media" }]])
+
+  picture.dispatchEvent(new Event("load"))
+  expect(picture.style.visibility).toBe("")
 })
 
 it("leaves a deck font that won't load for the main window to report", () => {

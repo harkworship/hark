@@ -52,13 +52,20 @@ export function mountScreen(screen: Screen, view: ReactNode): () => void {
   }
   window.addEventListener("keydown", onKey)
   // A picture, clip or sound that won't load or play. These errors don't
-  // bubble, so catch them on the way down, for every view at once.
+  // bubble, so catch them on the way down, for every view at once. The room
+  // sees nothing in its place, not the web view's broken-picture icon.
   const onError = (e: Event) => {
     const el = e.target
+    if (el instanceof HTMLImageElement) el.style.visibility = "hidden"
     if (el instanceof HTMLImageElement || el instanceof HTMLMediaElement)
       tellOperator({ screen, what: "media" }, el.currentSrc || el.src)
   }
+  const onLoad = (e: Event) => {
+    if (e.target instanceof HTMLImageElement) e.target.style.visibility = ""
+  }
   window.addEventListener("error", onError, true)
+  // A load never reaches the window, only the page.
+  document.addEventListener("load", onLoad, true)
   // Deck pictures are refs. Wait for the media folder so the first frame has them.
   // Fonts that came with decks, so the room sees the deck's own type.
   initDeckFonts()
@@ -67,6 +74,7 @@ export function mountScreen(screen: Screen, view: ReactNode): () => void {
     unfollow()
     window.removeEventListener("keydown", onKey)
     window.removeEventListener("error", onError, true)
+    document.removeEventListener("load", onLoad, true)
     root.unmount()
   }
 }

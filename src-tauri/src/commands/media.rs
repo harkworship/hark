@@ -498,4 +498,15 @@ mod tests {
         hark.ask("delete_media", json!({ "path": dropped[0]["path"] })).unwrap();
         assert_eq!(names(&hark.folder.join("media")), ["Welcome 100%.webm"]);
     }
+
+    /// A tile says "File missing" or "Can't play this file" by what this answers.
+    #[test]
+    fn the_page_can_ask_whether_a_library_file_is_there_and_no_other() {
+        let hark = crate::test_app::Hark::new();
+        let kept = hark.drop_file("import_media_bytes", "Welcome.png", b"hark").unwrap();
+        let there = |path: &serde_json::Value| hark.ask("plugin:fs|exists", json!({ "path": path }));
+        assert_eq!(there(&kept[0]["path"]), Ok(json!(true)));
+        assert_eq!(there(&json!(hark.folder.join("media/gone.png"))), Ok(json!(false)));
+        there(&json!(hark.folder.join("settings.json"))).unwrap_err();
+    }
 }
