@@ -282,7 +282,7 @@ describe("loadSavedData", () => {
       const { failed, unopenedDecks, leftOut } = await start()
       expect({ failed, unopenedDecks, leftOut }).toEqual({
         failed: [],
-        unopenedDecks: 1,
+        unopenedDecks: [(damaged as { title?: string }).title ?? null],
         leftOut: [],
       })
 
@@ -580,13 +580,13 @@ describe("loadSavedData", () => {
       "a deck didn't open",
       "presentations-library.json",
       [deck({}), deck({ id: "d2", master: {} })],
-      { unopenedDecks: 1, leftOut: [] },
+      { unopenedDecks: ["Deck"], leftOut: [] },
     ],
     [
       "a schedule item was left out",
       "schedule.json",
       [{ id: "i1", kind: "presentation" }],
-      { unopenedDecks: 0, leftOut: [{ part: "schedule", count: 1 }] },
+      { unopenedDecks: [], leftOut: [{ part: "schedule", count: 1 }] },
     ],
   ])("removes no file when %s, since that one may use it", async (_, file, items, found) => {
     const original = saved[file]

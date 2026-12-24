@@ -15,7 +15,8 @@ import { defaultMaster } from "./new-parts"
 
 interface DecksOpened {
   decks: string[]
-  skipped: string[]
+  /** Decks Rust couldn't read, with the name each had at its last save if known. */
+  skipped: { id: string; title: string | null }[]
   moved: number
 }
 interface DecksWritten {
@@ -28,7 +29,7 @@ interface ItemsTrigger {
   isEditorOpen: boolean
 }
 
-let libHydration: Promise<number> | null = null
+let libHydration: Promise<(string | null)[]> | null = null
 let libTimer: ReturnType<typeof setTimeout> | null = null
 /** The library's last write. It resolves true once that write reached the disk. */
 let libPending: Promise<boolean> = Promise.resolve(true)
@@ -77,17 +78,18 @@ function rehydratePptxDeck(p: Presentation): Presentation {
 }
 
 /**
- * Load the deck library. Resolves with how many decks on disk didn't open:
- * they stay as they are, and the rest work and save. Rejects only when the
+ * Load the deck library. Resolves with the names of the decks on disk that
+ * didn't open, null where the name is lost too: they stay as they are, and the
+ * rest work and save. Rejects only when the
  * library itself couldn't be read, and then nothing is saved this session.
  */
-export function hydratePresentations(): Promise<number> {
+export function hydratePresentations(): Promise<(string | null)[]> {
   if (libHydration) return libHydration
   libHydration = (async () => {
     const opened = await invoke<DecksOpened>("decks_open")
     const loaded: Presentation[] = []
-    let unreadable = opened.skipped.length
-    for (const id of opened.skipped) skippedIds.add(id)
+    const unopened = opened.skipped.map((d) => d.title)
+    for (const { id } of opened.skipped) skippedIds.add(id)
     for (const text of opened.decks) {
       let deck: unknown
       try {
@@ -100,8 +102,8 @@ export function hydratePresentations(): Promise<number> {
       } else {
         // A deck that is not valid stays on disk as it is. Its id is kept
         // out of every later write and delete.
-        unreadable++
-        const id = (deck as { id?: unknown } | null)?.id
+        const { id, title } = (deck ?? {}) as { id?: unknown; title?: unknown }
+        unopened.push(typeof title === "string" ? title : null)
         if (typeof id === "string") skippedIds.add(id)
       }
     }
@@ -119,16 +121,16 @@ export function hydratePresentations(): Promise<number> {
     savedOrder = loaded.map((p) => p.id)
     // What the files name, as they were read, before frames are re-pointed.
     savedItems = loaded
-    fileHadItems = unreadable === 0 && loaded.length > 0
+    fileHadItems = unopened.length === 0 && loaded.length > 0
     // A deck that did not load may name render folders nobody can see.
-    libKnown = unreadable === 0
+    libKnown = unopened.length === 0
     usePresentationStore.subscribe((state: ItemsTrigger, prev: ItemsTrigger) => {
       if (prev.isEditorOpen && !state.isEditorOpen) slideTexts = new Map()
       if (state.items === prev.items) return
       if (libTimer) clearTimeout(libTimer)
       libTimer = setTimeout(writeLibrary, SAVE_DEBOUNCE_MS)
     })
-    return unreadable
+    return unopened
   })()
   return libHydration
 }

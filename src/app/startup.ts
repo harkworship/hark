@@ -21,11 +21,15 @@ const BIBLE = "Bible translation"
 const SCHEDULE = "schedule"
 const PRESENTATIONS = "presentations"
 
+/** The names of decks that didn't open, null for one whose name is lost too. */
+type UnopenedDecks = (string | null)[]
+
 /**
  * Each part of the saved data, named as the operator would know it. A part
- * made of items resolves with how many of them couldn't be opened.
+ * made of items resolves with how many of them couldn't be opened, and the
+ * presentations with which.
  */
-const PARTS: ReadonlyArray<readonly [string, () => Promise<number | void>]> = [
+const PARTS: ReadonlyArray<readonly [string, () => Promise<number | UnopenedDecks | void>]> = [
   ["settings", hydrateSettings],
   [BIBLE, hydrateBibleStore],
   ["scripture and song themes", hydrateBroadcastThemes],
@@ -44,7 +48,7 @@ const PARTS: ReadonlyArray<readonly [string, () => Promise<number | void>]> = [
 
 interface SavedData {
   failed: string[]
-  unopenedDecks: number
+  unopenedDecks: UnopenedDecks
   leftOut: { part: string; count: number }[]
 }
 
@@ -66,7 +70,7 @@ function warnMissingFonts(families: string[]): void {
  * file alone this session. A file that does not parse fails here too: the
  * backend keeps a copy of it and refuses to open it (see `openStore`).
  * Returns the names of the parts that did not load. For those that did, it
- * returns how many decks didn't open, and what was left out of other lists.
+ * returns which decks didn't open, and what was left out of other lists.
  */
 export async function loadSavedData(): Promise<SavedData> {
   // Decks name their pictures by ref, so every window needs to know where they live.
@@ -76,14 +80,14 @@ export async function loadSavedData(): Promise<SavedData> {
   const results = await Promise.allSettled(PARTS.map(([, load]) => load()))
   const failed: string[] = []
   const leftOut: SavedData["leftOut"] = []
-  let unopenedDecks = 0
+  let unopenedDecks: UnopenedDecks = []
   results.forEach((result, i) => {
     const part = PARTS[i]![0]
     if (result.status === "rejected") {
       console.error(`[startup] ${part} did not load`, result.reason)
       failed.push(part)
-    } else if (part === PRESENTATIONS) {
-      unopenedDecks = result.value ?? 0
+    } else if (Array.isArray(result.value)) {
+      unopenedDecks = result.value
     } else if (result.value) {
       leftOut.push({ part, count: result.value })
     }
@@ -94,11 +98,11 @@ export async function loadSavedData(): Promise<SavedData> {
   // The call still runs without them, so a reload cannot decide in their place.
   // A PowerPoint import waits for it, so it never removes a new deck's folder.
   const scheduleKnown = !failed.includes(SCHEDULE) && !leftOut.some((l) => l.part === SCHEDULE)
-  const known = scheduleKnown && !failed.includes(PRESENTATIONS) && unopenedDecks === 0
+  const known = scheduleKnown && !failed.includes(PRESENTATIONS) && unopenedDecks.length === 0
   void cleanupRenderedDecks(known ? savedScheduleItems() : null)
   // Old deck pictures and removed media nothing names go off the main thread.
   // Skipped when anything failed to load, so a file it may name is never removed.
-  if (failed.length === 0 && unopenedDecks === 0 && leftOut.length === 0) {
+  if (failed.length === 0 && unopenedDecks.length === 0 && leftOut.length === 0) {
     invoke("media_sweep").catch((e: unknown) => console.error("[startup] picture sweep failed", e))
     void deleteLeftovers()
   }

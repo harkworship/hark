@@ -42,8 +42,7 @@ pub fn media_root<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
 pub struct DecksOpened {
     /// Each deck's JSON, in library order.
     decks: Vec<String>,
-    /// Ids of deck folders that couldn't be read. They stay on disk, untouched.
-    skipped: Vec<String>,
+    skipped: Vec<decks::Skipped>,
     /// How many decks were moved out of the old single-file library on this start.
     moved: usize,
 }

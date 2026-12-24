@@ -27,6 +27,16 @@ function stopOldSession(): Promise<void> {
   })
 }
 
+/** "“Easter”, “Harvest” and 2 more": at most three names. "It" or "They" when none is known. */
+function nameDecks(decks: (string | null)[]): string {
+  const names = decks.filter((name) => name !== null).slice(0, 3)
+  if (names.length === 0) return decks.length === 1 ? "It" : "They"
+  const more = decks.length - names.length
+  const list = names.map((name) => `“${name}”`)
+  if (more > 0) list.push(`${more} more`)
+  return new Intl.ListFormat("en-GB").format(list)
+}
+
 /** How long the startup logo takes to ease out, matching index.html. */
 const BOOT_EXIT_MS = 200
 const RISE_MS = 420
@@ -169,10 +179,11 @@ export function boot(root: Root): Promise<void> {
           detail: `Not loaded: ${loaded.failed.join(", ")}. These start empty or at their defaults, and changes to them are not saved this session, so the saved copy is kept.`,
         })
       }
-      const decks = loaded?.unopenedDecks ?? 0
-      if (decks > 0) {
-        notify.error(`${decks} presentation${decks === 1 ? "" : "s"} couldn't be opened`, {
-          detail: decks === 1 ? "It stays on disk as it is." : "They stay on disk as they are.",
+      const decks = loaded?.unopenedDecks ?? []
+      if (decks.length > 0) {
+        const one = decks.length === 1
+        notify.error(`${decks.length} presentation${one ? "" : "s"} couldn't be opened`, {
+          detail: `${nameDecks(decks)} ${one ? "stays on disk as it is" : "stay on disk as they are"}.`,
         })
       }
       const leftOut = loaded?.leftOut ?? []

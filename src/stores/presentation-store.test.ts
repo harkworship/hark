@@ -87,7 +87,11 @@ interface WriteCall {
 }
 
 /** A stand-in for the deck commands: what `decks_open` returns and what `decks_write` receives. */
-async function fakeDecks(opened: { decks: unknown[]; skipped?: string[]; moved?: number }) {
+async function fakeDecks(opened: {
+  decks: unknown[]
+  skipped?: { id: string; title: string | null }[]
+  moved?: number
+}) {
   const { invoke } = await import("@tauri-apps/api/core")
   const writes: WriteCall[] = []
   let failIds: string[] = []
@@ -311,13 +315,13 @@ describe("saving the deck library", () => {
 
   it("never writes or deletes a deck that did not load, and reports it", async () => {
     const disk = await fakeDecks({
-      decks: [deckOf("a"), { id: "bad", nope: true }],
-      skipped: ["gone"],
+      decks: [deckOf("a"), { id: "bad", title: "Harvest", nope: true }, { id: "worse" }],
+      skipped: [{ id: "gone", title: "Easter" }],
     })
     const { hydratePresentations, flushPresentations, usePresentationStore } =
       await import("./presentation-store")
-    // Startup says how many didn't open.
-    expect(await hydratePresentations()).toBe(2)
+    // Startup names the ones that didn't open, where the name is known.
+    expect(await hydratePresentations()).toEqual(["Easter", "Harvest", null])
 
     // The good deck still loads and saves.
     expect(usePresentationStore.getState().items.some((p) => p.id === "a")).toBe(true)

@@ -10,9 +10,9 @@ const { order, stopAll, load, saveOnClose, names, retry, opened, engine, error, 
         order.push("stopAll")
         return Promise.resolve()
       }),
-      load: vi.fn((): Promise<{ failed: string[]; unopenedDecks: number }> => {
+      load: vi.fn((): Promise<{ failed: string[]; unopenedDecks: (string | null)[] }> => {
         order.push("load")
-        return Promise.resolve({ failed: [], unopenedDecks: 0, leftOut: [] })
+        return Promise.resolve({ failed: [], unopenedDecks: [], leftOut: [] })
       }),
       saveOnClose: vi.fn(() => Promise.resolve()),
       names: vi.fn(() => Promise.resolve(true)),
@@ -60,7 +60,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   load.mockImplementation(() => {
     order.push("load")
-    return Promise.resolve({ failed: [], unopenedDecks: 0, leftOut: [] })
+    return Promise.resolve({ failed: [], unopenedDecks: [], leftOut: [] })
   })
   vi.spyOn(console, "error").mockImplementation(() => {})
 })
@@ -68,7 +68,7 @@ beforeEach(() => {
 /** The next load reports these parts as not loaded, decks that didn't open, and items left out. */
 function loads(
   failed: string[],
-  unopenedDecks = 0,
+  unopenedDecks: (string | null)[] = [],
   leftOut: { part: string; count: number }[] = [],
 ) {
   load.mockImplementationOnce(() => {
@@ -281,12 +281,28 @@ describe("boot", () => {
   })
 
   it.each([
-    [1, "1 presentation couldn't be opened", "It stays on disk as it is."],
-    [2, "2 presentations couldn't be opened", "They stay on disk as they are."],
+    [["Easter"], "1 presentation couldn't be opened", "“Easter” stays on disk as it is."],
+    [[null], "1 presentation couldn't be opened", "It stays on disk as it is."],
+    [
+      ["Easter", "Harvest"],
+      "2 presentations couldn't be opened",
+      "“Easter” and “Harvest” stay on disk as they are.",
+    ],
+    [
+      ["Easter", null],
+      "2 presentations couldn't be opened",
+      "“Easter” and 1 more stay on disk as they are.",
+    ],
+    [[null, null], "2 presentations couldn't be opened", "They stay on disk as they are."],
+    [
+      ["A", "B", "C", "D", null],
+      "5 presentations couldn't be opened",
+      "“A”, “B”, “C” and 2 more stay on disk as they are.",
+    ],
   ])(
-    "counts %i damaged decks, and doesn't say the others are missing",
-    async (n, title, detail) => {
-      loads([], n)
+    "names the damaged decks %j, and doesn't say the others are missing",
+    async (names, title, detail) => {
+      loads([], names)
       await boot(root)
 
       expect(error.mock.calls).toEqual([[title, { detail }]])
@@ -309,7 +325,7 @@ describe("boot", () => {
       "Left out: 1 from the schedule, 2 from the media library. Add them again if you need to. A copy of the old file is kept.",
     ],
   ])("counts the items left out of the lists that loaded, once", async (leftOut, title, detail) => {
-    loads([], 0, leftOut)
+    loads([], [], leftOut)
     await boot(root)
 
     expect(error.mock.calls).toEqual([[title, { detail }]])

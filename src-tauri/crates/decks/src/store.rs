@@ -32,13 +32,20 @@ struct IndexFile {
     decks: Vec<IndexEntry>,
 }
 
+/// A deck folder whose deck.json couldn't be read. It is left on disk untouched.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Skipped {
+    pub id: String,
+    /// The deck's name at its last save, when the index still has it.
+    pub title: Option<String>,
+}
+
 /// What `load_all` found.
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default)]
 pub struct Loaded {
     /// Each deck's JSON as it was saved, in library order.
     pub decks: Vec<String>,
-    /// Folders whose deck.json couldn't be read. They are left on disk untouched.
-    pub skipped: Vec<String>,
+    pub skipped: Vec<Skipped>,
 }
 
 /// Index writes take turns, so two saves never read the same old index.
@@ -183,6 +190,7 @@ pub fn load_all(root: &Path) -> Result<Loaded> {
     let mut dirs: Vec<_> = read.filter_map(std::result::Result::ok).collect();
     dirs.sort_by_key(fs::DirEntry::file_name);
     let mut found: Vec<(String, IndexEntry)> = Vec::new();
+    let known = read_index(root);
     for dir in dirs {
         let name = dir.file_name().to_string_lossy().into_owned();
         // A folder with no deck.json never held a saved deck. A first save cut
@@ -197,13 +205,15 @@ pub fn load_all(root: &Path) -> Result<Loaded> {
             .and_then(|(text, v)| entry_of(&v).filter(|e| e.id == name).map(|e| (text, e)));
         match parsed {
             Some((text, entry)) => found.push((text, entry)),
-            None => loaded.skipped.push(name),
+            None => {
+                let title = known.iter().find(|e| e.id == name).map(|e| e.title.clone());
+                loaded.skipped.push(Skipped { id: name, title });
+            }
         }
     }
-    let order: Vec<String> = read_index(root).into_iter().map(|e| e.id).collect();
     let (texts, entries): (Vec<_>, Vec<_>) = found.into_iter().unzip();
     let mut pairs: Vec<_> = texts.into_iter().zip(entries).collect();
-    let rank = |id: &str| order.iter().position(|o| o == id).unwrap_or(usize::MAX);
+    let rank = |id: &str| known.iter().position(|e| e.id == id).unwrap_or(usize::MAX);
     pairs.sort_by_key(|(_, e)| rank(&e.id));
     let (texts, entries): (Vec<_>, Vec<_>) = pairs.into_iter().unzip();
     loaded.decks = texts;
@@ -347,7 +357,7 @@ mod tests {
         fs::write(broken.join("deck.json"), "{oops").unwrap();
         let loaded = load_all(dir.path()).unwrap();
         assert_eq!(loaded.decks.len(), 1);
-        assert_eq!(loaded.skipped, vec!["broken".to_owned()]);
+        assert_eq!(loaded.skipped, [Skipped { id: "broken".into(), title: None }]);
         assert_eq!(fs::read_to_string(broken.join("deck.json")).unwrap(), "{oops");
         // Saving another deck leaves the broken one alone.
         write_deck(dir.path(), "b", &deck("b", "B", 1)).unwrap();
@@ -364,7 +374,8 @@ mod tests {
         assert_eq!(order.len(), 3);
         let file = decks_dir(dir.path()).join("b").join("deck.json");
         fs::write(&file, "{oops").unwrap();
-        assert_eq!(load_all(dir.path()).unwrap().skipped, ["b"]);
+        // The index still knows the title, so the operator can be told which deck it is.
+        assert_eq!(load_all(dir.path()).unwrap().skipped, [Skipped { id: "b".into(), title: Some("b".into()) }]);
         assert_eq!(index(dir.path()), order);
     }
 
@@ -377,7 +388,7 @@ mod tests {
         fs::write(half.join("deck.json.tmp"), "{\"id\":\"ha").unwrap();
         let loaded = load_all(dir.path()).unwrap();
         assert_eq!(loaded.decks.len(), 1);
-        assert_eq!(loaded.skipped, Vec::<String>::new());
+        assert_eq!(loaded.skipped, []);
     }
 
     #[test]
