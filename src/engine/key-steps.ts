@@ -25,33 +25,79 @@ const STEPS: Partial<Record<ActionId, () => void>> = {
 const LATE_MS = 100
 /** Presses that piled up come within a few milliseconds of each other. */
 const PILE_GAP_MS = 30
+/**
+ * A press this late has a queue behind it. WebKit hands over one key event for
+ * each frame it draws, and frames are slow while a part changes: a step for
+ * every press would keep them slow, and the queue would only grow.
+ */
+const BEHIND_MS = 300
+/** So the next press can be this many frames away: the key up, the key down, and one to spare. */
+const PILE_FRAMES = 3
+/** The room moves on at least this often, however many presses keep coming. */
+const PILE_MOST_MS = 800
 /** Where the window isn't being drawn, a held key goes on after this. */
 const DRAW_WAIT_MS = 500
 
 let pile: (() => void)[] = []
-let pileTimer: ReturnType<typeof setTimeout> | undefined
+/** When the first press in the pile got here, and whether a queue is behind it. */
+let pileStarted = 0
+let behind = false
+/** Calls off the wait for more presses. */
+let gathering: (() => void) | null = null
 /** Calls off the wait for the last step to be drawn. Null once it has been. */
 let drawing: (() => void) | null = null
 
-function untilDrawn() {
-  drawing?.()
-  // The frame runs just before the window is drawn, and its timer just after.
-  const frame = requestAnimationFrame(() => setTimeout(done))
-  const timer = setTimeout(done, DRAW_WAIT_MS)
-  function done() {
-    if (drawing === stop) drawing = null
-    stop()
+/** Runs `then` once the window has been drawn this often, or after `most` milliseconds. */
+function onceDrawn(frames: number, most: number, then: () => void): () => void {
+  let left = frames
+  let frame = requestAnimationFrame(drawn)
+  let timer = setTimeout(then, most)
+  function drawn() {
+    left--
+    if (left > 0) {
+      frame = requestAnimationFrame(drawn)
+      return
+    }
+    // A frame runs just before the window is drawn, and its timer just after.
+    clearTimeout(timer)
+    timer = setTimeout(then)
   }
-  function stop() {
+  return () => {
     cancelAnimationFrame(frame)
     clearTimeout(timer)
   }
-  drawing = stop
+}
+
+function untilDrawn() {
+  drawing?.()
+  drawing = onceDrawn(1, DRAW_WAIT_MS, () => {
+    drawing?.()
+    drawing = null
+  })
+}
+
+/** Keep a late press until those behind it are here too. */
+function pileUp(step: () => void, late: number) {
+  const now = performance.now()
+  if (pile.length === 0) pileStarted = now
+  pile.push(step)
+  if (late > BEHIND_MS) behind = true
+  gathering?.()
+  const left = pileStarted + PILE_MOST_MS - now
+  // Timers wait behind keys and drawing in WebKit, so look at the clock here too.
+  if (left <= 0) countPile()
+  else if (behind) gathering = onceDrawn(PILE_FRAMES, left, countPile)
+  else {
+    const timer = setTimeout(countPile, PILE_GAP_MS)
+    gathering = () => clearTimeout(timer)
+  }
 }
 
 /** Make the steps that piled up now, before anything that depends on them. */
 function countPile() {
-  clearTimeout(pileTimer)
+  gathering?.()
+  gathering = null
+  behind = false
   if (pile.length === 0) return
   const steps = pile
   pile = []
@@ -66,10 +112,9 @@ export function stepOnKey(action: ActionId, e: KeyboardEvent): boolean {
   e.preventDefault()
   // A held key steps as fast as Hark draws and no faster, so letting go stops it.
   if (e.repeat && (drawing || pile.length > 0)) return true
-  if (!e.repeat && performance.now() - e.timeStamp > LATE_MS) {
-    pile.push(step)
-    clearTimeout(pileTimer)
-    pileTimer = setTimeout(countPile, PILE_GAP_MS)
+  const late = performance.now() - e.timeStamp
+  if (!e.repeat && late > LATE_MS) {
+    pileUp(step, late)
     return true
   }
   countPile()
@@ -89,7 +134,9 @@ export function startKeySteps(): () => void {
   return () => {
     window.removeEventListener("keydown", onKey, true)
     window.removeEventListener("pointerdown", countPile, true)
-    clearTimeout(pileTimer)
+    gathering?.()
+    gathering = null
+    behind = false
     pile = []
     drawing?.()
     drawing = null

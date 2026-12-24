@@ -134,6 +134,48 @@ describe("arrow presses that piled up while Hark was drawing", () => {
     expect(seen).toHaveReturnedWith("s3")
   })
 
+  // WebKit hands over one key event for each frame it draws, down and up.
+  it("are counted together though the webview hands them over a frame or two apart", () => {
+    for (const ago of [900, 820, 740, 660, 580, 500, 420]) {
+      down(ago)
+      vi.advanceTimersByTime(34)
+    }
+    vi.advanceTimersByTime(60)
+    expect(onScreen()).toBe("s8")
+    expect(sent()).toEqual(["s8"])
+  })
+
+  it("still move the room along while more keep coming", () => {
+    for (let i = 0; i < 11; i++) {
+      down(900)
+      vi.advanceTimersByTime(34)
+    }
+    expect(sent()).toEqual([])
+    for (let i = 0; i < 30; i++) {
+      key("ArrowUp", 900)
+      key("ArrowDown", 900)
+      vi.advanceTimersByTime(34)
+    }
+    expect(sent().length).toBeGreaterThan(0)
+    expect(sent().length).toBeLessThan(4)
+    expect(onScreen()).toBe("s12")
+  })
+
+  it("wait for no others when they are only a little late", () => {
+    down(200)
+    vi.advanceTimersByTime(35)
+    expect(onScreen()).toBe("s2")
+  })
+
+  it("are made though the window is not being drawn", () => {
+    vi.stubGlobal("requestAnimationFrame", () => 0)
+    down(900)
+    down(800)
+    vi.advanceTimersByTime(1000)
+    vi.unstubAllGlobals()
+    expect(onScreen()).toBe("s3")
+  })
+
   it("are not lost where the webview gives presses a clock Hark can't read", () => {
     down(1e9)
     vi.advanceTimersByTime(50)
