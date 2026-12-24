@@ -10,6 +10,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 import { FIXTURE_DECK, FIXTURE_ELEMENTS } from "@/lib/__fixtures__/render-deck"
 import { until } from "@/test/clock"
+import { clipsLoaded } from "@/test/media-element"
 import type { ElementAnimation, Slide } from "@/types/presentation"
 // Loaded up front, where there is no time limit.
 import "./chart-view"
@@ -31,6 +32,7 @@ afterEach(() => {
   host?.remove()
   root = null
   host = null
+  vi.restoreAllMocks()
 })
 
 function draw(slide: Slide, props: Partial<ComponentProps<typeof SlideView>> = {}) {
@@ -89,6 +91,7 @@ describe("SlideView with version 3 elements", () => {
 
   it("loops a slide's sound by hand on Linux, where native loop cuts its end off", () => {
     vi.stubGlobal("__HARK_MEDIA__", "http://127.0.0.1:41234/tok")
+    clipsLoaded()
     try {
       const slide = structuredClone(FIXTURE_DECK.slides[4]!)
       for (const el of slide.elements) if (el.type === "audio") el.loop = true
