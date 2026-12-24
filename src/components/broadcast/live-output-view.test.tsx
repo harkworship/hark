@@ -603,6 +603,27 @@ describe("a slide with a picture behind it", () => {
     expect(up()).toContain("two")
   })
 
+  it("waits for a picture laid over the whole slide just the same", async () => {
+    const laid = (name: string) => {
+      const { slide } = drawn(name)
+      const whole = { id: "p", type: "image", src: `${name}.png`, fit: "cover", zIndex: 1 }
+      const box = { x: 0, y: 0, w: 1920, h: 1080, rotation: 0, opacity: 1 }
+      const background = { type: "solid", color: "#ffffff" }
+      return {
+        ...drawn(name),
+        slide: { ...slide, background, elements: [{ ...whole, ...box }] } as Slide,
+      }
+    }
+    push(laid("one"))
+    await finish("load")
+    expect(up()).toEqual(["one"])
+
+    push(laid("two"))
+    expect(up()).toEqual(["one"])
+    await finish("load")
+    expect(up()).toContain("two")
+  })
+
   it("takes a slow picture's slide to the room anyway after a moment", async () => {
     push(drawn("one"))
     await pass(PICTURE_WAIT_MS - 1)

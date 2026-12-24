@@ -1,5 +1,6 @@
 import type { Slide } from "@/types"
 import { mediaUrl } from "@/lib/media-ref"
+import { coveringPicture } from "@/lib/slide-frame"
 
 /** The longest a slide waits for its picture, so a slow disk never holds up the room. */
 export const PICTURE_WAIT_MS = 300
@@ -15,8 +16,14 @@ interface Picture {
   show?: () => void
 }
 
+/** The picture that fills a slide, whether set as its background or laid over it. */
+function fillingPicture(slide: Slide): string {
+  const { type, image } = slide.background
+  return mediaUrl(type === "image" ? image?.src : coveringPicture(slide)?.src)
+}
+
 /**
- * Gets a slide's background picture ready before the slide goes up, so the
+ * Gets the picture that fills a slide ready before the slide goes up, so the
  * room sees one slide fade into the next and never a moment of black. Calls
  * `show` at once when there is nothing to wait for, and drops one that still
  * waits when something newer comes. `broken` hears of a picture that won't
@@ -50,7 +57,7 @@ export function slidePictures(broken: (src: string) => void) {
   }
 
   return (slide: Slide | null | undefined, frame: string, show: () => void) => {
-    const src = slide?.background.type === "image" ? mediaUrl(slide.background.image?.src) : ""
+    const src = slide ? fillingPicture(slide) : ""
     const fresh = frame !== up
     up = frame
     if (picture) picture.show = undefined

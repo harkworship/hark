@@ -52,10 +52,13 @@ export const ElementContent = memo(function ElementContent({
   el,
   videos,
   build,
+  eager = false,
 }: {
   el: SlideElement
   videos: SlideVideos
   build?: ParagraphBuild
+  /** Draw a picture the moment it mounts, not when the browser finds the time. */
+  eager?: boolean
 }) {
   if (el.type === "text") return <TextBlock body={el} build={build} />
 
@@ -76,8 +79,8 @@ export const ElementContent = memo(function ElementContent({
           src={mediaUrl(el.src)}
           alt={el.alt ?? ""}
           draggable={false}
-          loading="lazy"
-          decoding="async"
+          loading={eager ? undefined : "lazy"}
+          decoding={eager ? "sync" : "async"}
           style={{ ...imageCropStyle(el), filter: imageFilter(el) }}
         />
         {vignette && (

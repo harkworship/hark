@@ -1,10 +1,11 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { useReducedMotion } from "motion/react"
 import type { Slide, SlideBackground, SlideElement } from "@/types/presentation"
 import { SLIDE_W, SLIDE_H } from "@/types/presentation"
 import { clickRevealMap } from "@/lib/element-builds"
 import { elementBoxStyle, slideBackgroundStyle } from "@/lib/slide-style"
 import { fitScreen } from "@/lib/screen-geometry"
+import { coveringPicture, hidesBackground } from "@/lib/slide-frame"
 import { playable } from "@/lib/playable"
 import { cn } from "@/lib/utils"
 import { fileUrl } from "@/lib/media-ref"
@@ -15,9 +16,11 @@ import { PlaysAudio, videoProps, type SlideVideos } from "./slide-media"
 const ElementView = memo(function ElementView({
   el,
   videos,
+  eager,
 }: {
   el: SlideElement
   videos: SlideVideos
+  eager?: boolean
 }) {
   return (
     <div
@@ -28,7 +31,7 @@ const ElementView = memo(function ElementView({
         overflow: el.type === "image" || el.type === "video" ? "hidden" : undefined,
       }}
     >
-      <ElementContent el={el} videos={videos} />
+      <ElementContent el={el} videos={videos} eager={eager} />
     </div>
   )
 })
@@ -202,27 +205,14 @@ export const SlideView = memo(function SlideView({
   )
 })
 
-/** Whether a picture or video covers the slide from edge to edge, give or take 1%. */
-function hidesBackground(el: SlideElement, slideW: number, slideH: number): boolean {
-  return (
-    (el.type === "image" || el.type === "video") &&
-    !el.hidden &&
-    el.opacity === 1 &&
-    el.rotation === 0 &&
-    el.x <= slideW * 0.01 &&
-    el.y <= slideH * 0.01 &&
-    el.x + el.w >= slideW * 0.99 &&
-    el.y + el.h >= slideH * 0.99
-  )
-}
-
 /**
  * Fits a `SlideView` into its container at the slide's authored size, centred.
  * Backgrounds fill the container so solid, gradient and cover backdrops reach
  * every edge of a square or 4:3 projector while slide elements stay uncropped.
  * A PowerPoint slide that isn't 16:9, or that is one picture from edge to edge,
  * sits in black bars instead, as it does in PowerPoint's slide show, so nothing
- * past its edge reaches the screen.
+ * past its edge reaches the screen. A picture that covers the whole slide is
+ * drawn with the background layer, see `coveringPicture`.
  */
 export const ScaledSlideView = memo(function ScaledSlideView({
   slide,
@@ -251,25 +241,52 @@ export const ScaledSlideView = memo(function ScaledSlideView({
     !!slide.origin &&
     (Math.abs(slideW / slideH - SLIDE_W / SLIDE_H) > 0.01 ||
       slide.elements.some((el) => hidesBackground(el, slideW, slideH)))
+  const cover = layer === "all" ? undefined : coveringPicture(slide)
+  const items = useMemo(
+    () =>
+      cover ? { ...slide, elements: slide.elements.filter((el) => el.id !== cover.id) } : slide,
+    [slide, cover],
+  )
+  const measured = layer !== "background" || !!cover
 
   // Start measuring as the slide mounts, so its words aren't held back behind other effects.
   useLayoutEffect(() => {
-    if (layer === "background") return
+    if (!measured) return
     const node = ref.current
     if (!node) return
+    const fit = (width: number, height: number) => {
+      if (width > 0 && height > 0) setScale(Math.min(width / slideW, height / slideH))
+    }
+    // The observer answers a frame late, which a cut would show as a bare slide.
+    if (layer !== "all") fit(node.clientWidth, node.clientHeight)
     const ro = new ResizeObserver((entries) => {
       const { width, height } = entries[0]!.contentRect
-      if (width > 0 && height > 0) {
-        setScale(Math.min(width / slideW, height / slideH))
-      }
+      fit(width, height)
     })
     ro.observe(node)
     return () => ro.disconnect()
-  }, [layer, slideW, slideH])
+  }, [layer, measured, slideW, slideH])
+
+  const slideBox: CSSProperties = {
+    position: "absolute",
+    left: "50%",
+    top: "50%",
+    width: slideW,
+    height: slideH,
+    overflow: "hidden",
+    transform: `translate(-50%, -50%) scale(${scale})`,
+    transformOrigin: "center",
+  }
+  const coverPicture = cover && scale > 0 && (
+    <div style={slideBox}>
+      <ElementView el={cover} videos={videos} eager />
+    </div>
+  )
 
   if (layer === "background" && barred) {
     return (
       <div
+        ref={ref}
         data-slide-layer="background"
         className={cn(
           "[container-type:size] relative flex h-full w-full items-center justify-center overflow-hidden bg-black",
@@ -287,6 +304,7 @@ export const ScaledSlideView = memo(function ScaledSlideView({
             <SlideBackgroundVideo video={slide.background.video} videos={videos} />
           )}
         </div>
+        {coverPicture}
       </div>
     )
   }
@@ -294,6 +312,7 @@ export const ScaledSlideView = memo(function ScaledSlideView({
   if (layer === "background") {
     return (
       <div
+        ref={ref}
         data-slide-layer="background"
         className={cn("relative h-full w-full overflow-hidden", className)}
         style={slideBackgroundStyle(slide.background)}
@@ -301,6 +320,7 @@ export const ScaledSlideView = memo(function ScaledSlideView({
         {slide.background.type === "video" && slide.background.video && (
           <SlideBackgroundVideo video={slide.background.video} videos={videos} />
         )}
+        {coverPicture}
       </div>
     )
   }
@@ -323,19 +343,9 @@ export const ScaledSlideView = memo(function ScaledSlideView({
           <SlideBackgroundVideo video={slide.background.video} videos={videos} />
         )}
       {scale > 0 && (
-        <div
-          style={{
-            position: "absolute",
-            left: "50%",
-            top: "50%",
-            width: slideW,
-            height: slideH,
-            transform: `translate(-50%, -50%) scale(${scale})`,
-            transformOrigin: "center",
-          }}
-        >
+        <div style={slideBox}>
           <SlideView
-            slide={slide}
+            slide={items}
             videos={videos}
             layer={layer === "all" && barred ? "all" : "foreground"}
             animateBuilds={animateBuilds}

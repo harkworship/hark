@@ -8,7 +8,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (p: string) => p,
 }))
 
-import type { ImageElement, Slide } from "@/types/presentation"
+import type { ImageElement, Slide, SlideElement } from "@/types/presentation"
 import { ScaledSlideView, type SlideLayer } from "./slide-view"
 
 declare global {
@@ -38,6 +38,8 @@ let root: Root | null = null
 let host: HTMLElement | null = null
 
 afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   act(() => root?.unmount())
   host?.remove()
   root = null
@@ -143,5 +145,64 @@ describe("ScaledSlideView bars", () => {
   ])("keeps filling the screen for a 16:9 slide %s", (_, fromPowerPoint, box) => {
     const s = { ...slide({ w: 1920, h: 1080 }, fromPowerPoint), elements: [picture(box)] }
     expect(draw(s, "background").className).not.toContain("bg-black")
+  })
+})
+
+describe("ScaledSlideView with one picture over the whole slide", () => {
+  const words = { ...picture({ w: 400, h: 200, zIndex: 2 }), id: "logo", src: "logo.png" }
+  const shown = (
+    layer: SlideLayer,
+    fromPowerPoint = false,
+    elements: SlideElement[] = [words, picture({})],
+  ) => {
+    const s = { ...slide({ w: 1920, h: 1080 }, fromPowerPoint), elements }
+    return [...draw(s, layer).querySelectorAll("img")]
+  }
+  const names = (imgs: HTMLImageElement[]) => imgs.map((img) => img.getAttribute("src"))
+
+  // Faded in with the items instead, the bare paper would light up the room
+  // between two slides like this.
+  it.each([
+    ["made in Hark", false],
+    ["from PowerPoint", true],
+  ])(
+    "draws the picture with the background, and only there, on a slide %s",
+    (_, fromPowerPoint) => {
+      expect(names(shown("background", fromPowerPoint))).toEqual(["deck-media/a.png"])
+      expect(names(shown("foreground", fromPowerPoint))).toEqual(["logo.png"])
+      expect(names(shown("all", fromPowerPoint))).toEqual(["deck-media/a.png", "logo.png"])
+    },
+  )
+
+  it("puts it where the slide's other items sit", () => {
+    const [img] = shown("background", false, [picture({ x: -20, w: 1960 })])
+    const box = img!.closest<HTMLElement>("[data-view-eid]")!
+    expect([box.style.left, box.style.width]).toEqual(["-20px", "1960px"])
+    const slideBox = box.closest<HTMLElement>("[style*='scale(']")!
+    expect(slideBox.style.transform).toBe(`translate(-50%, -50%) scale(${1600 / 1920})`)
+  })
+
+  it.each(["background", "foreground"] as const)(
+    "has the %s layer whole in its first drawing, so a cut never shows bare paper",
+    (layer) => {
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          observe() {}
+          disconnect() {}
+        },
+      )
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(960)
+      vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(540)
+      const [img] = shown(layer)
+      expect(img!.closest<HTMLElement>("[style*='scale(']")!.style.transform).toContain(
+        "scale(0.5)",
+      )
+    },
+  )
+
+  it("draws it straight away instead of when the browser finds the time", () => {
+    const [img] = shown("background")
+    expect([img!.getAttribute("loading"), img!.getAttribute("decoding")]).toEqual([null, "sync"])
   })
 })
