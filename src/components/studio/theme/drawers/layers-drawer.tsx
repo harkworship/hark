@@ -126,7 +126,8 @@ const ROW_BUTTON = "size-9 text-text-2"
 function refocusRow(i: number): void {
   requestAnimationFrame(() => {
     const row = document.querySelectorAll('ul[aria-label="Layers"] > li')[i]
-    row?.querySelector("button")?.focus()
+    // WebKit draws no ring for a move from code after a click, unless asked to.
+    row?.querySelector("button")?.focus({ focusVisible: true })
   })
 }
 

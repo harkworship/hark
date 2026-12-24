@@ -4,6 +4,7 @@ import type { Song } from "@/types"
 import type { Readability } from "@/lib/readability"
 import { isChorusSlide, type SongFit } from "@/lib/song-style"
 import { forgetAddedColours } from "../added-colours"
+import { refocusIfLost } from "./focus"
 import { SAMPLES, type Sample } from "./samples"
 import { SAMPLE_HYMN, firstSlide, hymnSlides } from "./hymn"
 import { isNonWide, stageResolution, type ScreenSize } from "@/lib/screen-geometry"
@@ -224,9 +225,13 @@ export const themeUi = {
   /** Open a side panel, or close it when it is already open. */
   togglePanel: (panel: ThemePanel) => {
     const s = useThemeUi.getState()
-    useThemeUi.setState({ panel: s.panel === panel ? null : panel })
+    if (s.panel === panel) themeUi.closePanel()
+    else useThemeUi.setState({ panel })
   },
-  closePanel: () => useThemeUi.setState({ panel: null }),
+  closePanel: () => {
+    useThemeUi.setState({ panel: null })
+    refocusIfLost()
+  },
 }
 
 /** The slide on show. */

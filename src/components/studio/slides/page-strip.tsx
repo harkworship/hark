@@ -23,12 +23,14 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ALT } from "@/lib/keys"
+import { scrollBehavior } from "@/lib/motion"
 import { cn, SKIP_OUT_OF_VIEW } from "@/lib/utils"
 import { flattenForDisplay } from "@/lib/flatten-slide"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { Slide, SlideMaster } from "@/types/presentation"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { StudioMenu, Tip, type MenuSpec } from "../shell"
+import { refocusIfLost } from "./actions"
 import { TRANSITION_PRESETS, slideMenu, slideMenuTitle } from "./menus"
 import { slideTitle } from "@/lib/slide-title"
 import { dropIndex, gapAt, shiftIndex } from "./slide-order"
@@ -82,12 +84,15 @@ export function HiddenBadge() {
 /** The "…" on a slide, with the shared slide menu. */
 export const SlideMenuButton = memo(function SlideMenuButton({
   slideId,
+  hints,
   className,
 }: {
   slideId: string
+  /** Name the keys that do the same, for where a slide has them. */
+  hints?: boolean
   className?: string
 }) {
-  const spec = useCallback((): MenuSpec => slideMenu(slideId), [slideId])
+  const spec = useCallback((): MenuSpec => slideMenu(slideId, hints), [slideId, hints])
   const [open, setOpen] = useState(false)
   return (
     <StudioMenu
@@ -364,7 +369,7 @@ export function PageStrip() {
   }
 
   const scrollBy = (dir: number) =>
-    scroller.current?.scrollBy({ left: dir * 300, behavior: "smooth" })
+    scroller.current?.scrollBy({ left: dir * 300, behavior: scrollBehavior() })
 
   return (
     <div className="flex h-[112px] shrink-0 items-center gap-2 px-4">
@@ -457,7 +462,14 @@ export function PageStrip() {
           Add slide
         </button>
       </Tip>
-      <Button variant="secondary" size="sm" onClick={() => studioUi.set({ view: "grid" })}>
+      <Button
+        variant="secondary"
+        size="sm"
+        onClick={() => {
+          studioUi.set({ view: "grid" })
+          refocusIfLost()
+        }}
+      >
         <LayoutGridIcon />
         Grid view
       </Button>

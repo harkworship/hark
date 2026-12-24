@@ -5,6 +5,7 @@
  */
 import { StudioDrawer } from "../shell"
 import { ThemesTab } from "../pres-theme/themes-drawer"
+import { refocusIfLost } from "./actions"
 import { studioUi, useStudioUi, type LibraryTab } from "./studio-ui"
 import { TemplatesTab } from "./library/templates-tab"
 import { ElementsTab, TextTab } from "./library/insert-tabs"
@@ -25,7 +26,13 @@ const TITLES: Record<LibraryTab, string> = {
 export function StudioLibrary() {
   const tab = useStudioUi((s) => s.tab)
   return (
-    <StudioDrawer title={TITLES[tab]} onCollapse={() => studioUi.set({ drawerOpen: false })}>
+    <StudioDrawer
+      title={TITLES[tab]}
+      onCollapse={() => {
+        studioUi.set({ drawerOpen: false })
+        refocusIfLost()
+      }}
+    >
       {tab === "themes" && <ThemesTab />}
       {tab === "templates" && <TemplatesTab />}
       {tab === "elements" && <ElementsTab />}

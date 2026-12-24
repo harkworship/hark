@@ -1616,6 +1616,24 @@ describe("SlidesStudio", () => {
       ])
     })
 
+    it.each([
+      ["Shift and an arrow", (el: Element) => key(el, "ArrowRight", { shiftKey: true })],
+      ["Shift and a click", () => click(get("option", /^Slide 2,/), { shiftKey: true })],
+    ])(
+      "picks from the slide with focus on %s, after a delete took the first one",
+      async (_, extend) => {
+        const first = openGrid()
+        key(first, "Enter", { shiftKey: false })
+        openGrid()
+        click(get("option", /^Slide 1,/))
+        key(get("option", /^Slide 1,/), "Delete")
+        await frames()
+        const [now, next] = order()
+        extend(document.activeElement!)
+        expect(studioUi.get().slideSel).toEqual([now, next])
+      },
+    )
+
     it("says a deck keeps one slide when Del would take them all", () => {
       act(() => island.reset())
       const ids = order()
@@ -1740,6 +1758,34 @@ describe("SlidesStudio", () => {
       key(dots, "Enter")
       click(get("menuitem", entry))
     }
+
+    it("names no keys in a slide's menu that only work in the grid", async () => {
+      const ids = order()
+      const dots = document.querySelector<HTMLElement>(
+        `[data-strip-slide="${ids[0]}"] [aria-label="Slide options"]`,
+      )!
+      act(() => dots.focus())
+      key(dots, "Enter")
+      expect(get("menuitem", /^Duplicate/).textContent).toBe("Duplicate")
+      expect(get("menuitem", /^Delete/).textContent).toBe("Delete")
+    })
+
+    it("hands the keys to the slide being edited when Grid view opens", async () => {
+      const button = get("button", "Grid view")
+      act(() => button.focus())
+      click(button)
+      await frames(3)
+      expect(document.activeElement?.getAttribute("data-grid-button")).toBe(ps().activeSlideId)
+    })
+
+    it("hands the keys to the canvas when the library folds away", async () => {
+      const button = get("button", "Fold the library away")
+      act(() => button.focus())
+      click(button)
+      await frames(3)
+      expect(studioUi.get().drawerOpen).toBe(false)
+      expect(document.activeElement).toBe(canvas())
+    })
 
     it("keeps focus on the slide it steps to or moves", async () => {
       const ids = order()
@@ -2589,6 +2635,49 @@ describe("SlidesStudio", () => {
       click(get("button", "Text colour"))
       const hex = document.querySelector<HTMLInputElement>('input[aria-label="Hex colour"]')!
       expect(hex.value).toBe("#FFFFFF")
+    })
+
+    it("drops a typed hex on Esc, and closing the field sends nothing", () => {
+      act(() => ps().updateElement(text().id, { color: "#ffffff" }, false))
+      act(() => ps().setSelection([text().id]))
+      click(get("button", "Text colour"))
+      const hex = () => document.querySelector<HTMLInputElement>('input[aria-label="Hex colour"]')!
+      act(() => {
+        hex().focus()
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+          hex(),
+          "#00ff00",
+        )
+        hex().dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      const field = hex()
+      act(() => {
+        field.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+        )
+        // The blur can come before the field has drawn itself again.
+        field.dispatchEvent(new FocusEvent("focusout", { bubbles: true }))
+      })
+      expect(text().color).toBe("#ffffff")
+      if (field.isConnected) expect(field.value).toBe("#FFFFFF")
+    })
+
+    it("moves through the fonts with the arrows from one Tab stop, and Enter picks", () => {
+      act(() => ps().updateElement(text().id, { fontFamily: "Inter" }, false))
+      act(() => ps().setSelection([text().id]))
+      click(get("button", /^Font: /))
+      const options = () => all("option", /./)
+      const stops = () => options().filter((o) => o.tabIndex === 0)
+      expect(stops()).toHaveLength(1)
+      expect(stops()[0].getAttribute("aria-selected")).toBe("true")
+      const [first, second] = options()
+      act(() => first.focus())
+      key(first, "ArrowDown")
+      expect(document.activeElement).toBe(second)
+      expect(stops()).toEqual([second])
+      key(second, "End")
+      expect(document.activeElement).toBe(options().at(-1))
+      expect(text().fontFamily).toBe("Inter")
     })
 
     it("sends a hex typed again after a swatch changed the colour Enter sent", () => {

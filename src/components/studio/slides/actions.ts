@@ -9,6 +9,7 @@ import type { Presentation, SlideElement, TextElement } from "@/types/presentati
 import { SLIDE_H, SLIDE_W } from "@/types/presentation"
 import type { CanvasCommand } from "../keys"
 import { applyCrop, startCropBoxes } from "../crop"
+import { refocusWhenLost } from "../focus"
 import type { AlignMode } from "../geometry"
 import {
   alignEls,
@@ -75,23 +76,13 @@ export function focusCanvas() {
 }
 
 /**
- * Focus is on nothing in particular: the page, a control that has gone, or
- * the studio itself, where the dialog's focus trap puts a lost focus.
- */
-export function focusLost(): boolean {
-  const a = document.activeElement
-  return !a || a === document.body || !a.isConnected || a.matches("[data-studio-root]")
-}
-
-/**
  * After something that removes the focused control (a delete from a toolbar or
  * menu, or a side panel closing), put focus back once the old control has
  * gone: on the text box if one is still open, else on the canvas, or on the
  * grid's current slide while the grid is up.
  */
 export function refocusIfLost() {
-  requestAnimationFrame(() => {
-    if (!focusLost()) return
+  refocusWhenLost(() => {
     const { editingTextId, view } = studioUi.get()
     if (editingTextId && liveText.current) liveText.current.focus()
     else if (view === "grid")

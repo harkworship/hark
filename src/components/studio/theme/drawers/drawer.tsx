@@ -1,6 +1,7 @@
 /** The drawer that is open, under its title. */
 import type { ThemeTab } from "../studio-ui"
 import { useThemeUi, themeUi } from "../studio-ui"
+import { refocusIfLost } from "../focus"
 import { StudioDrawer } from "../../shell"
 import { LooksDrawer } from "./looks-drawer"
 import { LayoutsDrawer } from "./layouts-drawer"
@@ -25,7 +26,13 @@ export function ThemeDrawer() {
   const tab = useThemeUi((s) => s.tab)
   const song = useThemeUi((s) => s.mode === "song")
   return (
-    <StudioDrawer title={TITLES[tab]} onCollapse={() => themeUi.set({ drawerOpen: false })}>
+    <StudioDrawer
+      title={TITLES[tab]}
+      onCollapse={() => {
+        themeUi.set({ drawerOpen: false })
+        refocusIfLost()
+      }}
+    >
       {tab === "looks" && <LooksDrawer />}
       {tab === "layouts" && <LayoutsDrawer />}
       {tab === "sections" && <SectionsDrawer />}

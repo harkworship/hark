@@ -47,6 +47,7 @@ import {
   placeLogo,
   playLength,
   readCache,
+  save,
   setAdjust,
   undo,
 } from "./actions"
@@ -389,7 +390,7 @@ describe("Theme Studio", () => {
       const fonts = get("complementary", "Fonts")
       expect(fonts).toBeTruthy()
       // Each font is listed in its own face.
-      const inter = get("option", "Inter Variable")
+      const [inter] = all("option", "Inter Variable")
       expect(inter.style.fontFamily).toContain("Inter Variable")
       click(inter)
       expect(d().verseText.fontFamily).toBe("Inter Variable")
@@ -1050,7 +1051,7 @@ describe("Theme Studio", () => {
 
   it("says saved only once the theme is on disk, and says so when the write fails", async () => {
     click(get("button", "Text"))
-    click(get("button", "Smaller"))
+    click(get("button", "Same as verse"))
     // The write is slow: the top bar says Saving, not saved.
     let land: () => void = () => {}
     disk.save.mockImplementationOnce(() => new Promise<void>((r) => (land = r)))
@@ -1087,7 +1088,7 @@ describe("Theme Studio", () => {
   it("Don't save after a failed save puts the themes and the default back", async () => {
     const before = { s: bs().scriptureThemeId, so: bs().songThemeId }
     click(get("button", "Text"))
-    click(get("button", "Smaller"))
+    click(get("button", "Same as verse"))
     disk.save.mockImplementationOnce(() => Promise.reject(new Error("No space left on device")))
     click(saveButton())
     await written()
@@ -1183,7 +1184,7 @@ describe("Theme Studio", () => {
 
   it("keeps an edit made while the save was out as unsaved, and the next save writes it", async () => {
     click(get("button", "Text"))
-    click(get("button", "Smaller"))
+    click(get("button", "Same as verse"))
     let land: () => void = () => {}
     disk.save.mockImplementationOnce(() => new Promise<void>((r) => (land = r)))
     click(saveButton())
@@ -1226,7 +1227,7 @@ describe("Theme Studio", () => {
   it("stays closed, with the themes as they were, when a save out at Don't save fails", async () => {
     act(() => bs().setProgram({ reference: "John 3:16", segments: [{ text: "For God" }] }))
     click(get("button", "Text"))
-    click(get("button", "Smaller"))
+    click(get("button", "Same as verse"))
     let refuse: (e: Error) => void = () => {}
     disk.save.mockImplementationOnce(() => new Promise<void>((_, no) => (refuse = no)))
     click(saveButton())
@@ -1270,7 +1271,7 @@ describe("Theme Studio", () => {
 
   it("leaves on Save and leave with a change made while a save is out", async () => {
     click(get("button", "Text"))
-    click(get("button", "Smaller"))
+    click(get("button", "Same as verse"))
     let land: () => void = () => {}
     disk.save.mockImplementationOnce(() => new Promise<void>((r) => (land = r)))
     disk.save.mockClear()
@@ -1314,7 +1315,7 @@ describe("Theme Studio", () => {
 
   it("keeps the Studio open on Save and leave when the write out fails", async () => {
     click(get("button", "Text"))
-    click(get("button", "Smaller"))
+    click(get("button", "Same as verse"))
     let fail: (e: Error) => void = () => {}
     disk.save.mockImplementationOnce(() => new Promise<void>((_, r) => (fail = r)))
     click(saveButton())
@@ -1946,6 +1947,17 @@ describe("Theme Studio", () => {
       expect(themeUi.get().past.length).toBeGreaterThan(0)
     })
 
+    it("goes by the letter on the key, so Ctrl+Y redoes on a German keyboard", () => {
+      click(get("button", "Text"))
+      click(get("button", "Smaller"))
+      const edited = d()
+      // Y and Z change places on a German keyboard.
+      key(slide(), "z", { ctrlKey: true, code: "KeyY" })
+      expect(d()).not.toBe(edited)
+      key(slide(), "y", { ctrlKey: true, code: "KeyZ" })
+      expect(d()).toBe(edited)
+    })
+
     it("puts the undo and redo steps back when Esc cancels a move", async () => {
       click(get("button", "Text"))
       click(get("button", "Add a label"))
@@ -2102,6 +2114,134 @@ describe("Theme Studio", () => {
     })
   })
 
+  describe("where the keys go when their control closes", () => {
+    /** Press a control the way a mouse or the keyboard does: it holds focus first. */
+    async function press(el: HTMLElement) {
+      act(() => el.focus())
+      click(el)
+      await frames()
+    }
+
+    it.each([
+      ["its close button", () => press(get("button", "Close Fonts"))],
+      [
+        "Esc in it",
+        async () => {
+          const close = get("button", "Close Fonts")
+          act(() => close.focus())
+          key(close, "Escape")
+          await frames()
+        },
+      ],
+      [
+        "Esc in its search",
+        async () => {
+          const search = get("textbox", "Search fonts")
+          act(() => search.focus())
+          key(search, "Escape")
+          await frames()
+        },
+      ],
+    ])("lands on the slide when the side panel closes from %s", async (_, close) => {
+      act(() => themeUi.togglePanel("fonts"))
+      expect(get("complementary", "Fonts")).toBeTruthy()
+      await close()
+      expect(all("complementary", "Fonts")).toHaveLength(0)
+      expect(document.activeElement).toBe(slide())
+    })
+
+    it("lands on the slide when the library folds away", async () => {
+      await press(get("button", "Fold the library away"))
+      expect(themeUi.get().drawerOpen).toBe(false)
+      expect(document.activeElement).toBe(slide())
+    })
+
+    it.each(["Go back", "Use this look"])("lands on the slide after %s", async (name) => {
+      click(lookTile("Parchment"))
+      await press(get("button", name))
+      expect(all("toolbar", "Look preview")).toHaveLength(0)
+      expect(document.activeElement).toBe(slide())
+    })
+
+    it("leaves the keys where they are when the control that closed the panel stays", async () => {
+      click(get("button", "Verse text"))
+      const font = get("button", /^Font: /)
+      await press(font)
+      await press(font)
+      expect(all("complementary", "Fonts")).toHaveLength(0)
+      expect(document.activeElement).toBe(font)
+    })
+  })
+
+  describe("the font list by keyboard", () => {
+    const options = () => all("option", /./)
+    const stops = () => options().filter((o) => o.tabIndex === 0)
+
+    beforeEach(() => {
+      act(() => themeUi.togglePanel("fonts"))
+    })
+
+    it("has one Tab stop, on the font in use", () => {
+      expect(options().length).toBeGreaterThan(3)
+      expect(stops()).toHaveLength(1)
+      expect(stops()[0].getAttribute("aria-selected")).toBe("true")
+    })
+
+    it("moves with the arrows, Home and End, and only Enter or a click picks", () => {
+      const font = d().verseText.fontFamily
+      const [first, second] = options()
+      act(() => first.focus())
+      key(first, "ArrowDown")
+      expect(document.activeElement).toBe(second)
+      expect(stops()).toEqual([second])
+      key(second, "End")
+      expect(document.activeElement).toBe(options().at(-1))
+      key(options().at(-1)!, "Home")
+      expect(document.activeElement).toBe(first)
+      key(first, "ArrowUp")
+      expect(document.activeElement).toBe(first)
+      expect(d().verseText.fontFamily).toBe(font)
+    })
+
+    it("keeps a Tab stop when the search leaves the font in use out", () => {
+      typeInto(get("textbox", "Search fonts") as HTMLInputElement, "geist")
+      expect(options().length).toBeGreaterThan(1)
+      expect(options().every((o) => o.getAttribute("aria-selected") === "false")).toBe(true)
+      expect(stops()).toEqual([options()[0]])
+    })
+  })
+
+  describe("picking what is already picked", () => {
+    const steps = () => themeUi.get().past.length
+
+    it.each<[string, () => void]>([
+      ["the font in use", () => (themeUi.togglePanel("fonts"), undefined)],
+      ["the solid colour in use", () => themeUi.openTab("background")],
+      ["No background", () => themeUi.openTab("background")],
+      ["the gradient in use", () => themeUi.openTab("background")],
+    ])("%s takes no undo step and leaves nothing to save", async (what, open) => {
+      act(open)
+      const pick = () =>
+        what === "the font in use"
+          ? all("option", "Inter Variable")[0]
+          : what === "No background"
+            ? get("button", "No background")
+            : what === "the gradient in use"
+              ? all("button", /^Gradient /)[0]
+              : all("button", /^Colour #/)[0]
+      click(pick())
+      await act(async () => {
+        await save()
+      })
+      const [was, before] = [d(), steps()]
+      expect(isDirty()).toBe(false)
+      click(pick())
+      expect(steps()).toBe(before)
+      expect(d()).toBe(was)
+      expect(isDirty()).toBe(false)
+    })
+  })
+
   describe("where the keys go in Layers", () => {
     const row = (name: string) =>
       [...document.querySelectorAll('ul[aria-label="Layers"] > li')].find((li) =>
@@ -2130,6 +2270,14 @@ describe("Theme Studio", () => {
       await frames()
       expect(d().layers?.verse?.hidden).toBe(false)
       expect(focusRowName()).toContain("Verse text")
+    })
+
+    it("shows the ring on the row, though a click moved it there", async () => {
+      const focus = vi.spyOn(HTMLElement.prototype, "focus")
+      click(get("button", "Remove logo"))
+      await frames()
+      expect(focus).toHaveBeenLastCalledWith({ focusVisible: true })
+      focus.mockRestore()
     })
   })
 

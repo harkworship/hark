@@ -4,6 +4,13 @@ import { isChorusSlide } from "@/lib/song-style"
 import { chorusOnShow, useThemeUi } from "../studio-ui"
 import { useSongMode } from "../words"
 import { keepLook, leaveLook, showPart } from "../actions"
+import { refocusIfLost } from "../focus"
+
+/** Both buttons go with the bar, so the keys move to the slide. */
+function endTrial(end: () => void): void {
+  end()
+  refocusIfLost()
+}
 
 /** Replaces the toolbar while a look is on trial. */
 export function LookBar() {
@@ -26,10 +33,10 @@ export function LookBar() {
           {trial.name}
         </span>
       </span>
-      <Button className="ml-3" onClick={keepLook}>
+      <Button className="ml-3" onClick={() => endTrial(keepLook)}>
         Use this look
       </Button>
-      <Button variant="ghost" onClick={leaveLook}>
+      <Button variant="ghost" onClick={() => endTrial(leaveLook)}>
         Go back
       </Button>
       {song && hasChorus && (

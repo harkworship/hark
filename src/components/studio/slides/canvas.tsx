@@ -22,7 +22,8 @@ import { flattenForDisplay } from "@/lib/flatten-slide"
 import { type Slide, type SlideElement } from "@/types/presentation"
 import { bounds, type RotBox } from "../geometry"
 import { StudioContextMenu, type MenuSpec } from "../shell"
-import { act, currentElements, editText, focusLost, select, SLIDE } from "./actions"
+import { act, currentElements, editText, select, SLIDE } from "./actions"
+import { focusLost } from "../focus"
 import {
   boxOf,
   startMarquee,

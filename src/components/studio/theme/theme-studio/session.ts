@@ -26,6 +26,7 @@ import type { ThemeMode } from "../studio-ui"
 import { themeUi, useThemeUi } from "../studio-ui"
 import { hydrateBrandKit } from "@/stores/brand-store"
 import { songSlideRules } from "@/lib/song-slides"
+import { refocusIfLost } from "../focus"
 import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { bs } from "../actions/edit"
@@ -142,6 +143,7 @@ function backOut(): boolean {
   else if (ui.panel) themeUi.set({ panel: null })
   else if (ui.sel) themeUi.set({ sel: null })
   else return false
+  refocusIfLost()
   return true
 }
 
