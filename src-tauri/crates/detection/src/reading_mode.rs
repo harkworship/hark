@@ -345,7 +345,8 @@ impl ReadingMode {
     /// reader has moved to a new verse.
     ///
     /// Pauses after three minutes without a match. A "verse N" command still
-    /// works while paused and turns reading mode back on.
+    /// works while paused and turns reading mode back on. Once a song is called for, "verse
+    /// two" is the song's, so the passage gives up its place until it is read again.
     pub fn check_transcript(&mut self, text: &str) -> Option<ReadingAdvance> {
         if self.verses.is_empty() {
             return None;
@@ -362,6 +363,11 @@ impl ReadingMode {
         {
             log::info!("[READING] Timeout, pausing (toggle still on, verses retained)");
             self.active = false;
+        }
+
+        if self.calls_for_song(text) {
+            log::info!("[READING] A song was called for, so the next verse numbers are its own");
+            self.miss(true);
         }
 
         // Commands like "verse three" work even while paused.

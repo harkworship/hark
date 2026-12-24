@@ -61,6 +61,74 @@ fn a_verse_named_after_a_long_pause_is_still_heard() {
     assert!(rm.is_active());
 }
 
+/// Acts 15:28, three minutes after its last word was read.
+fn paused_reading() -> ReadingMode {
+    let mut rm = ReadingMode::new();
+    assert!(rm.start(1, 44, "Acts", 15, 28, sample_verses()));
+    rm.last_match_time = Instant::now()
+        .checked_sub(std::time::Duration::from_secs(181))
+        .expect("the machine has been up for three minutes");
+    assert_eq!(rm.check_transcript("now let me tell you about my father"), None);
+    assert!(!rm.is_active());
+    rm
+}
+
+#[test]
+fn only_the_word_verse_wakes_a_paused_reading() {
+    for said in ["Next.", "The next one.", "Go back.", "Twenty-nine.", "29"] {
+        let mut rm = paused_reading();
+        assert_eq!(rm.check_transcript(said), None, "{said}");
+        assert!(!rm.is_active(), "{said}");
+        // It is still there for the verse named next.
+        assert_eq!(rm.check_transcript("Look at verse 30.").map(|a| a.verse), Some(30), "{said}");
+    }
+    assert_eq!(paused_reading().check_transcript("Next verse.").map(|a| a.verse), Some(29));
+}
+
+#[test]
+fn a_song_called_for_ends_the_reading_it_follows() {
+    let songs = [
+        "Let us sing hymn number 245.",
+        "Take your hymnals, number 245.",
+        "We sing verse one and verse thirty.",
+        "Look at the second song, verse 30.",
+        "Choir, take it from verse 30.",
+    ];
+    for song in songs {
+        let mut while_reading = ReadingMode::new();
+        assert!(while_reading.start(1, 44, "Acts", 15, 28, sample_verses()));
+        for (mut rm, when) in [(while_reading, "reading"), (paused_reading(), "paused")] {
+            for said in [song, "Verse 30.", "Verse twenty-nine.", "Next verse.", "Go back."] {
+                assert_eq!(rm.check_transcript(said), None, "{when}: {song} {said}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_song_the_passage_itself_speaks_of_does_not_end_the_reading() {
+    let mut rm = ReadingMode::new();
+    let verses = chapter(&[
+        "O sing unto the LORD a new song: sing unto the LORD, all the earth.",
+        "Sing unto the LORD, bless his name; shew forth his salvation from day to day.",
+        "Declare his glory among the heathen, his wonders among all people.",
+    ]);
+    assert!(rm.start(1, 19, "Psalms", 96, 1, verses));
+    assert_eq!(rm.check_transcript("O sing unto the Lord a new song"), None);
+    assert_eq!(rm.check_transcript("Let us sing to him, he says."), None);
+    assert_eq!(rm.check_transcript("Verse 3.").map(|a| a.verse), Some(3));
+}
+
+#[test]
+fn reading_on_after_a_song_was_named_finds_the_place_again() {
+    let mut rm = ReadingMode::new();
+    assert!(rm.start(1, 44, "Acts", 15, 28, sample_verses()));
+    assert_eq!(rm.check_transcript("You know the song, it is well with my soul."), None);
+    let read = "that ye abstain from meats offered to idols and from blood and from things strangled and from fornication";
+    assert_eq!(rm.check_transcript(read).map(|a| a.verse), Some(29));
+    assert_eq!(rm.check_transcript("Verse 30.").map(|a| a.verse), Some(30));
+}
+
 #[test]
 fn an_advance_carries_the_translation_its_chapter_was_loaded_in() {
     let mut rm = ReadingMode::new();

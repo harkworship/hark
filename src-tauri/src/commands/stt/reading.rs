@@ -196,7 +196,8 @@ pub(super) fn check_reading_mode<R: Runtime>(
     }
 
     // Check for verse advancement. This also runs while paused (has_verses but
-    // not active) so a "verse N" command can resume reading mode after a timeout.
+    // not active) so "verse N" can resume the reading after a timeout, unless a
+    // song was called for since.
     let advance = {
         let Some(mut rm) = reading_if_live(rm_managed, live) else {
             return false;

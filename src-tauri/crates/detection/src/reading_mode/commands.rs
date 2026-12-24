@@ -2,7 +2,9 @@
 //! chapter 4".
 
 use super::{BareNumberContext, ChapterChange, ReadingAdvance, ReadingMode, STALE_FRAGMENTS};
-use crate::direct::parser::number_prefix;
+use super::stems::content_stems;
+use crate::direct::detector::song_word;
+use crate::direct::parser::{number_prefix, tokenize, Kind};
 
 impl ReadingMode {
     /// Looks for a chapter command such as "chapter N", "next chapter", or
@@ -145,11 +147,27 @@ impl ReadingMode {
         })
     }
 
+    /// Whether `text` is talk that brings up a song ("Let us sing hymn 245"). A word the chapter
+    /// has itself, such as the "new song" of Psalm 96, is still the reading.
+    pub(super) fn calls_for_song(&self, text: &str) -> bool {
+        let tokens = tokenize(text);
+        let ours = |word: &str| content_stems(word).all(|stem| self.vocab.contains_key(&stem));
+        let named = (0..tokens.len()).any(|at| {
+            song_word(&tokens, at) && matches!(tokens[at].kind, Kind::Word(word) if !ours(word))
+        });
+        named && {
+            let (_, words, unknown) = self.word_ids(text);
+            unknown * 2 >= words
+        }
+    }
+
     /// Handles verse navigation commands:
     /// - "verse three" or "verse 4" jumps to that verse.
     /// - "next" or "next verse" moves forward one.
     /// - "previous verse" or "go back" moves back one.
     /// - A bare number after a chapter change jumps to that verse.
+    ///
+    /// After a long pause it takes the word "verse". "Next" alone may be the next item by then.
     pub(super) fn check_verse_number_reference(&mut self, text: &str) -> Option<ReadingAdvance> {
         if self.lost {
             return None;
@@ -157,6 +175,9 @@ impl ReadingMode {
 
         let lower = text.to_lowercase();
         let trimmed = lower.trim();
+        if !self.active && !trimmed.contains("verse") {
+            return None;
+        }
 
         if self.bare_number_context == BareNumberContext::ExpectingVerse {
             if let Some((num, rest)) = parse_number_and_rest(trimmed) {

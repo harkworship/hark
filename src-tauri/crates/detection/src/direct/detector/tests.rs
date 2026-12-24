@@ -1401,6 +1401,7 @@ fn a_verse_after_song_talk_is_the_song_verse() {
             "verses 1 and 4",
         ][..],
         &["Romans 8:28", "Let us sing Amazing Grace", "verse 3"],
+        &["Romans 8:28", "Open your hymnals to number 245", "verse 3"],
         &["Romans 8:28", "Amen", "Let us sing", "verse 1"],
         &["Romans 8:28. Let us sing hymn 245", "verse 3"],
     ] {

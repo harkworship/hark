@@ -22,6 +22,7 @@ use super::sentences::prefix_before;
 use super::translations::{early_translation_command, translation_command};
 use super::verse_limits::verse_limit;
 use between_names::{inside_a_match, pidgin_na};
+pub(crate) use cues::song_word;
 use cues::{ends_on_cue, song_talk, STAND_TALK};
 use epistles::{family_mention, held_ordinal_john, is_hesitation, spoken_epistles};
 use held_verse::{HeldVerse, Hold};

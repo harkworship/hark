@@ -7,6 +7,10 @@ use crate::direct::sentences::{ends_on_phrase, last_sentence};
 const SONG_TALK: &[&str] = &[
     "hymn",
     "hymns",
+    "hymnal",
+    "hymnals",
+    "hymnbook",
+    "hymnbooks",
     "song",
     "songs",
     "sing",
@@ -29,6 +33,15 @@ const SONG_TALK: &[&str] = &[
 /// A song-talk word at `index`, or one of the phrases "worship team" and
 /// "take it from" ("Choir, take it from verse two").
 pub(super) fn song_talk(tokens: &[Token<'_>], index: usize) -> bool {
+    song_word(tokens, index)
+        || (tokens[index].is_word("take")
+            && tokens.get(index + 1).is_some_and(|next| next.is_word("it"))
+            && tokens.get(index + 2).is_some_and(|next| next.is_word("from")))
+}
+
+/// A word at `index` that only singing, a poem or a document brings up. "Take it from verse
+/// two" alone may be said to a Bible reader too.
+pub(crate) fn song_word(tokens: &[Token<'_>], index: usize) -> bool {
     let token = &tokens[index];
     let word_at = |offset: usize, word: &str| {
         tokens
@@ -46,9 +59,7 @@ pub(super) fn song_talk(tokens: &[Token<'_>], index: usize) -> bool {
             && index >= 2
             && tokens[index - 1].is_word("of")
             && tokens[index - 2].is_any(&["song", "songs"]);
-    (token.is_any(SONG_TALK) && !song_book)
-        || (token.is_word("worship") && word_at(1, "team"))
-        || (token.is_word("take") && word_at(1, "it") && word_at(2, "from"))
+    (token.is_any(SONG_TALK) && !song_book) || (token.is_word("worship") && word_at(1, "team"))
 }
 
 /// "Let us stand" ends the reading, so a bare "verse 3" after it is no longer
