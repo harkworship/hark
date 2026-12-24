@@ -5,6 +5,7 @@ import { useOutputStore } from "@/stores/output-store"
 import { notify } from "../notify"
 import { displayLabel, loadDisplayLabels } from "@/lib/display-labels"
 import { outputs } from "../outputs"
+import { AWAY_MS, isAway, PUT_BACK_MS } from "./away"
 import { carriedFlag, indexOfShown, isChoice, isOpen, sharedNameChoice, wanted } from "./choice"
 import { matchDisplay, placeOf, sameDisplay } from "./display"
 import { forgetName, lose, publish, SCREENS, setQuietly, type Run } from "./run"
@@ -162,8 +163,11 @@ function begin(run: Run, screen: Screen, monitors: Display[], found: Shown): voi
   forgetName(run, screen, w)
 }
 
-/** Look again at a display already watched: still there, gone, or back. */
-function check(run: Run, screen: Screen, monitors: Display[], w: Watched): void {
+/**
+ * Look again at a display already watched: still there, gone, or back.
+ * Returns where it is in the list, or -1.
+ */
+function check(run: Run, screen: Screen, monitors: Display[], w: Watched): number {
   countTwins(monitors, w, run.twinsSeen)
   forgetName(run, screen, w)
   const at = findDisplay(monitors, w)
@@ -179,6 +183,25 @@ function check(run: Run, screen: Screen, monitors: Display[], w: Watched): void 
   } else if (!w.failed) {
     void back(run, screen, monitors[at]!, w.label)
   }
+  return at
+}
+
+/**
+ * Its display is there, so see that the window still is on it. Away on two
+ * looks in a row, it goes back. When something moves it again soon after,
+ * the island's card asks the operator instead.
+ */
+async function checkPlace(run: Run, screen: Screen, display: Display, w: Watched) {
+  const away = await isAway(screen, w)
+  if (run.stopped || run.watched[screen] !== w || w.lost || run.moving.has(screen)) return
+  const sure = away && w.away
+  w.away = away
+  if (away && !sure) setTimeout(() => void look(run), AWAY_MS)
+  if (!sure) return
+  const again = Date.now() - run.putBack[screen] < PUT_BACK_MS
+  run.putBack[screen] = Date.now()
+  lose(w, "unconfirmed", again)
+  if (!again) void back(run, screen, display, w.label)
 }
 
 /**
@@ -200,7 +223,8 @@ export async function look(run: Run): Promise<void> {
       const w = run.watched[screen]
       if (!isOpen(screen) || run.moving.has(screen)) continue
       if (w) {
-        check(run, screen, monitors, w)
+        const at = check(run, screen, monitors, w)
+        if (!w.lost) await checkPlace(run, screen, monitors[at]!, w)
         continue
       }
       // Newly shown. Watch the display the backend put it on. A window that

@@ -25,6 +25,8 @@ export interface Watched {
   lost: boolean
   /** Why it counts as lost, for the island's card. */
   why: LostWhy
+  /** The last look found the window on another display. The next one makes sure. */
+  away: boolean
   /** Moving the window back failed, so the watch waits for the operator. */
   failed: boolean
   /** What the backend last took for the room screen when the loss was noticed. */
@@ -53,6 +55,7 @@ export function watch(monitors: Display[], m: Display, index: number, keep: bool
     keep,
     lost: false,
     why: "missing",
+    away: false,
     failed: false,
     onScreen: null,
     kept: false,

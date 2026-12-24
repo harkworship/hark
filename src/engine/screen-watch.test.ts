@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-const { monitors, held, show, follow, success, error } = vi.hoisted(() => ({
+const { monitors, windows, held, show, follow, success, error } = vi.hoisted(() => ({
   monitors: { list: [] as unknown[], fails: false },
+  /** The display each screen's window says it is on. The system may never say. */
+  windows: { "live-output": null, "stage-display": null } as Record<string, unknown>,
   /** The frame the backend holds: Program, as last sent, unless a test says. */
   held: { keys: JSON.stringify(["__black__", null]), kept: false },
   show: vi.fn<(screen: string, display?: unknown) => Promise<unknown>>(),
@@ -10,7 +12,13 @@ const { monitors, held, show, follow, success, error } = vi.hoisted(() => ({
   error: vi.fn(),
 }))
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn((command: string, args?: { label: string }) =>
+    Promise.resolve(
+      command === "plugin:window|current_monitor" ? windows[args?.label ?? ""] : null,
+    ),
+  ),
+}))
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
@@ -45,6 +53,7 @@ import {
   startScreenWatch,
   WATCH_MS,
 } from "./screen-watch"
+import { AWAY_MS, PUT_BACK_MS } from "./screen-watch/away"
 
 const display = (name: string | null, x: number) => ({
   name,
@@ -99,6 +108,7 @@ beforeEach(() => {
   error.mockClear()
   monitors.list = [LAPTOP, PROJECTOR]
   monitors.fails = false
+  windows["live-output"] = windows["stage-display"] = null
   useOutputStore.setState(
     { ...useOutputStore.getInitialState(), monitorIndex: 1, stageMonitorIndex: 0 },
     true,
@@ -122,6 +132,75 @@ async function openScreen() {
   useOutputStore.setState({ outputOpen: true })
   await vi.advanceTimersByTimeAsync(0)
 }
+
+describe("a window that left its display while the display is still there", () => {
+  beforeEach(async () => {
+    windows["live-output"] = PROJECTOR
+    // A show puts it on the display asked for, as the desktop would.
+    show.mockImplementation((screen, want) => {
+      windows["live-output"] = want
+      return placed(screen, want)
+    })
+    await openScreen()
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+  })
+
+  /** As when a projector drops out and is back before the next look. */
+  const wander = async () => {
+    windows["live-output"] = LAPTOP
+    await vi.advanceTimersByTimeAsync(WATCH_MS + AWAY_MS)
+  }
+
+  it("goes back to it, and says so", async () => {
+    await wander()
+    expect(show).toHaveBeenCalledExactlyOnceWith("live", PROJECTOR, true)
+    expect(windows["live-output"]).toEqual(PROJECTOR)
+    expect(success).toHaveBeenCalledWith("Screen is back", { detail: "Epson Projector" })
+    expect(lost()).toBeNull()
+  })
+
+  it("stays put when it was only passing", async () => {
+    windows["live-output"] = LAPTOP
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    windows["live-output"] = PROJECTOR
+    await vi.advanceTimersByTimeAsync(AWAY_MS + WATCH_MS * 2)
+    expect(show).not.toHaveBeenCalled()
+    expect(lost()).toBeNull()
+  })
+
+  it("isn't fought over when something keeps moving it: the card asks", async () => {
+    await wander()
+    await wander()
+    expect(show).toHaveBeenCalledTimes(1)
+    expect(lost()).toMatchObject({ screen: "live", why: "unconfirmed" })
+
+    retryScreen("live")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(show).toHaveBeenCalledTimes(2)
+    expect(lost()).toBeNull()
+  })
+
+  it("goes back again when the last time was long ago", async () => {
+    await wander()
+    await vi.advanceTimersByTimeAsync(PUT_BACK_MS)
+    await wander()
+    expect(show).toHaveBeenCalledTimes(2)
+    expect(lost()).toBeNull()
+  })
+
+  it("is said when it can't be put back", async () => {
+    show.mockRejectedValue(new Error("Couldn't move the window"))
+    await wander()
+    expect(lost()).toMatchObject({ screen: "live", why: "unconfirmed" })
+  })
+
+  it("is where it belongs on a display that mirrors its own", async () => {
+    windows["live-output"] = { ...PROJECTOR, name: "Recorder" }
+    await vi.advanceTimersByTimeAsync((WATCH_MS + AWAY_MS) * 2)
+    expect(show).not.toHaveBeenCalled()
+    expect(lost()).toBeNull()
+  })
+})
 
 describe("screen watch", () => {
   it("doesn't look for displays while no screen is open", async () => {

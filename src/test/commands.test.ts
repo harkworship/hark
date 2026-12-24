@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import ts from "typescript"
 import { expect, it } from "vitest"
 import { callsOf, checker, namesGiven, without, type Call } from "./page-source"
@@ -16,6 +17,9 @@ const invokes = callsOf("invoke")
 const listens = callsOf("listen")
   .flatMap((call) => namesGiven(call, 0))
   .filter(({ text }) => !text.startsWith("`remote:${"))
+
+/** Tauri's own window commands, which its package asks for only for the page's own window. */
+const tauriWindow = readFileSync("node_modules/@tauri-apps/api/window.js", "utf8")
 
 const BASE: Record<string, ts.TypeFlags> = {
   String: ts.TypeFlags.StringLike,
@@ -107,6 +111,9 @@ function wrongHeaders(options: ts.Expression | undefined, file: string): string[
 
 /** What is wrong with calling `name` with these arguments. */
 function wrongCall(name: string, args: ts.Type | null, options?: ts.Expression): string[] {
+  if (name.startsWith("plugin:window|")) {
+    return tauriWindow.includes(`invoke('${name}'`) ? [] : ["Tauri has no such window command"]
+  }
   const arrival = onArrival.get(name)
   if (arrival) return args ? wrongRead(args, arrival) : []
   const command = commands.get(name)

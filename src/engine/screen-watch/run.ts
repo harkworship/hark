@@ -23,6 +23,8 @@ export interface Run {
   stopped: boolean
   /** Set while the watch changes an index itself, so it doesn't move twice. */
   quiet: boolean
+  /** When each screen's window was last put back on its display. */
+  putBack: Record<Screen, number>
   /** The most displays seen at once with each own name, in this run. */
   twinsSeen: Map<string, number>
   /** How many displays the last look found. A change means names to learn. */
@@ -40,6 +42,7 @@ export function newRun(): Run {
     blind: false,
     stopped: false,
     quiet: false,
+    putBack: { live: -Infinity, stage: -Infinity },
     twinsSeen: new Map(),
     count: -1,
   }
