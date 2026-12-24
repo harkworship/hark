@@ -25,6 +25,8 @@ import {
 } from "@/lib/screens"
 import { notify } from "./notify"
 import { displayLabel } from "@/lib/display-labels"
+import { collectThemeImageUrls } from "@/lib/theme-images"
+import type { BroadcastTheme } from "@/types/broadcast"
 import { on } from "./tauri"
 
 /**
@@ -255,6 +257,7 @@ function sayFallback(screen: Screen, placed: Placement | null) {
 
 /** The parts of a live payload from the backend that say what it shows. */
 interface Frame {
+  theme?: BroadcastTheme
   backgroundKey?: string
   foregroundKey?: string | null
   verse?: { reference?: string } | null
@@ -286,6 +289,9 @@ export function frameKeys(background: string | undefined, foreground: string | n
  * One it refused doesn't, though Program here changed.
  */
 let held = { keys: frameKeys(undefined, null), kept: true }
+
+/** The pictures of the theme that last drew a verse, and of the one said not to show. */
+const themePictures = { drawn: "", missing: "" }
 
 export function heldFrame(): Readonly<typeof held> {
   return held
@@ -402,6 +408,7 @@ function sayTrouble({ screen, what }: ScreenTrouble) {
     return
   }
   if (what === "theme") {
+    themePictures.missing = themePictures.drawn
     notify.error(`The theme's picture won't show on the ${live ? "room" : "stage"} screen`, {
       id: `theme-${screen}`,
       detail:
@@ -440,6 +447,11 @@ export function startOutputEvents(): () => void {
     const keys = frameKeys(p?.backgroundKey, p?.foregroundKey)
     // What wouldn't show has left the screens. Pausing it or seeking in it keeps its keys.
     if (keys !== held.keys) for (const id of ["media-live", "media-stage"]) notify.clear(id)
+    // Only a verse draws the theme. The next one in the same look still misses its picture.
+    if (p?.theme && p.verse && !p.slide && !p.media && !p.countdown) {
+      themePictures.drawn = collectThemeImageUrls(p.theme).join("\n")
+      if (themePictures.drawn !== themePictures.missing) notify.clear("theme-live")
+    }
     held = { keys, kept: held.kept && !changed }
     useOutputStore.setState({
       retainedOnAir: hasContent(p),

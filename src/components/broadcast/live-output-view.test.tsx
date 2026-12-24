@@ -739,6 +739,11 @@ describe("a screen window that can't get what it should show", () => {
     // The next verse in the same look is not news.
     await act(async () => push({ theme, verse, backgroundKey: "a", foregroundKey: "c" }))
     expect(troubles("theme")).toHaveLength(1)
+
+    // A verse in another look lets the main window's notice go, so it is news again after one.
+    await act(async () => push({ theme: base, verse, backgroundKey: "d", foregroundKey: "c" }))
+    await act(async () => push({ theme, verse, backgroundKey: "a", foregroundKey: "c" }))
+    expect(troubles("theme")).toHaveLength(2)
   })
 
   it.each(views)("asks for changes when the %s screen can't listen for them", async (_, view) => {

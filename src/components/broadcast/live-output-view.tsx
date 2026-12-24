@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { flushSync } from "react-dom"
 import { emit } from "@tauri-apps/api/event"
 import { renderVerse } from "@/lib/verse-renderer"
-import { brokenThemeImage, ensureThemeImages } from "@/lib/theme-images"
+import { brokenThemeImage, collectThemeImageUrls, ensureThemeImages } from "@/lib/theme-images"
 import { ensureThemeFonts } from "@/lib/theme-fonts"
 import type { BroadcastTheme, VerseRenderData, CountdownState } from "@/types/broadcast"
 import type { MediaItem, Slide } from "@/types"
@@ -157,13 +157,15 @@ export function LiveOutputView() {
   const redrawNdi = useCallback(() => ndi.run(() => drawNdi(payloadRef.current)), [drawNdi, ndi])
 
   /**
-   * Say so when a picture of the theme's own won't load, once per picture. It
-   * isn't in the page, so `mountScreen` can't see it fail. Every frame brings
-   * a theme, but only a verse draws it.
+   * Say so when a picture of the theme's own won't load, once until a verse
+   * airs without that picture. It isn't in the page, so `mountScreen` can't see
+   * it fail. Every frame brings a theme, but only a verse draws it.
    */
   const checkThemeImage = useCallback(() => {
     const p = payloadRef.current
     if (!p?.theme || !isVerseLive(p)) return
+    const told = brokenRef.current
+    if (told && !collectThemeImageUrls(p.theme).includes(told)) brokenRef.current = undefined
     const broken = brokenThemeImage(p.theme, imageCacheRef.current)
     // One being tried again isn't broken until that fails too, and was told already.
     if (!broken || broken === brokenRef.current) return

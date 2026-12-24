@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { NDI_FEED_OFF, useNdiFeeds } from "@/stores/ndi-store"
 import type { ScreenTrouble } from "@/lib/screens"
 import { useOutputStore } from "@/stores/output-store"
@@ -565,6 +566,29 @@ describe("a screen window that can't keep up", () => {
 
     frame("theme:grace")
     expect(said()).toEqual(["The theme's picture won't show on the room screen"])
+  })
+
+  it("stops saying a theme's picture won't show once a verse airs without it", () => {
+    const [base] = BUILTIN_THEMES
+    const look = (url: string) => ({
+      ...base,
+      background: { ...base.background, type: "image", image: { url } },
+    })
+    const air = (url: string, shown: object) =>
+      handlers.get("live-output-changed")!({ payload: { theme: look(url), ...shown } })
+    const john = { verse: { reference: "John 3:16" }, foregroundKey: "a" }
+    air("gone.jpg", john)
+    trouble("live", "theme")
+
+    // The next verse has the same picture, and a slide or clip draws no theme.
+    air("gone.jpg", { verse: { reference: "John 3:17" }, foregroundKey: "b" })
+    air("sea.jpg", { slide: {} })
+    air("sea.jpg", { media: { name: "Baptism" } })
+    air("sea.jpg", {})
+    expect(said()).toEqual(["The theme's picture won't show on the room screen"])
+
+    air("sea.jpg", john)
+    expect(said()).toEqual([])
   })
 
   it.each(["live", "stage"] as const)(
