@@ -39,7 +39,7 @@ pub fn claim(identifier: &str) -> Option<io::Result<File>> {
     let Some(folder) = dirs::data_local_dir() else {
         return Some(Err(io::Error::other("this computer names no data folder")));
     };
-    match claim_in(&folder.join(identifier), CLOSING) {
+    match claim_in(&folder.join(identifier), std::thread::sleep) {
         Ok(Claim::Ours(lock)) => Some(Ok(lock)),
         Err(e) => Some(Err(e)),
         Ok(Claim::Starting) => None,
@@ -53,10 +53,9 @@ pub fn claim(identifier: &str) -> Option<io::Result<File>> {
     }
 }
 
-fn claim_in(folder: &Path, wait: Duration) -> io::Result<Claim> {
+fn claim_in(folder: &Path, mut pause: impl FnMut(Duration)) -> io::Result<Claim> {
     std::fs::create_dir_all(folder)?;
     let lock = File::options().create(true).truncate(false).write(true).open(folder.join(LOCK))?;
-    let age = lock.metadata()?.modified()?.elapsed();
     let mut waited = Duration::ZERO;
     loop {
         match lock.try_lock() {
@@ -65,14 +64,16 @@ fn claim_in(folder: &Path, wait: Duration) -> io::Result<Claim> {
                 return Ok(Claim::Ours(lock));
             }
             Err(TryLockError::Error(e)) => return Err(e),
-            Err(TryLockError::WouldBlock) if waited < wait => {
-                std::thread::sleep(LOOK_AGAIN);
+            Err(TryLockError::WouldBlock) if waited < CLOSING => {
+                pause(LOOK_AGAIN);
                 waited += LOOK_AGAIN;
             }
             Err(TryLockError::WouldBlock) => break,
         }
     }
-    Ok(if age.is_ok_and(|age| age < STARTING) { Claim::Starting } else { Claim::Open })
+    // Looked at last: when the Hark that was closing let go, another start may have taken over.
+    let age = lock.metadata()?.modified()?.elapsed();
+    Ok(if age.is_ok_and(|age| age < STARTING + waited) { Claim::Starting } else { Claim::Open })
 }
 
 #[cfg(test)]
@@ -84,8 +85,12 @@ mod tests {
         lock.set_modified(SystemTime::now() - ago).unwrap();
     }
 
+    fn claim_at_once(folder: &Path) -> io::Result<Claim> {
+        claim_in(folder, |_| {})
+    }
+
     fn ours(folder: &Path) -> File {
-        match claim_in(folder, Duration::ZERO).unwrap() {
+        match claim_at_once(folder).unwrap() {
             Claim::Ours(lock) => lock,
             other => panic!("{other:?}"),
         }
@@ -95,15 +100,15 @@ mod tests {
     fn a_second_hark_is_told_the_first_is_open() {
         let folder = Folder::new();
         let first = ours(&folder);
-        started(&first, STARTING);
-        assert!(matches!(claim_in(&folder, Duration::ZERO), Ok(Claim::Open)));
+        started(&first, STARTING + CLOSING);
+        assert!(matches!(claim_at_once(&folder), Ok(Claim::Open)));
     }
 
     #[test]
     fn a_double_click_on_the_icon_is_one_start() {
         let folder = Folder::new();
         let _first = ours(&folder);
-        assert!(matches!(claim_in(&folder, Duration::ZERO), Ok(Claim::Starting)));
+        assert!(matches!(claim_at_once(&folder), Ok(Claim::Starting)));
     }
 
     #[test]
@@ -116,20 +121,26 @@ mod tests {
         drop(first);
         let again = ours(&folder);
         // It counts as starting from now, not from when the last one did.
-        assert!(matches!(claim_in(&folder, Duration::ZERO), Ok(Claim::Starting)));
+        assert!(matches!(claim_at_once(&folder), Ok(Claim::Starting)));
         drop(again);
     }
 
     #[test]
     fn a_start_waits_for_the_last_hark_to_finish_closing() {
         let folder = Folder::new();
-        let closing = ours(&folder);
-        started(&closing, STARTING);
-        std::thread::scope(|s| {
-            let next = s.spawn(|| claim_in(&folder, Duration::from_secs(20)));
-            drop(closing);
-            assert!(matches!(next.join().unwrap(), Ok(Claim::Ours(_))));
-        });
+        let mut closing = Some(ours(&folder));
+        let next = claim_in(&folder, |_| closing = None);
+        assert!(matches!(next, Ok(Claim::Ours(_))));
+    }
+
+    #[test]
+    fn a_double_click_while_the_last_hark_closes_is_one_start() {
+        let folder = Folder::new();
+        let lock = ours(&folder);
+        started(&lock, STARTING * 100);
+        // The first click got the lock while the second one waited.
+        let second = claim_in(&folder, |_| started(&lock, Duration::ZERO));
+        assert!(matches!(second, Ok(Claim::Starting)));
     }
 
     #[test]
@@ -144,6 +155,6 @@ mod tests {
         let folder = Folder::new();
         let file = folder.join("file");
         std::fs::write(&file, "").unwrap();
-        assert!(claim_in(&file, Duration::ZERO).is_err());
+        assert!(claim_at_once(&file).is_err());
     }
 }
