@@ -1406,6 +1406,19 @@ describe("Song theme studio looks drawer", () => {
     expect(lookTile("Paper").querySelector("[data-testid=look-check]")).not.toBeNull()
     expect(lookTile("Bold").querySelector("[data-testid=look-check]")).toBeNull()
   })
+
+  it("marks the theme all hymns use, not the one Scripture uses", async () => {
+    const mine = (id: string, name: string) => ({ ...BUILTIN_THEMES[1]!, id, name, builtin: false })
+    useBroadcastStore.setState({
+      themes: [...BUILTIN_THEMES, mine("own-1", "Sunday words"), mine("own-2", "Sunday hymns")],
+      scriptureThemeId: "own-1",
+      songThemeId: "own-2",
+    })
+    open()
+    await settle()
+    expect(lookTile("Sunday hymns").textContent).toContain("Default")
+    expect(lookTile("Sunday words").textContent).not.toContain("Default")
+  })
 })
 
 describe("Song theme studio thumbs", () => {

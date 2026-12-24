@@ -43,15 +43,19 @@ function LookTile({
   menu,
 }: {
   look: Look
-  /** The look in use, which has the tick. */
+  /** The look the open theme wears, which has the tick. */
   on: boolean
-  /** The look on the stage, which has the ring: the one being tried, or else the one in use. */
+  /** The look on the stage, which has the ring: the one being tried, or else the ticked one. */
   picked: boolean
   /** A menu button beside the name, for your own themes. */
   menu?: ReactNode
 }) {
   const verse = useThemeUi(tileVerse)
   const song = useThemeUi((s) => s.mode === "song")
+  // The theme all verses or all hymns use now, whichever one is open.
+  const isDefault = useBroadcastStore(
+    (s) => (song ? s.songThemeId : s.scriptureThemeId) === look.id,
+  )
   // A song look tile shows one hymn line big enough to read, and its chorus line.
   const theme = useMemo(() => (song ? lookTileTheme(look.source) : look.source), [song, look])
   const chorus = useMemo(
@@ -64,7 +68,7 @@ function LookTile({
     <button
       type="button"
       aria-pressed={picked}
-      aria-label={`${look.name}, ${look.feel}${on && !picked ? ", in use" : ""}`}
+      aria-label={`${look.name}, ${look.feel}${isDefault ? ", default" : ""}${on && !picked ? ", in use" : ""}`}
       onClick={() => {
         if (on && !themeUi.get().trial) return
         tryLook(look)
@@ -85,12 +89,22 @@ function LookTile({
         >
           <ThemeThumb theme={theme} verse={song ? TILE_ONE : verse} over={chorus} width={136} />
         </span>
+        {isDefault && (
+          <span
+            className={cn(
+              "absolute rounded-full bg-chalk px-2 py-0.5 text-2xs font-semibold text-ink",
+              song ? "-top-2 -left-2 shadow-[0_0_0_2px_var(--color-surface)]" : "top-1.5 left-1.5",
+            )}
+          >
+            Default
+          </span>
+        )}
         {on && (
           <span
             data-testid="look-check"
             className={cn(
               "absolute flex items-center justify-center rounded-full bg-chalk text-ink",
-              // In the Song designer the badge sits on the corner, clear of the words.
+              // In the Song designer both badges sit on the corners, clear of the words.
               song
                 ? "-top-2 -right-2 size-5 shadow-[0_0_0_2px_var(--color-surface)]"
                 : "top-1.5 right-1.5 size-6",

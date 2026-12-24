@@ -2636,6 +2636,26 @@ describe("Theme Studio", () => {
       expect(themeUi.get().past).toEqual([])
     })
 
+    it("marks the theme Scripture uses, whichever one is open or being tried", () => {
+      const marked = () =>
+        all("button", /, /)
+          .filter((b) => b.textContent?.includes("Default"))
+          .map((b) => b.getAttribute("aria-label")!.split(",")[0])
+      expect(marked()).toEqual(["Classic Dark"])
+      expect(nameOf(lookTile("Classic Dark"))).toContain(", default")
+
+      menu("Sunday night")
+      click(get("menuitem", "Open in the studio"))
+      click(lookTile("Parchment"))
+      expect(marked()).toEqual(["Classic Dark"])
+      click(get("button", "Go back"))
+
+      menu("Sunday night")
+      click(get("menuitem", "Use for Scripture"))
+      expect(marked()).toEqual(["Sunday night"])
+      expect(nameOf(lookTile("Classic Dark"))).not.toContain("default")
+    })
+
     it("asks first when there are unsaved changes", () => {
       click(get("button", "Text"))
       click(get("button", "Smaller"))
