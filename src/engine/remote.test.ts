@@ -1686,6 +1686,18 @@ describe("remote v2", () => {
     expect(snapshot().schedule!.items.map((r) => r.state)).toEqual(["on_screen", null])
   })
 
+  it("gives a hymn's row its number, and no other row one", () => {
+    const s0 = useScheduleStore.getState()
+    onTestFinished(() => useScheduleStore.setState(s0, true))
+    const song = (id: string, number: number | null) =>
+      ({ id, kind: "song", title: "Amazing Grace", number, sections: [] }) as unknown as ScheduleItem
+    useScheduleStore.setState({ items: [song("a", 108), song("b", null)] })
+    expect(snapshot().schedule!.items).toEqual([
+      { id: "a", kind: "hymn", title: "Amazing Grace", number: 108, state: null },
+      { id: "b", kind: "song", title: "Amazing Grace", state: null },
+    ])
+  })
+
   it("leaves text hidden in the Studio out of what a phone shows", () => {
     const text = (id: string, words: string, hidden?: boolean) => ({
       ...({ id, type: "text", text: words } as TextElement),

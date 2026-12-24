@@ -536,6 +536,31 @@ describe("phone page: commands", () => {
     expect(text()).toContain("Behind Blank")
   })
 
+  it("tells two hymns of one name apart by their numbers", async () => {
+    localStorage.setItem(
+      "hark-remote",
+      JSON.stringify({ key: "k3y", host: null, role: "operator" }),
+    )
+    const schedule = {
+      items: [
+        { id: "a", kind: "hymn", title: "Amazing Grace", state: null, number: 108 },
+        { id: "b", kind: "hymn", title: "Amazing Grace", state: null, number: 295 },
+        { id: "c", kind: "verse", title: "John 3:16", state: null },
+      ],
+      index: null,
+    }
+    await ready({ ...SNAP, role: "operator", schedule })
+    click('[data-a="sheet"]')
+    await flush()
+    const facts = () => [...document.querySelectorAll(".item small")].map((e) => e.textContent)
+    expect(facts()).toEqual(["Hymn 108", "Hymn 295", "Verse"])
+
+    click('[data-a="sheetx"]')
+    click('[data-a="find"]')
+    await flush()
+    expect(facts()).toEqual(["Hymn 108 · In today's schedule", "Hymn 295 · In today's schedule"])
+  })
+
   it("keeps the schedule's On screen tag off red once it loses touch with Hark", async () => {
     localStorage.setItem(
       "hark-remote",

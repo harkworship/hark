@@ -73,6 +73,9 @@ pub struct ScheduleRow {
     pub id: String,
     pub kind: Kind,
     pub title: String,
+    /// Only on a hymn: its number.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub number: Option<i64>,
     pub state: Option<RowState>,
 }
 
@@ -267,6 +270,7 @@ mod tests {
                     id: "a".into(),
                     kind: Kind::Song,
                     title: "Opening".into(),
+                    number: Some(108),
                     state: Some(RowState::OnScreen),
                 }],
                 index: Some(0),
@@ -392,6 +396,7 @@ mod tests {
         assert_eq!(wire["live"]["kind"], "verse");
         assert_eq!(wire["live"]["slide_index"], json!(null));
         assert_eq!(wire["schedule"]["items"][0]["state"], "on_screen");
+        assert_eq!(wire["schedule"]["items"][0]["number"], 108);
         assert_eq!(wire["schedule"]["index"], 0);
         assert_eq!(wire["policy"], json!({"preacher_heard": false, "preacher_blank": false}));
         assert_eq!(wire["heard"]["kind"], "hymn");

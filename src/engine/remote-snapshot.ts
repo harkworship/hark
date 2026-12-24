@@ -53,6 +53,8 @@ export interface RemoteRow {
   id: string
   kind: RemoteKind
   title: string
+  /** Only on a hymn. Two hymns of one name look the same without it. */
+  number?: number
   state: "on_screen" | "preview" | null
 }
 
@@ -388,6 +390,7 @@ export function snapshot(): RemoteSnapshot {
     id: item.id,
     kind: kindOf(item),
     title: trim(titleOf(item)),
+    ...(item.kind === "song" && item.number !== null && { number: item.number }),
     state: frame?.source?.startsWith(`${item.id}|`)
       ? "on_screen"
       : preview && s.cuedItem?.id === item.id

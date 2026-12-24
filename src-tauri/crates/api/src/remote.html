@@ -723,11 +723,13 @@ function operatorView(){
    '<button class="sched find" data-a="find" aria-haspopup="dialog">'+ic("search")+'Search</button></div>';
   return h+banner()+'<div class="scroll'+(S.ok?"":" grey")+'">'+b+'</div><div class="dock">'+(S.endSheet&&sermonOf()&&sermonOf().on?endSheet(sermonOf()):"")+foot+'</div>'+(S.sheet&&items.length?sheet(items,bl):"")+(S.full&&s.live?fullView(s):"");
 }
+/* What a schedule row is. A hymn's number tells two of one name apart. */
+function factOf(it){return it.number!=null?"Hymn "+it.number:it.kind.charAt(0).toUpperCase()+it.kind.slice(1)}
 function sheet(items,bl){
   var h='<div class="back" data-a="sheetx"></div><div class="sheet" role="dialog" aria-modal="true" aria-label="Service schedule"><div class="grab"></div><header><div><h2>Service schedule</h2><p>Tap an item to put it in Preview. Show sends it to the screen.'+(bl?" Items wait while the screen is blanked.":"")+'</p></div><button data-a="sheetx" aria-label="Close schedule">'+ic("down")+'</button></header><div class="list">';
   items.forEach(function(it){
     var tag=it.state==="on_screen"?(bl?'<span class="tag">Behind Blank</span>':'<span class="tag'+(S.ok&&!closed()?" air":"")+'">On screen</span>'):it.state==="preview"?'<span class="tag">In Preview</span>':"";
-    h+='<button class="item'+(it.state==="preview"?" prev":"")+'" data-a="cue" data-id="'+esc(it.id)+'"'+((bl||!S.ok)?" disabled":"")+'><span class="ic">'+ic(KIND[it.kind]||"list")+'</span><span class="t"><b>'+esc(it.title)+'</b><small>'+esc(it.kind)+'</small></span>'+tag+'</button>';
+    h+='<button class="item'+(it.state==="preview"?" prev":"")+'" data-a="cue" data-id="'+esc(it.id)+'"'+((bl||!S.ok)?" disabled":"")+'><span class="ic">'+ic(KIND[it.kind]||"list")+'</span><span class="t"><b>'+esc(it.title)+'</b><small>'+esc(factOf(it))+'</small></span>'+tag+'</button>';
   });
   return h+'</div></div>';
 }
@@ -798,7 +800,11 @@ function runFind(){
 function recents(){
   var out=[],seen={},want=F.tab==="songs"?{song:1,hymn:1}:{verse:1},sc=S.snap&&S.snap.schedule;
   F.tapped.forEach(function(t){if(want[t.kind]&&!seen[t.title]){seen[t.title]=1;out.push(t)}});
-  (sc&&sc.items||[]).forEach(function(x){if(want[x.kind]&&!seen[x.title]){seen[x.title]=1;out.push({act:"cue_item",id:x.id,kind:x.kind,title:x.title,detail:"In today's schedule"})}});
+  (sc&&sc.items||[]).forEach(function(x){
+    var no=x.number!=null?factOf(x)+" · ":"",key=no+x.title;
+    if(!want[x.kind]||seen[x.title]||seen[key])return;
+    seen[key]=1;out.push({act:"cue_item",id:x.id,kind:x.kind,title:x.title,detail:no+"In today's schedule"});
+  });
   return out.slice(0,6);
 }
 function inPreview(e){
