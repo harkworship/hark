@@ -580,8 +580,11 @@
     user-select: none;
   }
   /* One focus look everywhere: an ink gap, then a chalk ring, so it shows on
-     the grey canvas and on black cards. Controls draw it as shadow-focus. */
-  :focus-visible {
+     the grey canvas and on black cards. Controls take this outline off and
+     draw both as shadow-focus. A bare field in a bar of its own takes it off
+     and draws nothing, so the ink gap goes with it, or it would sit there as a
+     dark box. `:where` keeps this as weak as it was. */
+  :focus-visible:where(:not(.outline-none)) {
     outline: 2px solid var(--color-focus);
     outline-offset: 2px;
     box-shadow: 0 0 0 2px var(--color-ink);
