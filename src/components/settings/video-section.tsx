@@ -14,6 +14,8 @@ import { Loader } from "@/components/ui/loader"
 
 const RATES = ndiRates("frames per second")
 
+const LOCKED = "feed-locked"
+
 /** The main picture as an NDI source. The feed itself starts and stops in Screens. */
 export function VideoSection() {
   const feed = useNdiStore((s) => s.audience)
@@ -119,6 +121,7 @@ export function VideoSection() {
               value={feed.resolution}
               options={NDI_SIZES}
               disabled={locked}
+              describedBy={locked ? LOCKED : undefined}
               onChange={(resolution) => setOutput("audience", { resolution })}
             />
           </Field>
@@ -128,6 +131,7 @@ export function VideoSection() {
               value={feed.frameRate}
               options={RATES}
               disabled={locked}
+              describedBy={locked ? LOCKED : undefined}
               onChange={(frameRate) => setOutput("audience", { frameRate })}
             />
           </Field>
@@ -137,6 +141,7 @@ export function VideoSection() {
               value={feed.alphaMode}
               options={NDI_BACKGROUNDS}
               disabled={locked}
+              describedBy={locked ? LOCKED : undefined}
               onChange={(alphaMode) => setOutput("audience", { alphaMode })}
             />
           </Field>
@@ -146,7 +151,7 @@ export function VideoSection() {
         </p>
         {unknown ? (
           <div className="flex items-center gap-4">
-            <p className="text-compact text-text-2">
+            <p id={LOCKED} className="text-compact text-text-2">
               These settings stay locked until Hark knows the feed is off. Read it again, or stop
               it.
             </p>
@@ -173,7 +178,7 @@ export function VideoSection() {
           </div>
         ) : stuck || retrying === "stop" ? (
           <div className="flex items-center gap-4">
-            <p className="text-compact text-text-2">
+            <p id={LOCKED} className="text-compact text-text-2">
               {retrying
                 ? "These settings stay locked until the feed has stopped."
                 : "These settings lock while the feed is on. The feed is still running, so stop it again."}
@@ -191,7 +196,7 @@ export function VideoSection() {
           </div>
         ) : (
           locked && (
-            <p className="text-compact text-text-2">
+            <p id={LOCKED} className="text-compact text-text-2">
               {stopping
                 ? "These settings stay locked until the feed has stopped."
                 : "These settings lock while the feed is switched on in Screens. To change them, switch it off there."}

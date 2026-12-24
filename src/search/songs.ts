@@ -14,29 +14,27 @@ const BROWSE_LIMIT = 2000
 const HYMNALS_FAILED = "hymnals-failed"
 
 /**
- * Load the available hymnals and fix up the current selection. If the
- * selected slug no longer exists or is turned off, and isn't "All", fall back
- * to "sda" when it's on, else the first hymnal still on, else null (All). Says
- * whether they loaded.
+ * Load the available hymnals and fix up the selection, or `choose` one that
+ * is new to the list. If that slug doesn't exist or is turned off, and isn't
+ * "All", fall back to "sda" when it's on, else the first hymnal still on,
+ * else null (All). Says whether they loaded.
  */
-async function loadHymnals(): Promise<boolean> {
+async function loadHymnals(choose?: string): Promise<boolean> {
   try {
     const hymnals = await invoke<HymnalInfo[]>("list_hymnals")
     const { selectedHymnal, setHymnals, setSelectedHymnal } = useSongStore.getState()
     setHymnals(hymnals)
     notify.clear(HYMNALS_FAILED)
-    if (selectedHymnal !== null) {
-      // Hidden language versions fold into their family primary. A slug that
-      // vanished or is off falls back to sda, then the first on, then All.
+    const wanted = choose ?? selectedHymnal
+    if (wanted !== null) {
+      // Hidden language versions fold into their family primary, the only one
+      // of them the chooser lists.
       const off = useSettingsStore.getState().hymnalsOff
-      const shown = visibleHymnals(hymnals, off)
-      const resolved = primaryOfFamily(hymnals, selectedHymnal, off)
-      if (resolved !== selectedHymnal) {
-        setSelectedHymnal(resolved)
-      } else if (!shown.some((h) => h.slug === selectedHymnal)) {
-        const fallback = shown.some((h) => h.slug === "sda") ? "sda" : (shown[0]?.slug ?? null)
-        setSelectedHymnal(fallback)
-      }
+      const shown = visibleHymnals(hymnals, off).map((h) => h.slug)
+      const slug = [primaryOfFamily(hymnals, wanted, off), "sda", shown[0]].find(
+        (s) => s !== undefined && shown.includes(s),
+      )
+      setSelectedHymnal(slug ?? null)
     }
     return true
   } catch (e) {
@@ -132,6 +130,15 @@ export function sayOneLanguage(song: Song) {
 
 /** The newest song asked for. An earlier one that arrives late is dropped. */
 let opening = 0
+
+/** Show `song` in the Songs tab now. A song still on its way won't open over it. */
+export function showSong(song: Song | null) {
+  opening++
+  useSongStore.getState().setSelectedSong(song)
+}
+
+/** Go back to the list of songs. */
+export const closeSong = () => showSong(null)
 
 /**
  * Open a song with its sections for presentation. `setSelectedSong` clears

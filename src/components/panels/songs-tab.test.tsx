@@ -3,7 +3,10 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-const found = vi.hoisted(() => ({ rows: [] as unknown[] }))
+const found = vi.hoisted(() => ({
+  rows: [] as unknown[],
+  song: Promise.resolve<unknown>(null),
+}))
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string) => {
@@ -20,6 +23,7 @@ vi.mock("@tauri-apps/api/core", () => ({
       ])
     if (cmd === "search_songs") return Promise.resolve(found.rows)
     if (cmd === "list_songs") return Promise.resolve([])
+    if (cmd === "get_song") return found.song
     return Promise.resolve(null)
   },
 }))
@@ -33,7 +37,7 @@ import { type } from "@/components/panels/builder/test-helpers"
 import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
 import { startSongs } from "@/engine/songs"
-import { songActions } from "@/search/songs"
+import { openSong, songActions } from "@/search/songs"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { songDesignOf } from "@/lib/song-style"
 import { useBroadcastStore } from "@/stores/broadcast-store"
@@ -292,6 +296,31 @@ describe("songs tab", () => {
       expect(document.activeElement).toBe(field)
     } finally {
       found.rows = []
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    ["types", () => type(document.querySelector("input")!, "grace")],
+    [
+      "goes back to the songs",
+      () => document.querySelector<HTMLElement>('[aria-label="Back to the songs"]')!.click(),
+    ],
+  ])("keeps a song that comes late closed once the operator %s", async (_, leave) => {
+    vi.useFakeTimers()
+    let arrive!: (song: Song) => void
+    found.song = new Promise<unknown>((r) => (arrive = r))
+    try {
+      await act(async () => root.render(<SongsTab />))
+      const late = openSong("twi", TWI.id)
+      act(leave)
+      await act(async () => {
+        arrive(TWI)
+        await late
+      })
+      expect(useSongStore.getState().selectedSong).toBeNull()
+    } finally {
+      found.song = Promise.resolve(null)
       vi.useRealTimers()
     }
   })

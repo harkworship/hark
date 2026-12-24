@@ -169,7 +169,7 @@ function Alone({ title, detail }: { title: string; detail: string }) {
             aria-hidden
             className="size-2 shrink-0 rounded-full bg-text-dim piece-narrow:mt-[7px] [@container_piece_(max-width:160px)]:hidden"
           />
-          <h3 className="min-w-0 flex-1 truncate font-display text-xl leading-[1.1] font-medium text-text piece-narrow:whitespace-normal piece-tiny:line-clamp-2 [@container_piece_(max-width:160px)]:text-base">
+          <h3 className="-mb-0.5 min-w-0 flex-1 truncate pb-0.5 font-display text-xl leading-[1.1] font-medium text-text piece-narrow:whitespace-normal piece-tiny:line-clamp-2 [@container_piece_(max-width:160px)]:text-base">
             {title}
           </h3>
           <SlidesMore />

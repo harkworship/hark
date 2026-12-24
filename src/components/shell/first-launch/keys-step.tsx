@@ -11,6 +11,7 @@ import {
 } from "@/lib/practice"
 import { useBindings } from "@/lib/hotkeys-live"
 import { matchAction, formatBinding, type ActionId } from "@/lib/hotkeys"
+import { isTab } from "@/lib/keys"
 import { Button } from "@/components/ui/button"
 import { setup } from "@/engine/first-launch"
 import { cn } from "@/lib/utils"
@@ -58,7 +59,7 @@ export function KeysStep() {
   // first, on the way down, and keeps them from anything else.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Tab" || e.key === "Escape" || controlKeeps(e)) return
+      if (isTab(e) || e.key === "Escape" || controlKeeps(e)) return
       const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
       const key: PracticeKey | null =
         plain && (e.key === " " || e.key === "Enter") ? "take" : matchAction(bindings, e)

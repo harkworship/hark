@@ -860,25 +860,30 @@ describe("Bible picker", () => {
     expect(island.get().notice?.title).toBe("John 3:16–999 isn't in KJV")
   })
 
-  it("drops a slow Enter once the picker closes, even if it opens again", async () => {
+  it.each([
+    ["Enter", 21, {}],
+    ["Ctrl+Enter", 22, { ctrlKey: true }],
+  ])("drops a slow %s once the picker closes, even if it opens again", async (_, slow, keys) => {
     const verseCue = vi.spyOn(scheduleActions, "cueVerse").mockImplementation(() => {})
     const passageCue = vi.spyOn(scheduleActions, "cuePassage").mockImplementation(() => {})
     let release!: () => void
     const gate = new Promise<void>((r) => (release = r))
     invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
-      if (cmd === "get_chapter" && args.bookNumber === 2 && args.chapter === 21) await gate
+      if (cmd === "get_chapter" && args.bookNumber === 2 && args.chapter === slow) await gate
       return answer(cmd, args)
     })
     await open("Exodus 20:3")
-    await type("Exodus 21:3")
-    // Enter waits for Exodus 21. Esc closes the picker, and it opens again elsewhere.
-    await press("Enter")
+    await type(`Exodus ${slow}:3`)
+    // The key waits for the chapter. Esc closes the picker, and it opens again elsewhere.
+    await press("Enter", keys)
     await act(async () => search.close())
     await open("John 3:16")
     release()
     await settle()
     expect(verseCue).not.toHaveBeenCalled()
     expect(passageCue).not.toHaveBeenCalled()
+    expect(useScheduleStore.getState().items).toEqual([])
+    expect(island.get().notice).toBeNull()
     expect(search.get()).toMatchObject({ open: "picker", reference: "John 3:16" })
   })
 

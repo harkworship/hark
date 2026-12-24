@@ -332,6 +332,6 @@ describe("empty library", () => {
     expect(button("Build")).toBeTruthy()
     const tiles = [...host.querySelectorAll("button")].map((b) => b.textContent ?? "")
     expect(tiles.some((t) => t.startsWith("Start blank"))).toBe(true)
-    expect(tiles.some((t) => t.startsWith("Import PowerPoint"))).toBe(true)
+    expect(tiles.some((t) => t.startsWith("Import a deck"))).toBe(true)
   })
 })

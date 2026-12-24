@@ -35,6 +35,11 @@ describe("canvasCommand", () => {
     expect(canvasCommand({ key: "Escape" })).toEqual({ kind: "escape" })
     expect(canvasCommand({ key: "Enter" })).toEqual({ kind: "edit" })
     expect(canvasCommand({ key: "Tab", shiftKey: true })).toEqual({ kind: "cycle", back: true })
+    // Shift+Tab as WebKitGTK names it.
+    expect(canvasCommand({ key: "Unidentified", code: "Tab", shiftKey: true })).toEqual({
+      kind: "cycle",
+      back: true,
+    })
     expect(canvasCommand({ key: "q" })).toBeNull()
   })
 

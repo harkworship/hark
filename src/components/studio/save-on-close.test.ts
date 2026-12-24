@@ -541,7 +541,8 @@ describe("saveOnClose", () => {
       await vi.advanceTimersByTimeAsync(200)
       expect(askMock).toHaveBeenCalledTimes(1)
       expect(askMock).toHaveBeenCalledWith(
-        expect.stringContaining("still writing"),
+        // The write covers the schedule and settings too, so it can't name the deck.
+        expect.stringContaining("still writing your latest changes to disk"),
         expect.objectContaining({
           title: "Quit without saving?",
           okLabel: "Quit without saving",

@@ -380,7 +380,8 @@ export const search = {
       return
     }
     const mine = views
-    // A failed read of the book names is tried once more before the picker opens, so it does not open with no place.
+    // A failed read of the book names is tried once more before the picker
+    // opens, so it does not open with no place.
     void booksOf(id)
       .then((books) => (booksFailed(id) ? retryBooks(id) : books))
       .then((books) => {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useBibleStore } from "@/stores/bible-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
@@ -76,6 +76,19 @@ beforeEach(() => {
   })
 })
 
+/** Stops the engine the test started. */
+let stop = () => {}
+function start() {
+  const end = startRemote()
+  stop = () => {
+    stop = () => {}
+    end()
+  }
+}
+// A test that fails must not leave its listeners to the next one. This runs
+// before a test's own onTestFinished, which puts the stores back.
+afterEach(() => stop())
+
 /**
  * Phone control on, with a server that starts and an address, since status is
  * only built while the phone server runs. `other` answers every other command.
@@ -122,7 +135,7 @@ const plainDeck = (id: string, slides: string[]): Presentation => ({
 
 describe("remote status", () => {
   it("reports a countdown as on air and sends null once the verse is cleared", async () => {
-    const stop = startRemote()
+    start()
     await phonesOn()
 
     useBroadcastStore.setState({
@@ -142,13 +155,12 @@ describe("remote status", () => {
     useBroadcastStore.setState({ programCountdown: null })
     await flush()
     expect(lastStatus()).toMatchObject({ on_air: false, live_verse: null })
-    stop()
   })
 
   it("tells phones when the main screen closes and opens again", async () => {
     useOutputStore.setState({ outputOpen: true })
     onTestFinished(() => useOutputStore.setState({ outputOpen: false }))
-    const stop = startRemote()
+    start()
     await phonesOn()
     await flush()
     expect(lastStatus()).toMatchObject({ screen_closed: false })
@@ -160,13 +172,12 @@ describe("remote status", () => {
     useOutputStore.setState({ outputOpen: true })
     await flush()
     expect(lastStatus()).toMatchObject({ screen_closed: false })
-    stop()
   })
 
   it("sends one status at a time and skips to the newest", async () => {
     useBroadcastStore.setState({ program: null, programCountdown: null })
     let release: () => void = () => {}
-    const stop = startRemote()
+    start()
     await phonesOn((cmd) =>
       cmd === "update_remote_status"
         ? new Promise<void>((r) => (release = r))
@@ -186,12 +197,11 @@ describe("remote status", () => {
     await flush()
     expect(sent()).toHaveLength(2)
     expect(lastStatus()).toMatchObject({ live_verse: "John 3:18" })
-    stop()
   })
 
   it("sends a live video's time when it starts and when it jumps, not on every tick", async () => {
     const clip = { id: "v1", kind: "video", name: "Choir anthem", paused: false } as MediaItem
-    const stop = startRemote()
+    start()
     await phonesOn()
     onTestFinished(() => {
       setProgress({ currentTime: 0, duration: 0 })
@@ -228,18 +238,16 @@ describe("remote status", () => {
     useBroadcastStore.setState({ programMedia: { ...clip, paused: true } })
     await flush()
     expect(video()).toMatchObject({ playing: false })
-    stop()
   })
 
   it("builds no status while the phone server is off, and sends one when it starts", async () => {
-    const stop = startRemote()
+    start()
     await flush()
     useBroadcastStore.setState({ program: { reference: "John 3:16", segments: [] } })
     await flush()
     expect(mockInvoke.mock.calls.some(([cmd]) => cmd === "update_remote_status")).toBe(false)
     await phonesOn()
     expect(lastStatus()).toMatchObject({ live_verse: "John 3:16" })
-    stop()
   })
 })
 
@@ -276,7 +284,7 @@ describe("remote control switches", () => {
 
   it("starts only the phone server and shows its address when the phone switch goes on", async () => {
     answer()
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ remoteControl: true })
     await flush()
 
@@ -294,12 +302,11 @@ describe("remote control switches", () => {
     await flush()
     expect(calls()).toContain("stop_http")
     expect(servers()).toMatchObject({ running: false, httpPort: null, phoneUrl: null })
-    stop()
   })
 
   it("starts the control pad server only from its own switch, and leaves the phone key alone", async () => {
     answer()
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ remoteControl: true })
     await flush()
     const before = order().length
@@ -314,37 +321,33 @@ describe("remote control switches", () => {
     await flush()
     expect(order().slice(before)).toEqual(["stop_osc", "start_osc", "stop_osc"])
     expect(servers()).toMatchObject({ running: true, oscPort: null })
-    stop()
   })
 
   it("gives control pads the address with the phone server off", async () => {
     answer({ get_remote_address: () => ({ ip: address.ip, phoneUrl: null, qrSvg: null }) })
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ oscControl: true })
     await flush()
     expect(calls()).not.toContain("start_http")
     expect(servers()).toMatchObject({ running: false, oscPort: 8000, ip: address.ip })
-    stop()
   })
 
   it("starts with the servers off and stops any left from before a reload", async () => {
     answer()
-    const stop = startRemote()
+    start()
     await flush()
     expect(calls()).toEqual(expect.arrayContaining(["stop_http", "stop_osc"]))
     expect(calls()).not.toContain("start_http")
     expect(calls()).not.toContain("start_osc")
     expect(servers()).toEqual(SERVERS_OFF)
-    stop()
   })
 
   it("reports the ports the backend chose when the usual ones are taken", async () => {
     answer({ start_http: () => started(51234), start_osc: () => started(51235) })
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ remoteControl: true, oscControl: true })
     await flush()
     expect(servers()).toMatchObject({ running: true, httpPort: 51234, oscPort: 51235 })
-    stop()
   })
 
   it("turns the phone switch back off and keeps the error when the server can't start", async () => {
@@ -353,7 +356,7 @@ describe("remote control switches", () => {
         throw "port 8080 is in use"
       },
     })
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ remoteControl: true })
     await flush()
 
@@ -366,7 +369,6 @@ describe("remote control switches", () => {
     await flush()
     expect(settings().remoteControl).toBe(true)
     expect(servers()).toMatchObject({ running: true, error: null })
-    stop()
   })
 
   it("stops the phone server and turns its switch off when the address cannot be read", async () => {
@@ -375,7 +377,7 @@ describe("remote control switches", () => {
         throw "no address"
       },
     })
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ remoteControl: true })
     await flush()
 
@@ -387,7 +389,6 @@ describe("remote control switches", () => {
       error: "no address",
       finding: false,
     })
-    stop()
   })
 
   it("turns the control pad switch back off and keeps the error when it can't start", async () => {
@@ -396,7 +397,7 @@ describe("remote control switches", () => {
         throw "port 8000 is in use"
       },
     })
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ remoteControl: true, oscControl: true })
     await flush()
 
@@ -409,12 +410,11 @@ describe("remote control switches", () => {
     // The phone server is not touched.
     expect(settings().remoteControl).toBe(true)
     expect(servers()).toMatchObject({ running: true, error: null })
-    stop()
   })
 
   it("stops the servers when the engine stops while they are still starting", async () => {
     answer()
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ remoteControl: true, oscControl: true })
     stop()
     await flush()
@@ -434,7 +434,7 @@ describe("remote control switches", () => {
 
   it("reads the address again when Settings opens Remote control", async () => {
     answer()
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ remoteControl: true })
     await flush()
     const reads = () => calls().filter((c) => c === "get_remote_address").length
@@ -447,12 +447,11 @@ describe("remote control switches", () => {
     useSettingsDialogStore.setState({ isOpen: true, activeSection: "remote" })
     await flush()
     expect(reads()).toBe(2)
-    stop()
   })
 
   it("stops the phone server at once when Remote goes off while the address is read again", async () => {
     answer()
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ remoteControl: true })
     await flush()
     expect(servers().running).toBe(true)
@@ -473,12 +472,11 @@ describe("remote control switches", () => {
     lookup(address)
     await flush()
     expect(servers()).toMatchObject({ running: false, phoneUrl: null, qrSvg: null })
-    stop()
   })
 
   it("stops the phone server at once when phone control goes off while the pad server looks up the address", async () => {
     answer()
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ remoteControl: true })
     await flush()
 
@@ -499,13 +497,12 @@ describe("remote control switches", () => {
     lookup(address)
     await flush()
     expect(servers()).toMatchObject({ running: false, phoneUrl: null, qrSvg: null, ip: address.ip })
-    stop()
   })
 
   it("stops the phone server at once when phone control goes off while its own address is looked up", async () => {
     let lookup: (a: typeof address) => void = () => {}
     answer({ get_remote_address: () => new Promise((r) => (lookup = r)) })
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ remoteControl: true })
     await flush()
     expect(calls()).toContain("get_remote_address")
@@ -517,7 +514,6 @@ describe("remote control switches", () => {
     lookup(address)
     await flush()
     expect(servers()).toMatchObject({ running: false, phoneUrl: null, qrSvg: null })
-    stop()
   })
 
   it("keeps phone control on when an address lookup from a replaced start fails late", async () => {
@@ -527,7 +523,7 @@ describe("remote control switches", () => {
       get_remote_address: () =>
         ++lookups === 1 ? new Promise((_, reject) => (fail = reject)) : address,
     })
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ remoteControl: true })
     await flush()
     useSettingsStore.setState({ remoteControl: false })
@@ -542,7 +538,6 @@ describe("remote control switches", () => {
     expect(settings().remoteControl).toBe(true)
     expect(servers()).toMatchObject({ running: true, phoneUrl: address.phoneUrl })
     expect(servers().error ?? null).toBeNull()
-    stop()
   })
 
   /**
@@ -576,7 +571,7 @@ describe("remote control switches", () => {
     ["the pad lookup lands first", [0, 1]],
   ])("keeps the phone link when control pads go on just before phones and %s", async (_, order) => {
     const lookups = heldLookups()
-    const stop = startRemote()
+    start()
     await flush()
     // Pads first, then phones before the pad server has started.
     useSettingsStore.setState({ oscControl: true })
@@ -598,12 +593,11 @@ describe("remote control switches", () => {
       qrSvg: "<svg>key1</svg>",
       oscPort: 8000,
     })
-    stop()
   })
 
   it("takes the phone link from a fresh lookup only while the phone server it read still runs", async () => {
     const lookups = heldLookups()
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ remoteControl: true, oscControl: true })
     await flush()
     lookups.splice(0).forEach((reply) => reply())
@@ -642,12 +636,11 @@ describe("remote control switches", () => {
     lookups.shift()!()
     await flush()
     expect(servers().phoneUrl).toBe("http://192.168.1.20:8080/#key=key2")
-    stop()
   })
 
   it("keeps the phone link when a fresh lookup sent before the phone server started lands last", async () => {
     const lookups = heldLookups()
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ oscControl: true })
     await flush()
     lookups.shift()!()
@@ -670,12 +663,11 @@ describe("remote control switches", () => {
       qrSvg: "<svg>key1</svg>",
       ip: address.ip,
     })
-    stop()
   })
 
   it("says it is finding the phone address until the lookup replies", async () => {
     const lookups = heldLookups()
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ remoteControl: true })
     await flush()
     expect(servers()).toMatchObject({ running: true, busy: false, finding: true })
@@ -688,7 +680,6 @@ describe("remote control switches", () => {
     useSettingsStore.setState({ remoteControl: false })
     await flush()
     expect(servers().finding).toBe(false)
-    stop()
   })
 
   /**
@@ -713,7 +704,7 @@ describe("remote control switches", () => {
 
   it("keeps the newest phone address when two lookups of one run land out of order", async () => {
     const lookups = numberedLookups()
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ remoteControl: true })
     await flush()
     // The start's lookup, then a second one when Settings opens Remote control.
@@ -734,12 +725,11 @@ describe("remote control switches", () => {
       phoneUrl: "http://10.0.0.5:8080/#key=k",
       qrSvg: "<svg>10.0.0.5</svg>",
     })
-    stop()
   })
 
   it("keeps the newest pad address when an older lookup lands last", async () => {
     const lookups = numberedLookups()
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ oscControl: true })
     await flush()
     useSettingsDialogStore.setState({ isOpen: true, activeSection: "remote" })
@@ -753,7 +743,6 @@ describe("remote control switches", () => {
     await flush()
 
     expect(servers()).toMatchObject({ oscPort: 8000, oscFinding: false, ip: "10.0.0.5" })
-    stop()
   })
 
   it("keeps phone control on when the start's lookup fails after a newer one found the link", async () => {
@@ -763,7 +752,7 @@ describe("remote control switches", () => {
       get_remote_address: () =>
         ++lookups === 1 ? new Promise((_, reject) => (fail = reject)) : address,
     })
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ remoteControl: true })
     await flush()
     useSettingsDialogStore.setState({ isOpen: true, activeSection: "remote" })
@@ -776,7 +765,6 @@ describe("remote control switches", () => {
     expect(settings().remoteControl).toBe(true)
     expect(servers()).toMatchObject({ running: true, finding: false, error: null })
     expect(servers().phoneUrl).toBe(address.phoneUrl)
-    stop()
   })
 
   it.each(["online", "focus"])(
@@ -784,7 +772,7 @@ describe("remote control switches", () => {
     async (event) => {
       let reply = { ip: null as string | null, phoneUrl: null as string | null, qrSvg: null }
       answer({ get_remote_address: () => reply })
-      const stop = startRemote()
+      start()
       useSettingsStore.setState({ remoteControl: true, oscControl: true })
       await flush()
       expect(servers()).toMatchObject({ running: true, ip: null, phoneUrl: null })
@@ -806,14 +794,13 @@ describe("remote control switches", () => {
 
   it("does not read the address on the window's events while no server runs", async () => {
     answer()
-    const stop = startRemote()
+    start()
     await flush()
     mockInvoke.mockClear()
     window.dispatchEvent(new Event("online"))
     window.dispatchEvent(new Event("focus"))
     await flush()
     expect(calls()).not.toContain("get_remote_address")
-    stop()
   })
 
   it("keeps control pads on with no address when their lookup fails", async () => {
@@ -822,7 +809,7 @@ describe("remote control switches", () => {
         throw "no address"
       },
     })
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ oscControl: true })
     await flush()
 
@@ -833,7 +820,6 @@ describe("remote control switches", () => {
       oscError: null,
       ip: null,
     })
-    stop()
   })
 
   /** The backend emits a remote command, tagged with the server run it came through. */
@@ -842,7 +828,7 @@ describe("remote control switches", () => {
 
   it("keeps a remote confidence between 0.80 and 1 and ignores one that is not finite", async () => {
     answer()
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ remoteControl: true, confidenceThreshold: 0.9 })
     await flush()
     const send = (raw: string) => command("confidence", raw, "http", runs)
@@ -853,12 +839,11 @@ describe("remote control switches", () => {
     expect(useSettingsStore.getState().confidenceThreshold).toBe(0.8)
     send('{"value":0.95}')
     expect(useSettingsStore.getState().confidenceThreshold).toBe(0.95)
-    stop()
   })
 
   it("says why a theme or a confidence it can't use changed nothing", async () => {
     answer()
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ remoteControl: true, confidenceThreshold: 0.9 })
     await flush()
     const theme = useBroadcastStore.getState().scriptureThemeId
@@ -870,7 +855,6 @@ describe("remote control switches", () => {
     ])
     expect(useBroadcastStore.getState().scriptureThemeId).toBe(theme)
     expect(useSettingsStore.getState().confidenceThreshold).toBe(0.9)
-    stop()
   })
 
   it("ignores a Show the phone sent before its switch went off", async () => {
@@ -878,7 +862,7 @@ describe("remote control switches", () => {
     useScheduleStore.setState({ cuedItem: null })
     useBroadcastStore.setState({ program: null, preview: { reference: "John 3:16", segments: [] } })
     useRemoteStore.getState().clear()
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ remoteControl: true })
     await flush()
     const phone = runs
@@ -901,7 +885,6 @@ describe("remote control switches", () => {
     // The phone server running now does.
     command("show", "{}", "http", runs)
     expect(useBroadcastStore.getState().program).toMatchObject({ reference: "John 3:16" })
-    stop()
   })
 
   it("leaves the switch on when a start that a later On replaced fails", async () => {
@@ -913,7 +896,7 @@ describe("remote control switches", () => {
           ? new Promise((_, reject) => (failFirst = reject))
           : Promise.resolve(started(8080)),
     })
-    const stop = startRemote()
+    start()
     // On, Off, On while the first start is still out.
     useSettingsStore.setState({ remoteControl: true })
     useSettingsStore.setState({ remoteControl: false })
@@ -926,7 +909,6 @@ describe("remote control switches", () => {
     expect(starts).toBe(2)
     expect(settings().remoteControl).toBe(true)
     expect(servers()).toMatchObject({ running: true, busy: false, error: null, httpPort: 8080 })
-    stop()
   })
 
   it("leaves the control pad switch on when a start that a later On replaced fails", async () => {
@@ -937,7 +919,7 @@ describe("remote control switches", () => {
         return started(8000)
       },
     })
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ oscControl: true })
     useSettingsStore.setState({ oscControl: false })
     useSettingsStore.setState({ oscControl: true })
@@ -947,7 +929,6 @@ describe("remote control switches", () => {
     expect(starts).toBe(2)
     expect(settings().oscControl).toBe(true)
     expect(servers()).toMatchObject({ oscBusy: false, oscError: null, oscPort: 8000 })
-    stop()
   })
 
   describe("when a stop fails", () => {
@@ -986,7 +967,7 @@ describe("remote control switches", () => {
       rust.osc = true
       rust.reachable = false
       island.clearNotice("remote-stop-failed")
-      const stop = startRemote()
+      start()
       await flush()
       await flush()
       const notice = stopNotice()
@@ -1017,9 +998,8 @@ describe("remote control switches", () => {
       rust.reachable = false
       island.clearNotice("remote-stop-failed")
       vi.useFakeTimers()
-      let stop = () => {}
       try {
-        stop = startRemote()
+        start()
         await vi.advanceTimersByTimeAsync(0)
         await vi.advanceTimersByTimeAsync(0)
         expect(stopNotice()?.title).toBe("Hark couldn't stop remote control")
@@ -1042,7 +1022,7 @@ describe("remote control switches", () => {
         rust[t] = true
         rust.stuck = t
         island.clearNotice("remote-stop-failed")
-        const stop = startRemote()
+        start()
         await flush()
         await flush()
         expect(stopNotice()).toMatchObject({
@@ -1064,7 +1044,7 @@ describe("remote control switches", () => {
       rust.osc = true
       rust.reachable = false
       island.clearNotice("remote-stop-failed")
-      const stop = startRemote()
+      start()
       await flush()
       await flush()
       expect(stopNotice()).not.toBeNull()
@@ -1083,7 +1063,7 @@ describe("remote control switches", () => {
 
     it("leaves the island alone when a pad stop asked for from Settings fails", async () => {
       const rust = backend()
-      const stop = startRemote()
+      start()
       useSettingsStore.setState({ oscControl: true })
       await flush()
       island.clearNotice("remote-stop-failed")
@@ -1098,7 +1078,7 @@ describe("remote control switches", () => {
 
     it("leaves the island alone when a stop asked for from Settings fails", async () => {
       const rust = backend()
-      const stop = startRemote()
+      start()
       useSettingsStore.setState({ remoteControl: true })
       await flush()
       island.clearNotice("remote-stop-failed")
@@ -1113,7 +1093,7 @@ describe("remote control switches", () => {
 
     it("treats a phone server that was not running as stopped", async () => {
       backend()
-      const stop = startRemote()
+      start()
       await flush()
       expect(servers()).toEqual(SERVERS_OFF)
       stop()
@@ -1122,7 +1102,7 @@ describe("remote control switches", () => {
 
     it("says the phone server may still run, and stops it on the retry", async () => {
       const rust = backend()
-      const stop = startRemote()
+      start()
       useSettingsStore.setState({ remoteControl: true })
       await flush()
       expect(rust.http).toBe(true)
@@ -1155,7 +1135,7 @@ describe("remote control switches", () => {
     it("does not start the phone server over one a failed stop may have left running", async () => {
       const rust = backend()
       rust.reachable = false
-      const stop = startRemote()
+      start()
       await flush()
       expect(servers().stopError).toBe("IPC bridge closed")
 
@@ -1191,7 +1171,7 @@ describe("remote control switches", () => {
           return new Promise<void>((_, reject) => (finish = () => reject("IPC bridge closed")))
         },
       })
-      const stop = startRemote()
+      start()
       // Later tests share the start and stop queue, so it drains even if this fails.
       onTestFinished(async () => {
         finish()
@@ -1219,7 +1199,7 @@ describe("remote control switches", () => {
 
     it("says the control pad server may still run, and stops it on the retry", async () => {
       const rust = backend()
-      const stop = startRemote()
+      start()
       useSettingsStore.setState({ oscControl: true })
       await flush()
       expect(rust.osc).toBe(true)
@@ -1259,7 +1239,7 @@ describe("remote control switches", () => {
 
   it("runs a quick off and on in order", async () => {
     answer()
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ remoteControl: true })
     useSettingsStore.setState({ remoteControl: false })
     useSettingsStore.setState({ remoteControl: true })
@@ -1280,7 +1260,6 @@ describe("remote control switches", () => {
       "start_http",
     ])
     expect(servers().running).toBe(true)
-    stop()
   })
 })
 
@@ -1307,7 +1286,7 @@ describe("remote v2", () => {
       if (cmd === "new_remote_code") return Promise.resolve(undefined)
       return Promise.resolve(undefined)
     })
-    const stop = startRemote()
+    start()
     useSettingsStore.setState({ remoteControl: true })
     await flush()
     await flush()
@@ -1315,7 +1294,7 @@ describe("remote v2", () => {
       handlers.get(`remote:${name}`)!({
         payload: { transport: "http", generation, source, data },
       })
-    return { stop, send }
+    return { send }
   }
 
   beforeEach(() => {
@@ -1338,7 +1317,7 @@ describe("remote v2", () => {
   })
 
   it("blanks, brings back and toggles, and logs who sent each command", async () => {
-    const { stop, send } = await running()
+    const { send } = await running()
     useBroadcastStore.setState({ program: verse("John 3:16") })
     await flush()
 
@@ -1356,11 +1335,10 @@ describe("remote v2", () => {
     expect(useBroadcastStore.getState().program?.reference).toBe("John 3:16")
     send("blank")
     expect(useBroadcastStore.getState().program).toBeNull()
-    stop()
   })
 
   it("refuses a phone's late unblank once the booth changed the screen behind Blank", async () => {
-    const { stop, send } = await running()
+    const { send } = await running()
     const b0 = useBroadcastStore.getState()
     onTestFinished(() => useBroadcastStore.setState(b0, true))
     useBroadcastStore.setState({ program: verse("John 3:16") })
@@ -1389,11 +1367,10 @@ describe("remote v2", () => {
     send("blank", JSON.stringify({ value: false, screen_rev: rev() }), "operator")
     expect(lastLog()).toMatchObject({ outcome: "done" })
     expect(useBroadcastStore.getState().program?.reference).toBe("Psalm 23:1")
-    stop()
   })
 
   it("refuses Next, Show and Preview while blanked, and Show with nothing in Preview", async () => {
-    const { stop, send } = await running()
+    const { send } = await running()
     send("show", "{}", "operator")
     expect(lastLog()).toMatchObject({
       source: "operator",
@@ -1424,7 +1401,6 @@ describe("remote v2", () => {
     expect(calls("get_song")).toHaveLength(0)
     expect(calls("get_chapter")).toHaveLength(0)
     expect(useBroadcastStore.getState().program).toBeNull()
-    stop()
   })
 
   /** Answer what a cue loads, on top of what `running` already answers. */
@@ -1445,7 +1421,7 @@ describe("remote v2", () => {
   }
 
   it("puts a song from Search in Preview and never on the screen", async () => {
-    const { stop, send } = await running()
+    const { send } = await running()
     loads({ get_song: HYMN, list_hymnals: [] })
     send("cue_song", '{"id":"sda:108"}', "operator")
     await flush()
@@ -1455,11 +1431,10 @@ describe("remote v2", () => {
     expect(useBroadcastStore.getState().program).toBeNull()
     // Search marks this hymn by its id, not every hymn titled Amazing Grace.
     expect(snapshot().preview).toMatchObject({ kind: "hymn", song_id: "sda:108" })
-    stop()
   })
 
   it("puts a verse and a run of verses from Search in Preview", async () => {
-    const { stop, send } = await running()
+    const { send } = await running()
     const at = (verse: number) => ({
       id: verse,
       translation_id: 1,
@@ -1479,11 +1454,10 @@ describe("remote v2", () => {
     await flush()
     expect(useBroadcastStore.getState().preview?.reference).toMatch(/^John 7:16–18\b/)
     expect(useBroadcastStore.getState().program).toBeNull()
-    stop()
   })
 
   it("refuses an id that is not a song or a verse and says so when one can't be opened", async () => {
-    const { stop, send } = await running()
+    const { send } = await running()
     send("cue_song", '{"id":"nonsense"}')
     expect(lastLog()).toMatchObject({ outcome: "refused", reason: "Not a song Hark knows" })
     send("cue_song", "{}")
@@ -1503,11 +1477,10 @@ describe("remote v2", () => {
     await flush()
     expect(JSON.stringify(island.get())).toContain("Couldn't open that verse")
     expect(useBroadcastStore.getState().preview).toBeNull()
-    stop()
   })
 
   it("leaves Preview alone when Blank goes on while a song is still loading", async () => {
-    const { stop, send } = await running()
+    const { send } = await running()
     let release: (song: unknown) => void = () => {}
     loads({ list_hymnals: [] })
     const base = mockInvoke.getMockImplementation()!
@@ -1521,11 +1494,10 @@ describe("remote v2", () => {
     release(HYMN)
     await flush()
     expect(useBroadcastStore.getState().preview).toBeNull()
-    stop()
   })
 
   it("tells the phone that sent a command what came of it", async () => {
-    const { stop, send } = await running()
+    const { send } = await running()
     useBroadcastStore.setState({ program: null, preview: verse("John 3:17") })
     await flush()
     // Hark keeps the last few for the whole run, so other tests' are in there too.
@@ -1544,11 +1516,10 @@ describe("remote v2", () => {
       { req: "a2", why: null },
       { req: "a1", why: "Preview changed. Check it and press Show again." },
     ])
-    stop()
   })
 
   it("keeps the outcomes of a burst of taps so none reads as unanswered", async () => {
-    const { stop, send } = await running()
+    const { send } = await running()
     for (let i = 1; i <= 8; i++)
       send("blank", JSON.stringify({ value: true, req: `t${i}` }), "operator")
     await flush()
@@ -1556,11 +1527,10 @@ describe("remote v2", () => {
       (o) => o.req,
     )
     for (let i = 1; i <= 8; i++) expect(reqs).toContain(`t${i}`)
-    stop()
   })
 
   it("tells the phone when Show or a schedule row put nothing up", async () => {
-    const { stop, send } = await running()
+    const { send } = await running()
     useBroadcastStore.setState({ program: null, preview: verse("John 3:17") })
     await flush()
     const rev = (lastStatus() as unknown as { preview_rev: number }).preview_rev
@@ -1582,11 +1552,10 @@ describe("remote v2", () => {
     send("cue_item", JSON.stringify({ id: row, req: "c1" }), "operator")
     await flush()
     expect(outcomes()[0]).toEqual({ req: "c1", why: "That item has nothing to show" })
-    stop()
   })
 
   it("drops a Search pick when Preview changed while it loaded", async () => {
-    const { stop, send } = await running()
+    const { send } = await running()
     let release: (song: unknown) => void = () => {}
     loads({ list_hymnals: [] })
     const base = mockInvoke.getMockImplementation()!
@@ -1605,7 +1574,6 @@ describe("remote v2", () => {
       req: "b1",
       why: "Preview changed while that loaded. Pick it again if you still want it.",
     })
-    stop()
   })
 
   it("puts the newest Search pick in Preview, whichever loads first", async () => {
@@ -1614,7 +1582,7 @@ describe("remote v2", () => {
       useBroadcastStore.setState(b0, true)
       useScheduleStore.setState(s0, true)
     })
-    const { stop, send } = await running()
+    const { send } = await running()
     const release = new Map<number, (song: unknown) => void>()
     loads({ list_hymnals: [] })
     const base = mockInvoke.getMockImplementation()!
@@ -1641,7 +1609,7 @@ describe("remote v2", () => {
   })
 
   it("names the next verse once its chapter loads, not the last slide", async () => {
-    const { stop } = await running()
+    await running()
     const [b0, s0] = [useBroadcastStore.getState(), useScheduleStore.getState()]
     const { translations } = useBibleStore.getState()
     useBibleStore.setState({ translations: [{ id: 1, abbreviation: "KJV" } as Translation] })
@@ -1677,7 +1645,6 @@ describe("remote v2", () => {
     await flush()
     await flush()
     expect(lastStatus()).toMatchObject({ next: { title: "John 7:17", text: "verse 17" } })
-    stop()
   })
 
   it("offers as Up next only what the phone's Next reaches", () => {
@@ -1723,7 +1690,7 @@ describe("remote v2", () => {
   })
 
   it("only shows what the phone saw: a stale or missing preview revision is refused", async () => {
-    const { stop, send } = await running()
+    const { send } = await running()
     useBroadcastStore.setState({ program: null, preview: verse("John 3:17") })
     await flush()
     const first = (lastStatus() as unknown as { preview_rev: number }).preview_rev
@@ -1755,11 +1722,10 @@ describe("remote v2", () => {
     useBroadcastStore.setState({ program: null, preview: verse("John 3:19") })
     send("show", "{}", "pad")
     expect(useBroadcastStore.getState().program?.reference).toBe("John 3:19")
-    stop()
   })
 
   it("shows the code the backend announced last, whatever order replies come back in", async () => {
-    const { stop } = await running()
+    await running()
     const base = mockInvoke.getMockImplementation()!
     const pending: Array<{ resolve: (v: unknown) => void; reject: (e: unknown) => void }> = []
     mockInvoke.mockImplementation((cmd: string, ...rest: unknown[]) =>
@@ -1805,11 +1771,10 @@ describe("remote v2", () => {
       codes: { operator: null },
       codeHold: { operator: "guessing" },
     })
-    stop()
   })
 
   it("makes a new code when Disconnect all lands while a refresh is out", async () => {
-    const { stop } = await running()
+    await running()
     const base = mockInvoke.getMockImplementation()!
     const pending: Array<(v: unknown) => void> = []
     mockInvoke.mockImplementation((cmd: string, ...rest: unknown[]) =>
@@ -1837,26 +1802,23 @@ describe("remote v2", () => {
     expect(useRemoteStore.getState().codes.preacher?.code).toBe("222222")
     expect(pending).toHaveLength(2)
     useSettingsDialogStore.setState({ isOpen: false })
-    stop()
   })
 
   it("refuses a cue for an item that is not in the schedule", async () => {
-    const { stop, send } = await running()
+    const { send } = await running()
     send("cue_item", '{"id":"nope"}')
     expect(lastLog()).toMatchObject({ outcome: "refused", reason: "Not in the schedule" })
-    stop()
   })
 
   it("logs a pad's command as a pad and a script's as a script", async () => {
-    const { stop } = await running()
+    await running()
     const generation = runs
     handlers.get("remote:hide")!({ payload: { transport: "http", generation, data: "{}" } })
     expect(lastLog()).toMatchObject({ source: "api", outcome: "done" })
-    stop()
   })
 
   it("sends the contract snapshot in snake_case and trims long text", async () => {
-    const { stop } = await running()
+    await running()
     useBroadcastStore.setState({
       program: { reference: "Psalm 119", segments: [{ text: "a".repeat(400), verseNumber: 1 }] },
       preview: verse("John 3:17"),
@@ -1887,20 +1849,18 @@ describe("remote v2", () => {
       expect(s).toHaveProperty(key)
     }
     expect(s).not.toHaveProperty("onAir")
-    stop()
   })
 
   it("says a held preview cannot be shown while blanked", async () => {
-    const { stop, send } = await running()
+    const { send } = await running()
     useBroadcastStore.setState({ program: verse("John 3:16"), preview: verse("John 3:17") })
     send("blank", '{"value":true}')
     await flush()
     expect(lastStatus()).toMatchObject({ blanked: true, can_show: false })
-    stop()
   })
 
   it("pushes the preacher rules and does not push twice for the same status", async () => {
-    const { stop } = await running()
+    await running()
     await flush()
     const before = calls("update_remote_status").length
     useSettingsStore.setState({ preacherCanBlank: true })
@@ -1914,11 +1874,10 @@ describe("remote v2", () => {
     useBroadcastStore.setState({ previewKind: useBroadcastStore.getState().previewKind })
     await flush()
     expect(calls("update_remote_status")).toHaveLength(before + 1)
-    stop()
   })
 
   it("matches a heard card by its id and refuses a stale one", async () => {
-    const { stop, send } = await running()
+    const { send } = await running()
     const preview = vi.fn()
     const show = vi.fn()
     act_hear({
@@ -1948,14 +1907,13 @@ describe("remote v2", () => {
     asks("show_heard", id)
     expect(lastLog()).toMatchObject({ outcome: "refused" })
     expect(show).not.toHaveBeenCalled()
-    stop()
   })
 
   it("refuses a phone's Show for words the heard card no longer says", async () => {
     // Only the clock is faked, so the card's settle time can pass at once.
     vi.useFakeTimers({ toFake: ["Date"] })
     onTestFinished(() => void vi.useRealTimers())
-    const { stop, send } = await running()
+    const { send } = await running()
     const show = vi.fn()
     const card = { key: "Romans 8:28", seq: 1, kind: "verse" as const, title: "Romans 8:28" }
     act_hear({ ...card, tag: "KJV", text: "All things work together", preview: vi.fn(), show })
@@ -1972,11 +1930,10 @@ describe("remote v2", () => {
 
     send("show_heard", JSON.stringify({ id: currentHeardId() }))
     expect(lastLog()).toMatchObject({ outcome: "done" })
-    stop()
   })
 
   it("keeps a code only while Remote settings is open, and asks for one when it opens", async () => {
-    const { stop } = await running()
+    await running()
     expect(calls("new_remote_code")).toHaveLength(0)
 
     useSettingsDialogStore.setState({ isOpen: true, activeSection: "remote" })
@@ -1996,11 +1953,10 @@ describe("remote v2", () => {
     useRemoteStore.setState({ codes: { preacher: null, operator: null } })
     await flush()
     expect(calls("new_remote_code")).toHaveLength(1)
-    stop()
   })
 
   it("keeps a code for the role Settings shows, and starts on Preacher each time it opens", async () => {
-    const { stop } = await running()
+    await running()
     useSettingsDialogStore.setState({ isOpen: true, activeSection: "remote" })
     await flush()
     expect(useRemoteStore.getState().role).toBe("preacher")
@@ -2020,20 +1976,18 @@ describe("remote v2", () => {
     await flush()
     expect(useRemoteStore.getState().role).toBe("preacher")
     useSettingsDialogStore.setState({ isOpen: false })
-    stop()
   })
 
   it("makes only the chosen role's code for New code and keeps the other's hold", async () => {
-    const { stop } = await running()
+    await running()
     useRemoteStore.setState({ codeHold: { preacher: "guessing", operator: null } })
     await newRemoteCode("operator")
     expect(calls("new_remote_code")).toEqual([["new_remote_code", { role: "operator" }]])
     expect(useRemoteStore.getState().codeHold).toEqual({ preacher: "guessing", operator: null })
-    stop()
   })
 
   it("keeps each role's phone link from the address", async () => {
-    const { stop } = await running()
+    await running()
     const base = mockInvoke.getMockImplementation()!
     mockInvoke.mockImplementation((cmd: string, ...rest: unknown[]) =>
       cmd === "get_remote_address"
@@ -2056,11 +2010,10 @@ describe("remote v2", () => {
       phoneUrl: "http://192.168.1.20:8080/#key=op&role=operator",
       preacher: { phoneUrl: "http://192.168.1.20:8080/#key=pr&role=preacher" },
     })
-    stop()
   })
 
   it("keeps clients, code and relay from the backend's events", async () => {
-    const { stop } = await running()
+    await running()
     handlers.get("remote:clients")!({ payload: { preacher: 1, operator: 2 } })
     expect(useRemoteStore.getState().clients).toEqual({ preacher: 1, operator: 2 })
     handlers.get("remote:code")!({
@@ -2087,11 +2040,10 @@ describe("remote v2", () => {
     })
     handlers.get("remote:paired")!({ payload: { source: "relay", role: "operator" } })
     expect(island.get().notice?.title).toBe("An Operator phone connected.")
-    stop()
   })
 
   it("starts the relay with its switch and stops it with the switch or the phone server", async () => {
-    const { stop } = await running()
+    await running()
     expect(calls("start_relay")).toHaveLength(0)
 
     useSettingsStore.setState({ remoteRelay: true })
@@ -2110,11 +2062,10 @@ describe("remote v2", () => {
     // The relay goes off with the phone server.
     expect(useSettingsStore.getState().remoteRelay).toBe(false)
     expect(calls("stop_relay").length).toBeGreaterThanOrEqual(2)
-    stop()
   })
 
   it("turns the relay switch off and says why when it will not start", async () => {
-    const { stop } = await running()
+    await running()
     mockInvoke.mockImplementation((cmd: string) =>
       cmd === "start_relay" ? Promise.reject("No route to the relay") : Promise.resolve(undefined),
     )
@@ -2126,11 +2077,10 @@ describe("remote v2", () => {
       state: "failed",
       error: "No route to the relay",
     })
-    stop()
   })
 
   it("runs a quick relay off and on in order, so the new start is not undone", async () => {
-    const { stop } = await running()
+    await running()
     useSettingsStore.setState({ remoteRelay: true })
     await flush()
     let stopped: () => void = () => {}
@@ -2152,22 +2102,20 @@ describe("remote v2", () => {
       .filter((c) => c === "start_relay" || c === "stop_relay")
     expect(order).toEqual(["start_relay", "stop_relay", "start_relay"])
     expect(useRemoteStore.getState().relay.state).toBe("connecting")
-    stop()
   })
 
   it("ignores a relay notice from a run a newer one replaced", async () => {
-    const { stop } = await running()
+    await running()
     const relay = (payload: object) => handlers.get("remote:relay")!({ payload })
     relay({ state: "connected", url: "https://remote-hark.jtechinnovations.tech/#a", run: 7 })
     relay({ state: "off", run: 6 })
     expect(useRemoteStore.getState().relay.state).toBe("connected")
     relay({ state: "off", run: 7 })
     expect(useRemoteStore.getState().relay.state).toBe("off")
-    stop()
   })
 
   it("keeps a code retired for guessing retired until New code, and says so", async () => {
-    const { stop } = await running()
+    await running()
     useSettingsDialogStore.setState({ isOpen: true, activeSection: "remote" })
     await flush()
     const kept = { code: "654321", expiresAt: Date.now() + 120_000 }
@@ -2202,11 +2150,10 @@ describe("remote v2", () => {
       codeHold: { preacher: null, operator: null },
     })
     useSettingsDialogStore.setState({ isOpen: false })
-    stop()
   })
 
   it("says so when Hark can't make a code, instead of waiting forever", async () => {
-    const { stop } = await running()
+    await running()
     const base = mockInvoke.getMockImplementation()!
     mockInvoke.mockImplementation((cmd: string, ...rest: unknown[]) =>
       cmd === "new_remote_code" ? Promise.reject("busy") : base(cmd, ...rest),
@@ -2223,13 +2170,12 @@ describe("remote v2", () => {
     await flush()
     expect(calls("new_remote_code")).toHaveLength(asked)
     useSettingsDialogStore.setState({ isOpen: false })
-    stop()
   })
 
   it("starts with the relay off even if it was left on", async () => {
     useSettingsStore.setState({ remoteControl: false, remoteRelay: true })
     mockInvoke.mockResolvedValue(undefined)
-    const stop = startRemote()
+    start()
     expect(useSettingsStore.getState().remoteRelay).toBe(false)
     stop()
     await flush()
@@ -2250,7 +2196,7 @@ describe("remote v2", () => {
 
     it("starts Sermon from a phone, and does nothing when it is already on", async () => {
       const press = toggle()
-      const { stop, send } = await running()
+      const { send } = await running()
       send("sermon_start", '{"req":"a"}')
       expect(press).toHaveBeenCalledTimes(1)
       expect(lastLog()).toMatchObject({ command: "sermon_start", outcome: "done" })
@@ -2258,23 +2204,21 @@ describe("remote v2", () => {
       send("sermon_start", '{"req":"b"}')
       expect(press).toHaveBeenCalledTimes(1)
       expect(lastLog()).toMatchObject({ outcome: "done" })
-      stop()
     })
 
     it("ends Sermon from a phone as the island button does, and does nothing when it is off", async () => {
       const press = toggle()
-      const { stop, send } = await running()
+      const { send } = await running()
       send("sermon_end")
       expect(press).not.toHaveBeenCalled()
       on(true)
       send("sermon_end")
       expect(press).toHaveBeenCalledTimes(1)
-      stop()
     })
 
     it("resumes inside the ten minutes and refuses outside them", async () => {
       const press = toggle()
-      const { stop, send } = await running()
+      const { send } = await running()
       send("sermon_resume")
       expect(press).not.toHaveBeenCalled()
       expect(lastLog()).toMatchObject({
@@ -2285,12 +2229,11 @@ describe("remote v2", () => {
       send("sermon_resume")
       expect(press).toHaveBeenCalledTimes(1)
       expect(lastLog()).toMatchObject({ outcome: "done" })
-      stop()
     })
 
     it("sends the sermon block in the status, and again only when it changes", async () => {
       toggle()
-      const { stop } = await running()
+      await running()
       const sent = () => calls("update_remote_status").length
       const block = () =>
         (lastStatus() as unknown as { sermon: { on: boolean; after_end: string } }).sermon
@@ -2304,23 +2247,21 @@ describe("remote v2", () => {
       const after = sent()
       await flush()
       expect(sent()).toBe(after)
-      stop()
     })
   })
 
   it("disconnects every phone, says so, and reads the address again", async () => {
-    const { stop } = await running()
+    await running()
     const reads = calls("get_remote_address").length
     await disconnectAllPhones()
     expect(calls("remote_disconnect_all")).toHaveLength(1)
     expect(island.get().notice?.title === "Phones disconnected").toBe(true)
     expect(calls("get_remote_address").length).toBeGreaterThan(reads)
-    stop()
   })
 
   it("tells the phone when a command breaks, rather than leave it waiting", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {})
-    const { stop, send } = await running()
+    const { send } = await running()
     vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {
       throw new Error("no such slide")
     })
@@ -2333,7 +2274,6 @@ describe("remote v2", () => {
     await flush()
     expect(JSON.stringify(lastStatus())).toContain("Hark couldn't do that")
     vi.restoreAllMocks()
-    stop()
   })
 })
 

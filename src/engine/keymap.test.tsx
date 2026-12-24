@@ -86,6 +86,27 @@ describe("operator keys", () => {
     expect(take).not.toHaveBeenCalled()
   })
 
+  it("lets a button Shift+Tab moved to have Space and Enter where WebKitGTK does not name the key", () => {
+    const back = { key: "Unidentified", code: "Tab", shiftKey: true }
+    const b = button()
+    press(document.body, back)
+    b.focus()
+    b.dispatchEvent(new KeyboardEvent("keyup", { ...back, bubbles: true }))
+    press(b, { code: "Space", key: " " })
+    press(b, { code: "Enter", key: "Enter" })
+    expect(take).not.toHaveBeenCalled()
+
+    // One that moved nothing is over with its keyup, so focus put somewhere
+    // later is not its doing.
+    b.blur()
+    press(document.body, back)
+    document.body.dispatchEvent(new KeyboardEvent("keyup", { ...back, bubbles: true }))
+    const other = button()
+    other.focus()
+    press(other, { code: "Enter", key: "Enter" })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
   it("takes on Space after a click left focus on a button, until Tab moves it there", () => {
     const b = button()
     b.dispatchEvent(new Event("pointerdown", { bubbles: true }))

@@ -1,7 +1,7 @@
 /**
  * One way out for the Studio's Done and for closing Hark's main window. Both
- * write the latest deck and the schedule to disk first and ask before leaving work that did
- * not reach the disk.
+ * write the latest deck and the schedule to disk first, and ask before leaving
+ * work that did not reach the disk.
  *
  * Only this file may listen for the main window's close. Tauri destroys the
  * window after each handler that did not stop its own event, so a second
@@ -96,7 +96,7 @@ export const SAVE_STALL_MS = 5000
 async function askQuitWhileSaving(): Promise<boolean> {
   try {
     return await ask(
-      "Hark is still writing your latest deck changes to disk. If you quit now, they may be lost.",
+      "Hark is still writing your latest changes to disk. If you quit now, they may be lost.",
       {
         title: "Quit without saving?",
         kind: "warning",

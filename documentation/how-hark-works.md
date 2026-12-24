@@ -168,7 +168,7 @@ Three windows open over the live screen. Each ends with something going to Previ
 
 - **The finder** (Ctrl+K). Works like Spotlight on a Mac, with one field and chips for All, Songs, Bible, Media and Slides. Ctrl+K opens it on Songs, and pressing it again moves between Songs and All. The Search piece opens it on All. Bible also finds a verse by what it says ("the one about the lost sheep"), and All looks for the words as typed. Enter sends the row to Preview and Ctrl+Enter adds it to the schedule. Tab opens a song to tick the verses to send.
 - **The Bible picker** (Ctrl+J). Type a reference, or pick the book, then the chapter, then the verse. All 66 books show at once in a 7-column grid under Old Testament and New Testament. Shift picks a range of verses. The translation is chosen here too.
-- **The library** (Ctrl+L). Slides has the presentations, with Start blank, Import PowerPoint and Export, and opens one in the slide designer. Songs has a hymnal at a time, Manage hymnals, and each song's verses. Media has images and videos in a grid or list. Files dropped on Slides or Media are imported.
+- **The library** (Ctrl+L). Slides has the presentations, with Start blank, Import a deck (.pptx or .harkpres) and Export, and opens one in the slide designer. Songs has a hymnal at a time, Manage hymnals, and each song's verses. Media has images and videos in a grid or list. Files dropped on Slides or Media are imported.
 
 A video is trimmed, looped and fitted once it's in Preview, with the controls in Slides.
 

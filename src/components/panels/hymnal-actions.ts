@@ -34,8 +34,7 @@ async function afterImport(result: ImportResult) {
   forgetSongs()
   // Select the new hymnal and browse it with an empty query so the song
   // list shows it right away.
-  await songActions.loadHymnals()
-  useSongStore.getState().setSelectedHymnal(result.slug)
+  await songActions.loadHymnals(result.slug)
   await songActions.search("")
 }
 

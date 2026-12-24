@@ -9,6 +9,7 @@ import { useSongStore } from "@/stores/song-store"
 import type { HymnalInfo, Song, SongSummary } from "@/types"
 import { addSong, sendSong } from "./actions"
 import { GRACE } from "./fixtures"
+import { openSong } from "./songs"
 
 const HIT = {
   id: GRACE.id,
@@ -99,10 +100,23 @@ describe("a hymn that has another language", () => {
     expect(island.get().notice).toMatchObject({ tone: "success", title: "Added to the schedule" })
   })
 
-  it("says nothing when the operator has moved on", async () => {
+  it("does nothing and says nothing when the operator has moved on", async () => {
     sibling = "database is locked"
     expect(await sendSong(HIT, undefined, () => false)).toBe(false)
+    await addSong(HIT, false, () => false)
+    expect(useScheduleStore.getState().items).toEqual([])
+    expect(useSongStore.getState().selectedSong).toBeNull()
     expect(island.get().notice).toBeNull()
+  })
+
+  it("keeps the song sent in the Songs tab when one opened there before it comes late", async () => {
+    let arrive!: (song: Song) => void
+    mockInvoke.mockReturnValueOnce(new Promise<Song>((r) => (arrive = r)))
+    const late = openSong("twi", TWI.id)
+    expect(await sendSong(HIT)).toBe(true)
+    arrive(TWI)
+    await late
+    expect(useSongStore.getState().selectedSong).toEqual(GRACE)
   })
 
   it("has none in the library, which is not a fault", async () => {

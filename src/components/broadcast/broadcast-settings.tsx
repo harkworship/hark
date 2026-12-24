@@ -273,7 +273,10 @@ function ScreenPane({
     >
       <div className="flex items-center gap-4">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <h3 id="screens-pane-title" className="truncate font-display text-[28px] leading-none">
+          <h3
+            id="screens-pane-title"
+            className="-mb-1 truncate pb-1 font-display text-[28px] leading-none"
+          >
             {SCREEN_NAMES[selected]}
           </h3>
           <p className="text-compact text-text-2">{BLURB[selected]}</p>

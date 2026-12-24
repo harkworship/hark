@@ -219,6 +219,9 @@ describe("the tour", () => {
     expect(document.activeElement?.textContent).toBe("Skip tour")
     key("Tab", { shiftKey: true })
     expect(document.activeElement?.textContent).toBe("Next")
+    // WebKitGTK does not name the key of Shift+Tab.
+    key("Unidentified", { code: "Tab", shiftKey: true })
+    expect(document.activeElement?.textContent).toBe("Back")
     // Focus wandering out is brought back.
     act(() => desk.querySelector<HTMLElement>('[data-tour="settings"]')!.focus())
     expect(card()!.contains(document.activeElement)).toBe(true)

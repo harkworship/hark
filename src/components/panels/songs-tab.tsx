@@ -19,7 +19,7 @@ import type { HymnalInfo, Song, SongSummary } from "@/types"
 import type { ScheduleSlide } from "@/types/schedule"
 import { visibleHymnals } from "@/lib/hymnal-visibility"
 import { sayAdded, songIn } from "@/search/actions"
-import { openSong, presentSlide, songActions } from "@/search/songs"
+import { closeSong, openSong, presentSlide, songActions } from "@/search/songs"
 import { useReachesRoom } from "@/stores/reaches-room"
 import { useSongStore } from "@/stores/song-store"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -106,7 +106,7 @@ function HymnalSearch({
   const onQueryChange = (value: string) => {
     setQuery(value)
     // Typing asks for the list, so an open song gives way to it.
-    useSongStore.getState().setSelectedSong(null)
+    closeSong()
     songActions.searchTyped(value)
   }
 
@@ -149,7 +149,7 @@ function HymnalSelect({ query }: { query: string }) {
         useSongStore.getState().setSelectedHymnal(next)
         // A new scope closes any open song and searches now. That drops a
         // typed search still waiting, so it can't race this one.
-        useSongStore.getState().setSelectedSong(null)
+        closeSong()
         void songActions.search(query)
       }}
     >
@@ -241,7 +241,7 @@ function OpenSong({ song }: { song: Song }) {
           size="icon-xs"
           aria-label="Back to the songs"
           className="relative after:absolute after:-inset-1.5"
-          onClick={() => useSongStore.getState().setSelectedSong(null)}
+          onClick={closeSong}
         >
           <ArrowLeftIcon className="size-3.5" />
         </Button>

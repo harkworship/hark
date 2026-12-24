@@ -190,6 +190,29 @@ describe("opening a song", () => {
     expect(mockError).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ["another hymn", song(2)],
+    ["the same number in another hymnal", { ...song(1), hymnalSlug: "nch" }],
+  ])("drops a late other language once %s is open", async (_, next) => {
+    useSongStore.setState({
+      hymnals: [{ slug: "sda", name: "SDA Hymnal", family: "sda" } as HymnalInfo],
+    })
+    for (const settle of ["give", "fail"] as const) {
+      const slow = later<Song | null>()
+      mockInvoke
+        .mockResolvedValueOnce(song(1))
+        .mockReturnValueOnce(slow.answer)
+        .mockResolvedValueOnce(next)
+        .mockResolvedValue(null)
+      await openSong("sda", 1)
+      await openSong(next.hymnalSlug, next.id)
+      slow[settle]({ ...song(1), hymnalSlug: "twi" })
+      await new Promise((r) => setTimeout(r, 0))
+      expect(useSongStore.getState()).toMatchObject({ selectedSong: next, familySibling: null })
+    }
+    expect(mockWarn).not.toHaveBeenCalled()
+  })
+
   it("says when the hymn's other language can't be read", async () => {
     useSongStore.setState({
       hymnals: [{ slug: "sda", name: "SDA Hymnal", family: "sda" } as HymnalInfo],

@@ -440,13 +440,13 @@ describe("Composer (the empty view)", () => {
     expect(startJob).toHaveBeenCalledTimes(1)
   })
 
-  it("has Start blank and Import PowerPoint tiles, with a neutral border on Start blank", async () => {
+  it("has Start blank and Import a deck tiles, with a neutral border on Start blank", async () => {
     await act(async () => root.render(<Composer {...props} />))
     const blank = [...host.querySelectorAll("button")].find((b) =>
       b.textContent?.startsWith("Start blank"),
     )!
     const imp = [...host.querySelectorAll("button")].find((b) =>
-      b.textContent?.startsWith("Import PowerPoint"),
+      b.textContent?.startsWith("Import a deck"),
     )!
     expect(blank.className).toContain("border-field-edge")
     expect(blank.className).not.toContain("border-action")

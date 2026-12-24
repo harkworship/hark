@@ -184,9 +184,13 @@ export function StudioTopBar({
           />
         )}
         {warning && (
-          <span className="flex items-center gap-1.5 text-compact text-on-canvas">
-            <span aria-hidden className="size-2 rounded-full bg-warning" />
-            {warning}
+          <span
+            title={warning}
+            className="flex items-center gap-1.5 text-compact whitespace-nowrap text-on-canvas"
+          >
+            <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
+            {/* Beside the pill there is no room for the words below 1280px either. */}
+            <span className={cn(onScreen && "max-xl:sr-only")}>{warning}</span>
           </span>
         )}
         <span

@@ -16,6 +16,7 @@ import { TransitionFields } from "@/components/broadcast/transition-fields"
 import { TYPE_OPTIONS, transitionLabel } from "@/lib/transition"
 import { DisplayPicker } from "@/components/broadcast/screens-parts"
 import {
+  NdiLocked,
   NdiNameField,
   NdiPictureFields,
   NdiStatus,
@@ -214,6 +215,7 @@ export function NdiFields() {
       <div className="grid grid-cols-2 gap-3">
         <NdiPictureFields id="audience" />
       </div>
+      <NdiLocked id="audience" />
       <Popover>
         <PopoverTrigger asChild>
           <Button variant="ghost" size="sm" className="self-start">
@@ -242,6 +244,7 @@ export function NdiFields() {
             <NdiNameField id="stage" />
             <NdiPictureFields id="stage" />
           </div>
+          <NdiLocked id="stage" />
         </PopoverContent>
       </Popover>
       <NdiCredit className="text-2xs text-text-3" />

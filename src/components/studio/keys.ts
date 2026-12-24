@@ -2,7 +2,7 @@
  * Studio keyboard commands. One pure function turns a key press into a
  * command so the canvas and the tests agree on every shortcut.
  */
-import { MOD, SHIFT } from "@/lib/keys"
+import { isTab, MOD, SHIFT } from "@/lib/keys"
 
 export type CanvasCommand =
   | { kind: "nudge"; dx: number; dy: number }
@@ -61,7 +61,7 @@ export function canvasCommand(e: KeyLike): CanvasCommand | null {
     if (e.key === "Delete" || e.key === "Backspace") return { kind: "delete" }
     if (e.key === "Escape") return { kind: "escape" }
     if (e.key === "Enter") return { kind: "edit" }
-    if (e.key === "Tab") return { kind: "cycle", back: shift }
+    if (isTab(e)) return { kind: "cycle", back: shift }
     return null
   }
   if (!mod) return null

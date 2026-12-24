@@ -83,6 +83,35 @@ describe("hymnal import notice", () => {
     expect(island.get().alarm).toBe("")
   })
 
+  it("chooses the hymnal's own entry when the import is another language of it", async () => {
+    const h = (slug: string, family: string | null) => ({
+      slug,
+      name: slug,
+      language: "en",
+      family,
+      songCount: 1,
+    })
+    const list = [h("sda", null), h("pcg", "pcg"), h("new", "pcg")]
+    invoke.mockImplementation((cmd: string) =>
+      Promise.resolve(cmd === "import_hark_hymnal" ? result : cmd === "list_hymnals" ? list : []),
+    )
+    useSettingsStore.setState({ hymnalsOff: [] })
+    useSongStore.setState({ selectedHymnal: "sda" })
+    await importJson()
+
+    // The chooser has one entry for both languages, under the first of them.
+    expect(useSongStore.getState().selectedHymnal).toBe("pcg")
+    expect(invoke).toHaveBeenLastCalledWith(
+      "list_songs",
+      expect.objectContaining({ hymnal: "pcg" }),
+    )
+
+    // One on its own is chosen by its own name.
+    list[2] = h("new", null)
+    await importJson()
+    expect(useSongStore.getState().selectedHymnal).toBe("new")
+  })
+
   it("loads the hymnal list once when it opens, and not again when it re-renders", async () => {
     const lists = () => invoke.mock.calls.filter(([cmd]) => cmd === "list_hymnals").length
     expect(lists()).toBe(1)
