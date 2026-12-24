@@ -175,6 +175,21 @@ describe("pictureSlide", () => {
       expect(e.zIndex).toBeGreaterThan(tab.zIndex)
       expect(e.x).toBeGreaterThanOrEqual(tab.x)
     }
+    const [, wide, ...long] = pictureSlide("linocut", "media/a.jpg", "", {
+      series: "Mountain Top Prayers",
+      meter: fontMeter,
+    }).elements
+    const [label] = texts(long)
+    const right =
+      label.x +
+      fontMeter(label.text, {
+        family: label.fontFamily,
+        weight: label.fontWeight,
+        italic: !!label.italic,
+        size: label.fontSize,
+        letterSpacing: label.letterSpacing,
+      })
+    expect(wide.x + wide.w).toBeGreaterThan(right)
     const alone = pictureSlide("linocut", "media/a.jpg", "", { series: "  " }).elements
     expect(alone.map((e) => e.name)).toEqual(["Picture"])
   })

@@ -61,6 +61,26 @@ describe("renderFrame", () => {
     })
   }
 
+  it("leaves the line along the edge of a third where it was drawn", () => {
+    for (const id of KIT_IDS) {
+      for (const frame of KITS[id].frames) {
+        const edges = frame.layers
+          .filter((l) => l.type === "shape")
+          .filter((l) => l.box.w === SLIDE_W || l.box.h === SLIDE_H)
+        const { elements } = renderFrame(KITS[id], frame, {
+          verse: "Jesus wept.",
+          reference: "John 11:35",
+          lyric: "Holy, holy, holy",
+        })
+        for (const { name, box } of edges)
+          expect(
+            elements.find((e) => e.name === name),
+            `${id} ${frame.id} ${name}`,
+          ).toMatchObject(box)
+      }
+    }
+  })
+
   it("keeps key words as styled runs", () => {
     const kit = KITS.linocut
     const frame = frameById(kit, "statement")!

@@ -67,9 +67,10 @@ describe("combineColumnHeights", () => {
 })
 
 describe("theme gradient background", () => {
-  /** A context that records gradient stops and, like a real canvas, rejects an offset outside 0 to 1. */
+  /** A context that records gradients and their stops and, like a real canvas, rejects an offset outside 0 to 1. */
   function recordingContext() {
     const offsets: number[] = []
+    const made: string[] = []
     const gradient = {
       addColorStop(offset: number, color: string) {
         if (!(offset >= 0 && offset <= 1)) throw new RangeError("IndexSizeError")
@@ -80,7 +81,11 @@ describe("theme gradient background", () => {
     const ctx = new Proxy({} as Record<string | symbol, unknown>, {
       get(target, key) {
         if (key in target) return target[key]
-        if (key === "createLinearGradient" || key === "createRadialGradient") return () => gradient
+        if (key === "createLinearGradient" || key === "createRadialGradient")
+          return (...at: number[]) => {
+            made.push(`${key} ${at.map(Math.round).join(" ")}`)
+            return gradient
+          }
         if (key === "measureText") return () => ({ width: 0 })
         return () => {}
       },
@@ -89,7 +94,7 @@ describe("theme gradient background", () => {
         return true
       },
     })
-    return { ctx: ctx as unknown as CanvasRenderingContext2D, offsets }
+    return { ctx: ctx as unknown as CanvasRenderingContext2D, offsets, made }
   }
 
   it("draws a stop past 100 at the end instead of failing the frame", () => {
@@ -128,6 +133,34 @@ describe("theme gradient background", () => {
     const { ctx, offsets } = recordingContext()
     expect(renderVerse(ctx, theme, null, { layer: "background" })).not.toBeNull()
     expect(offsets).toEqual([1])
+  })
+
+  it("runs a straight gradient along its angle and a round one out from the middle", () => {
+    const theme = structuredClone(BUILTIN_THEMES[0])
+    const stops = [{ position: 0, color: "#000000" }]
+    const drawn = () => {
+      const { ctx, made } = recordingContext()
+      renderVerse(ctx, theme, null)
+      return made
+    }
+    const background = (type: "linear" | "radial") => {
+      const gradient = { type, angle: 90, stops }
+      theme.background = { ...theme.background, type: "gradient", gradient }
+      return drawn()
+    }
+    expect(background("linear")).toEqual(["createLinearGradient 960 -561 960 1641"])
+    expect(background("radial")).toEqual(["createRadialGradient 960 540 0 960 540 960"])
+
+    theme.background = { ...theme.background, type: "solid" }
+    theme.overlays = [
+      {
+        ...{ id: "panel", type: "shape", shape: "rect", layer: "behind", zIndex: 1 },
+        ...{ x: 0, y: 0, w: 100, h: 100, rotation: 0, opacity: 1, radius: 0 },
+        ...{ fill: "#ffffff", stroke: "#ffffff", strokeWidth: 0, fillType: "gradient" },
+        fillGradient: { type: "linear", angle: 90, stops },
+      } as ThemeOverlay,
+    ]
+    expect(drawn()).toEqual(["createLinearGradient 50 -21 50 121"])
   })
 })
 

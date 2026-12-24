@@ -1,5 +1,5 @@
 import { expect, it } from "vitest"
-import type { SlideElement } from "@/types"
+import type { SlideBackground, SlideElement } from "@/types"
 import { elementBoxStyle, slideBackgroundStyle } from "./slide-style"
 
 it("puts an element where it sits on the slide, with its turn", () => {
@@ -27,4 +27,16 @@ it("keeps a picture's address whole, whatever its folder is called", () => {
     `url("asset://localhost/Owner%20(2)/O'Brien/slide001.png?v=1")`,
   )
   expect(from('a"b\\c.png')).toBe('url("a\\"b\\\\c.png")')
+})
+
+it("draws a radial background as a true circle or stretched, whichever it asks for", () => {
+  const css = (shape?: "circle" | "ellipse") =>
+    slideBackgroundStyle({
+      type: "gradient",
+      color: "#000",
+      gradient: { type: "radial", shape, radius: 40, stops: [{ color: "#fff", position: 0 }] },
+    } as SlideBackground).background
+  expect(css("circle")).toBe("radial-gradient(circle at 50% 50%, #fff 0%)")
+  expect(css("ellipse")).toBe("radial-gradient(ellipse 40% 40% at 50% 50%, #fff 0%)")
+  expect(css()).toBe(css("ellipse"))
 })

@@ -156,7 +156,11 @@ describe("connector drop", () => {
     for (const id of KIT_IDS) {
       for (const frame of titleFrames(id)) {
         if (!readLockup(frame)) continue
-        for (const t of [...TITLES, "Grace and Truth and Mercy and Peace"]) {
+        for (const t of [
+          ...TITLES,
+          "Grace and Truth and Mercy and Peace",
+          "Something to Hope For",
+        ]) {
           const l = buildLockup(KITS[id], frame, t)
           if (!l) continue
           const shown = l.pieces.flatMap((p) => p.text.toLowerCase().split(/\s+/))

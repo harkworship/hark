@@ -33,7 +33,8 @@ describe("niceScale", () => {
 
   it("handles a single value and negative data", () => {
     const flat = niceScale(5, 5)
-    expect(flat.min).toBeLessThan(flat.max)
+    expect(flat.min).toBe(0)
+    expect(flat.max).toBe(5)
     const neg = niceScale(-30, 40)
     expect(neg.ticks).toContain(0)
     expect(neg.min).toBeLessThanOrEqual(-30)
@@ -323,6 +324,7 @@ describe("odd chart files", () => {
       { valueMin: 50, valueMax: 0 },
     ]) {
       const s = niceScale(0, 30, { fixedMin: axes.valueMin, fixedMax: axes.valueMax })
+      expect(s.min).toBe(Math.min(axes.valueMin, axes.valueMax))
       expect(s.max).toBeGreaterThan(s.min)
       const l = layoutChart({ ...base, axes })
       for (const m of l.marks) {
