@@ -1400,13 +1400,16 @@ describe("desk keys", () => {
       expect(black).toHaveBeenCalledTimes(1)
     })
 
-    it("steps slides on a rebound arrow replacement and keeps repeating", () => {
+    it("steps slides on a rebound arrow replacement and keeps repeating", async () => {
       setSavedKeys({ nextSlide: "KeyN" })
       press(document.body, { code: "ArrowDown", key: "ArrowDown" })
       expect(next).not.toHaveBeenCalled()
       press(document.body, { code: "KeyN", key: "n" })
-      press(document.body, { code: "KeyN", key: "n", repeat: true })
-      expect(next).toHaveBeenCalledTimes(2)
+      // A held key steps again once the step before it has been drawn.
+      await vi.waitFor(() => {
+        press(document.body, { code: "KeyN", key: "n", repeat: true })
+        expect(next).toHaveBeenCalledTimes(2)
+      })
     })
 
     it("moves the library to a new key, and the old key stops opening it", () => {

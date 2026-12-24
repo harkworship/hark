@@ -110,12 +110,31 @@ function sayWhetherSent(sent: boolean) {
   })
 }
 
+/** Set while steps are made together, with the frame they have reached so far. */
+let together: { last: Frame | null } | null = null
+
+/** Make several changes in one go. The room is sent only the frame they end on. */
+export function sendTogether(change: () => void) {
+  const mine = { last: null as Frame | null }
+  together = mine
+  try {
+    change()
+  } finally {
+    together = null
+    if (mine.last) void pushToOutput(mine.last, undefined)
+  }
+}
+
 /**
  * Push the live frame (content, transition keys, build cursor) to Rust, which
  * owns it and forwards it to the live-output window. A push with a `cut` is for
  * a window about to show, and its caller says when that fails.
  */
 export function pushToOutput(frame: Frame, cut: number | undefined): Promise<boolean> {
+  if (together && cut === undefined) {
+    together.last = frame
+    return Promise.resolve(true)
+  }
   const { media } = frame
   const key = media ? `${media.id}|${media.src}` : null
   const newTake = key !== takenMedia

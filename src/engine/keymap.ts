@@ -12,6 +12,7 @@ import type { ActionId } from "@/lib/hotkeys"
 import { showTopHeard } from "./heard-today"
 import { island } from "./island"
 import { forgetTabbed, isField, keyGoesTo, noteKey, OWNS_KEYS, watchKeyFocus } from "./key-focus"
+import { startKeySteps, stepOnKey } from "./key-steps"
 import { sermon } from "./sermon"
 
 /** Open dialogs and popovers. */
@@ -36,7 +37,7 @@ const MODAL_OPEN =
  *
  * A part is a slide, a stanza, a page of a passage, or a verse of the chapter
  * a single verse opens into. Stepping stays inside its item and stops at
- * the ends.
+ * the ends. A held key steps as fast as Hark draws, and stops when it is let go.
  *   Space, Enter   Take: Preview goes to Program (fixed)
  *   Shift+Enter    show the verse or song on the island's heard card
  *   ⌥Enter / Alt+Enter  show the top row of Heard today
@@ -173,22 +174,7 @@ function openFinderKey(action: "findSong" | "openBible"): void {
  * of these runs from a field or a widget with its own keys.
  */
 function runPageAction(action: ActionId, e: KeyboardEvent): void {
-  const steps: Partial<Record<ActionId, () => void>> = {
-    nextSlide: () => scheduleActions.previewAdvance(1),
-    prevSlide: () => scheduleActions.previewAdvance(-1),
-    nextItem: scheduleActions.nextItem,
-    prevItem: scheduleActions.prevItem,
-    firstSlide: scheduleActions.firstSlide,
-    lastSlide: scheduleActions.lastSlide,
-    liveNext: () => scheduleActions.liveAdvance(1),
-    livePrev: () => scheduleActions.liveAdvance(-1),
-  }
-  const step = steps[action]
-  if (step) {
-    e.preventDefault()
-    step()
-    return
-  }
+  if (stepOnKey(action, e)) return
   if (action === "findSong" || action === "openBible") {
     e.preventDefault()
     openFinderKey(action)
@@ -222,10 +208,12 @@ function onContextMenu(e: MouseEvent): void {
 
 export function startKeymap(): () => void {
   const stopFocus = watchKeyFocus()
+  const stopSteps = startKeySteps()
   window.addEventListener("keydown", onKeyDown)
   window.addEventListener("contextmenu", onContextMenu)
   return () => {
     stopFocus()
+    stopSteps()
     window.removeEventListener("keydown", onKeyDown)
     window.removeEventListener("contextmenu", onContextMenu)
   }
