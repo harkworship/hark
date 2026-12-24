@@ -43,9 +43,21 @@ export function askedPlace(media: MediaItem): number | undefined {
   return seekToken > restartToken ? media.seekTime : undefined
 }
 
+/** Where a player that loads its clip now belongs. */
+const placeOf = (media: MediaItem) => askedPlace(media) ?? trimStart(media)
+
+/**
+ * Keep a player that begins to load its clip out of sight if the clip does not
+ * start at its first picture, which it can draw before it says it has loaded.
+ * {@link startAt} brings it back.
+ */
+export function hideUntilPlaced(v: HTMLVideoElement, media: MediaItem): void {
+  if (placeOf(media) > 0) v.style.visibility = "hidden"
+}
+
 /** Put a player that has just loaded its clip where the clip is. A seek made before that had to wait. */
 export function startAt(v: HTMLVideoElement, media: MediaItem): void {
-  placeAt(v, askedPlace(media) ?? trimStart(media))
+  placeAt(v, placeOf(media))
 }
 
 /**

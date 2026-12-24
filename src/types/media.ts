@@ -38,9 +38,9 @@ export interface MediaItem {
   /** Target time (seconds) for the pending `seekToken`. Transient. */
   seekTime?: number
   /**
-   * Blank held the clip after it had ended, so it comes back on its last frame
-   * and its end behavior doesn't run again. The next seek or restart drops it.
-   * Transient.
+   * Blank held the clip after it had ended, so it comes back paused on its last
+   * frame and its end behavior doesn't run again. The next seek or restart, or
+   * turning Loop on, drops it. Transient.
    */
   ended?: boolean
 }

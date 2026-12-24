@@ -12,6 +12,7 @@ import { adaptThemeToScreen, WIDE, type ScreenSize } from "@/lib/screen-geometry
 import { mediaStyle } from "@/lib/media-frame"
 import {
   atEnd,
+  hideUntilPlaced,
   loopFromOut,
   loopFromStart,
   nativeLoop,
@@ -447,6 +448,7 @@ function OutputMedia({ media, take, rev = 0 }: { media: MediaItem; take?: number
       loop={nativeLoop(media)}
       muted={media.mute}
       playsInline
+      onLoadStart={(e) => hideUntilPlaced(e.currentTarget, media)}
       onLoadedMetadata={(e) => startAt(e.currentTarget, media)}
       onTimeUpdate={onTimeUpdate}
       onPlaying={(e) => {

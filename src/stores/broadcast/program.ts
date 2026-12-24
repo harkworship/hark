@@ -59,7 +59,12 @@ export const program: Part<ProgramState> = (set, get) => ({
     const next = { ...current, ...patch }
     if (patch.seekToken !== undefined) next.seekToken = nextPlaybackToken()
     if (patch.restartToken !== undefined) next.restartToken = nextPlaybackToken()
-    if (patch.seekToken !== undefined || patch.restartToken !== undefined) next.ended = undefined
+    const moves = patch.seekToken !== undefined || patch.restartToken !== undefined
+    // Blank paused it on its last frame. These set it going again.
+    if (current.ended && (moves || patch.loop)) {
+      next.ended = undefined
+      next.paused = patch.paused
+    }
     set({ programMedia: next })
     void get().syncProgramToOutput()
   },

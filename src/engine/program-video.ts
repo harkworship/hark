@@ -9,6 +9,7 @@ import { scheduleActions } from "@/stores/schedule-store"
 import {
   askedPlace,
   atEnd,
+  hideUntilPlaced,
   loopFromOut,
   loopFromStart,
   nativeLoop,
@@ -363,6 +364,7 @@ export function startProgramVideo(): () => void {
   video.playsInline = true
   video.style.cssText = "display:block;width:100%;height:100%"
   video.addEventListener("timeupdate", onTimeUpdate)
+  video.addEventListener("loadstart", () => video && media && hideUntilPlaced(video, media))
   video.addEventListener("loadedmetadata", onLoadedMetadata)
   video.addEventListener("seeking", onSeeking)
   video.addEventListener("ended", onEnded)

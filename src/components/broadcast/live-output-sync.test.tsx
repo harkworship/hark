@@ -186,6 +186,49 @@ describe("program video and output player together", () => {
     expect(output().currentTime).toBe(2)
   })
 
+  // WebKitGTK plays a clip that stands at its end from the top again.
+  it.each([
+    ["Play again", { restartToken: 1, paused: false }, 2],
+    ["a seek back", { seekToken: 1, seekTime: 4 }, 4],
+    ["Loop", { loop: true }, 9.95],
+  ] as const)(
+    "keeps a clip that had ended still after Blank in both players, until %s",
+    async (_, patch, from) => {
+      useBroadcastStore.getState().setProgram(null, clip())
+      await deliver()
+      output().dispatchEvent(new Event("playing"))
+      for (const v of [engine(), output()]) {
+        v.currentTime = 10
+        set(v, { duration: 10 })
+      }
+      output().dispatchEvent(new Event("ended"))
+
+      useBroadcastStore.getState().toggleBlack()
+      await deliver()
+      useBroadcastStore.getState().toggleBlack()
+      play().mockClear()
+      await deliver()
+      for (const v of [engine(), output()]) {
+        v.currentTime = 0
+        v.dispatchEvent(new Event("loadstart"))
+        expect(v.style.visibility).toBe("hidden")
+        v.dispatchEvent(new Event("loadedmetadata"))
+        expect(v.currentTime).toBeCloseTo(9.95)
+        v.dispatchEvent(new Event("seeked"))
+        expect(v.style.visibility).toBe("")
+      }
+      expect(vi.mocked(HTMLMediaElement.prototype.pause).mock.contexts).toContain(output())
+      expect(play()).not.toHaveBeenCalled()
+
+      useBroadcastStore.getState().setProgramMedia(patch)
+      await deliver()
+      expect(play().mock.contexts).toContain(output())
+      output().dispatchEvent(new Event("playing"))
+      expect(enginePlayed()).toBe(true)
+      for (const v of [engine(), output()]) expect(v.currentTime).toBeCloseTo(from)
+    },
+  )
+
   it("lands the first seek after black, back and taking the live clip again", async () => {
     useBroadcastStore.getState().setProgram(null, clip())
     await deliver()

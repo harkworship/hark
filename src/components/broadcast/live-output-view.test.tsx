@@ -448,6 +448,9 @@ describe("live output media", () => {
   it("keeps the first picture from the room until the clip is where it was", async () => {
     await pushClip({ ...clip, seekToken: 1, seekTime: 6 }, 1)
     const v = document.querySelector("video")!
+    // The player can draw its first picture before it says that it has loaded.
+    v.dispatchEvent(new Event("loadstart"))
+    expect(v.style.visibility).toBe("hidden")
     v.dispatchEvent(new Event("loadedmetadata"))
     expect(v.currentTime).toBe(6)
     expect(v.style.visibility).toBe("hidden")
@@ -461,6 +464,8 @@ describe("live output media", () => {
   it("shows a clip that starts at its first picture at once", async () => {
     await pushClip(clip, 1)
     const v = document.querySelector("video")!
+    v.dispatchEvent(new Event("loadstart"))
+    expect(v.style.visibility).toBe("")
     v.style.visibility = "hidden"
     v.dispatchEvent(new Event("loadedmetadata"))
     expect(v.style.visibility).toBe("")

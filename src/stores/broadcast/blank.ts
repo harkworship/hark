@@ -5,15 +5,21 @@ import { countdownEnded, isHeld, NO_BLACK_SNAPSHOT } from "./on-air"
 import { nextPlaybackToken } from "./program"
 import type { Part, BlankState } from "./state"
 
-/** A held clip, set to start where it was. One with no known place starts from the top. */
+/**
+ * A held clip, set to start where it was. One with no known place starts from
+ * the top. One that had ended comes back paused, since WebKitGTK plays a clip
+ * that stands at its end from the top again.
+ */
 function comeBack(media: MediaItem | null, at: number | null, ended: boolean): MediaItem | null {
   if (media?.kind !== "video") return media
+  const over = ended && at !== null
   return {
     ...media,
+    paused: over || media.paused,
     seekToken: at === null ? undefined : nextPlaybackToken(),
     seekTime: at ?? undefined,
     restartToken: undefined,
-    ended: (ended && at !== null) || undefined,
+    ended: over || undefined,
   }
 }
 
