@@ -17,6 +17,7 @@ import {
 } from "@/search/actions"
 import { booksOf, chapterFailed, chapterOf, retryChapter, useBooksFailed } from "@/search/data"
 import { referenceText, versesBetween } from "@/lib/bible-reference"
+import { afterPresses } from "@/lib/double-click"
 import { answerKey, buildRows, type Row } from "@/search/rows"
 import { search, useSearch } from "@/search/store"
 import { useBibleStore } from "@/stores/bible-store"
@@ -132,9 +133,23 @@ export function useFinderList(cursor: Cursor, setCursor: (c: Cursor) => void) {
   const at = unanswered ? -1 : placeCursor(rows, cursor, lead, listKey)
   const row = rows[at]
 
+  const mark = (i: number) => setCursor({ key: listKey, row: rows[i]?.key ?? "", i })
+  const rowAt = (i: number) => document.getElementById(`finder-${rows[i]?.key}`)
+
   function move(i: number) {
-    setCursor({ key: listKey, row: rows[i]?.key ?? "", i })
-    document.getElementById(`finder-${rows[i]?.key}`)?.scrollIntoView({ block: "nearest" })
+    mark(i)
+    rowAt(i)?.scrollIntoView({ block: "nearest" })
+  }
+
+  /** A click marks a row, and the list waits for the second press before it moves. */
+  function point(i: number) {
+    mark(i)
+    const list = rowAt(i)?.closest('[role="listbox"]')
+    if (!list) return
+    // The arrows may have moved on by then.
+    const see = () =>
+      list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" })
+    afterPresses(list, see)
   }
 
   return {
@@ -155,6 +170,7 @@ export function useFinderList(cursor: Cursor, setCursor: (c: Cursor) => void) {
     /** The row Enter waits for: the one the operator moved to, or the first answer's top row. */
     pointed: cursor.key === listKey ? row?.key : lead.key === listKey ? lead.row : undefined,
     move,
+    point,
   }
 }
 
@@ -324,7 +340,7 @@ export function useRowDoes(list: FinderRows, actions: RowActions): RowDoes {
   })
   return useMemo(
     () => ({
-      point: (r) => drawn.current.list.move(drawn.current.list.rows.indexOf(r)),
+      point: (r) => drawn.current.list.point(drawn.current.list.rows.indexOf(r)),
       send: (r) => void drawn.current.actions.send(r),
       add: (r) => void drawn.current.actions.add(r),
       open: (r) => drawn.current.actions.open(r),

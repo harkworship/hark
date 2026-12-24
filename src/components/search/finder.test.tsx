@@ -37,6 +37,7 @@ import { usePresentationStore } from "@/stores/presentation-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSongStore } from "@/stores/song-store"
 import { pass } from "@/test/clock"
+import { doubleClick } from "@/test/keys"
 import type { MediaItem, Presentation, Song, Verse } from "@/types"
 import { BiblePicker } from "./bible-picker"
 import { Finder } from "./finder"
@@ -339,13 +340,29 @@ describe("Finder", () => {
       // A row that wasn't drawn again still picks and sends itself.
       act(() => (options()[40] as HTMLElement).click())
       expect(picked()?.textContent).toContain("Picture 40")
-      await act(async () =>
-        options()[50]!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })),
-      )
+      await act(async () => doubleClick(options()[50]!))
       expect(media).toHaveBeenCalledWith(expect.objectContaining({ id: "m50" }))
       expect(search.get().open).toBeNull()
     } finally {
       useMediaStore.setState({ items: [] })
+    }
+  })
+
+  it("keeps the rows still between the two presses of a double click", async () => {
+    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {})
+    await open()
+    await type("amazing love")
+    vi.useFakeTimers()
+    try {
+      const row = options()[1] as HTMLElement
+      act(() => void row.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })))
+      expect(picked()).toBe(row)
+      act(() => vi.advanceTimersByTime(490))
+      expect(scrolled).not.toHaveBeenCalled()
+      act(() => vi.advanceTimersByTime(20))
+      expect(scrolled.mock.contexts).toEqual([row])
+    } finally {
+      vi.useRealTimers()
     }
   })
 

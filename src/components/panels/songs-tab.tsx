@@ -13,6 +13,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import { doublePress } from "@/lib/double-click"
 import { startDrag } from "@/lib/dragged"
 import { cn, SKIP_OUT_OF_VIEW, TALL_HIT } from "@/lib/utils"
 import type { HymnalInfo, Song, SongSummary } from "@/types"
@@ -283,10 +284,10 @@ function StanzaButton({
   return (
     <button
       onClick={onCue}
-      onDoubleClick={() => {
+      onDoubleClick={doublePress(() => {
         onCue()
         scheduleActions.commitLive()
-      }}
+      })}
       className={cn(
         "flex flex-col gap-1 rounded-lg border p-3 text-left transition-colors",
         live

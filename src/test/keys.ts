@@ -28,3 +28,15 @@ export function clickInto(el: HTMLElement): void {
   el.dispatchEvent(new Event("pointerup", { bubbles: true }))
   el.click()
 }
+
+/**
+ * What the webview does for a double click. The second press can land on
+ * another row than the first, when the rows moved in between.
+ */
+export function doubleClick(el: Element, first = el): void {
+  const send = (to: Element, type: string, detail: number) =>
+    to.dispatchEvent(new MouseEvent(type, { bubbles: true, detail }))
+  send(first, "click", 1)
+  send(el, "click", 2)
+  send(el, "dblclick", 2)
+}

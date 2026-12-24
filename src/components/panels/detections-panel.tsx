@@ -30,7 +30,8 @@ import {
 import { songOnAir, verseOnAir } from "@/engine/heard-shown"
 import { focusHoldsKeys, keepFocus, pressesRow } from "@/engine/key-focus"
 import { clearHeardToday } from "@/engine/undo-clear"
-import { unlessOnControl } from "@/lib/double-click"
+import { doublePress } from "@/lib/double-click"
+import { fadeEdges } from "@/lib/fade-edges"
 import { scrollBehavior } from "@/lib/motion"
 import { cn } from "@/lib/utils"
 import type { DetectionResult, SongDetectionResult } from "@/types"
@@ -133,7 +134,7 @@ function HeardRow({
         aria-description={`${how}. Enter puts it in Preview. Shift F10 opens its menu.`}
         tabIndex={0}
         className="@container/heard-card flex shrink-0 flex-col gap-1.5 rounded-md bg-inset p-3 outline-none focus-visible:shadow-focus piece-strip:w-64 piece-strip:max-w-full piece-strip:justify-center piece-strip:py-1.5 piece-thin:py-0 [@container_piece_(56px<height<=72px)]:py-0.5"
-        onDoubleClick={unlessOnControl(onShow)}
+        onDoubleClick={doublePress(onShow)}
         onKeyDown={(e) => {
           if (pressesRow(e)) onCue()
         }}
@@ -315,6 +316,7 @@ function useRowsBelow() {
     if (!list) return
     const frame = requestAnimationFrame(measure)
     list.addEventListener("scroll", measure, { passive: true })
+    const unfade = fadeEdges(list)
     // Rows come and go, and a row grows when its tag changes.
     const mo = new MutationObserver(measure)
     mo.observe(list, { childList: true, subtree: true })
@@ -323,6 +325,7 @@ function useRowsBelow() {
     return () => {
       cancelAnimationFrame(frame)
       list.removeEventListener("scroll", measure)
+      unfade?.()
       mo.disconnect()
       ro?.disconnect()
     }
@@ -381,7 +384,7 @@ export function DetectionsPanel() {
         <div
           ref={listRef}
           onWheel={wheel}
-          className="min-h-0 flex-1 overflow-y-auto piece-strip:overflow-x-auto piece-strip:overflow-y-hidden"
+          className="min-h-0 flex-1 fade-edges overflow-y-auto piece-strip:overflow-x-auto piece-strip:overflow-y-hidden piece-strip:[--fade:0px]"
         >
           <div className="flex min-h-full flex-col gap-2 piece-strip:flex-row">
             {entries.length === 0 && (

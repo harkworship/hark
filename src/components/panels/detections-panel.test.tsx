@@ -35,7 +35,7 @@ import { useDetectionStore } from "@/stores/detection-store"
 import { useOutputStore } from "@/stores/output-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { useSongDetectionStore } from "@/stores/song-detection-store"
-import { clickInto, press, tabTo } from "@/test/keys"
+import { clickInto, doubleClick, press, tabTo } from "@/test/keys"
 import type { DetectionResult } from "@/types"
 import { DetectionsPanel } from "./detections-panel"
 
@@ -173,6 +173,15 @@ describe("Heard today rows", () => {
     })
     expect(useBroadcastStore.getState().program?.reference).toMatch(/^John 3:16/)
     expect(row("John 3:16").dataset.heard).toBe("on-air")
+  })
+
+  it("shows nothing when a verse heard mid double click moved the rows down", async () => {
+    act(() => useDetectionStore.getState().addDetections([detection("John 3:17", 17)]))
+    await act(async () => doubleClick(row("John 3:17"), row("John 3:16")))
+    expect(useBroadcastStore.getState().program).toBeNull()
+
+    await act(async () => doubleClick(row("John 3:16")))
+    expect(useBroadcastStore.getState().program?.reference).toMatch(/^John 3:16/)
   })
 
   it("keeps Add to schedule and how it was heard in the row's menu", async () => {

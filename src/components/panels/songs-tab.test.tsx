@@ -44,6 +44,7 @@ import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { scheduleActions, startSongFollow, useScheduleStore } from "@/stores/schedule-store"
 import { useSongStore } from "@/stores/song-store"
+import { doubleClick } from "@/test/keys"
 import type { Song } from "@/types"
 import { SongsTab } from "./songs-tab"
 
@@ -256,7 +257,7 @@ describe("songs tab", () => {
       [...document.querySelectorAll("button")].find((b) => b.textContent === label)!
 
     // Double-click takes the English stanza.
-    await act(async () => stanza().dispatchEvent(new MouseEvent("dblclick", { bubbles: true })))
+    await act(async () => doubleClick(stanza()))
     expect(useBroadcastStore.getState().program?.segments[0].text).toBe("line a")
     expect(stanza().className).toContain("border-live")
     expect(stanza().textContent).toContain("Live")
@@ -270,7 +271,7 @@ describe("songs tab", () => {
     expect(stanza().textContent).toContain("In preview")
 
     // Taking the Twi stanza turns it red.
-    await act(async () => stanza().dispatchEvent(new MouseEvent("dblclick", { bubbles: true })))
+    await act(async () => doubleClick(stanza()))
     expect(useBroadcastStore.getState().program?.segments[0].text).toBe("twi a")
     expect(stanza().className).toContain("border-live")
 

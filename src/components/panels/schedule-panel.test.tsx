@@ -20,7 +20,7 @@ import type { MediaItem, ScheduleItem } from "@/types"
 import { startFileDropGuard } from "@/engine/file-drop"
 import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
-import { clickInto, press, tabTo } from "@/test/keys"
+import { clickInto, doubleClick, press, tabTo } from "@/test/keys"
 import { menuItem, mountEnv, settle } from "./builder/test-helpers"
 import { SchedulePanel } from "./schedule-panel"
 
@@ -54,11 +54,10 @@ describe("schedule row", () => {
     useBroadcastStore.getState().clearProgram()
     await act(async () => root.render(<SchedulePanel />))
     const row = document.querySelector('[data-schedule-idx="0"]')!
-    const twice = (el: Element) =>
-      act(async () => el.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })))
-    await twice(row.querySelector('button[aria-label^="Remove"]')!)
+    const remove = row.querySelector('button[aria-label^="Remove"]')!
+    await act(async () => remove.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })))
     expect(useBroadcastStore.getState().program).toBeNull()
-    await twice(row)
+    await act(async () => doubleClick(row))
     expect(useBroadcastStore.getState().program).not.toBeNull()
   })
 
@@ -256,7 +255,12 @@ describe("schedule scroll", () => {
       scrolled.push(this.textContent ?? "")
     }
     document.body.innerHTML = ""
-    useScheduleStore.setState({ items: [item, other], liveItem: item, highlightedId: null })
+    useScheduleStore.setState({
+      items: [item, other],
+      liveItem: item,
+      highlightedId: null,
+      activeItemId: null,
+    })
     root = createRoot(document.body.appendChild(document.createElement("div")))
     show(true)
     await frame()
@@ -304,6 +308,39 @@ describe("schedule scroll", () => {
     })
     await frame()
     expect(scrolled).toEqual([])
+  })
+
+  it("brings the row that was picked into view, unless the piece only came back", async () => {
+    scrolled.length = 0
+    act(() => useScheduleStore.setState({ activeItemId: other.id }))
+    await frame()
+    expect(scrolled).toEqual([expect.stringContaining("Notices")])
+    show(false)
+    show(true)
+    await frame()
+    expect(scrolled).toHaveLength(1)
+  })
+
+  it("keeps the rows still between the two presses of a double click", () => {
+    vi.useFakeTimers()
+    try {
+      scrolled.length = 0
+      const row = document.querySelector<HTMLElement>('[data-schedule-idx="1"]')!
+      act(() => void row.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })))
+      expect(useScheduleStore.getState().activeItemId).toBe(other.id)
+      // Something heard in between must not move them either.
+      act(() => vi.advanceTimersByTime(300))
+      act(() => useScheduleStore.setState({ highlightedId: item.id }))
+      act(() => vi.advanceTimersByTime(190))
+      expect(scrolled).toEqual([])
+      act(() => vi.advanceTimersByTime(50))
+      expect(scrolled).toEqual([
+        expect.stringContaining("Notices"),
+        expect.stringContaining("Welcome"),
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("shows the item that went live while the piece was away", async () => {

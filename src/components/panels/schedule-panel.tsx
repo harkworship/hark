@@ -6,8 +6,9 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Badge } from "@/components/ui/badge"
 import { RoomOffTag } from "@/components/ui/monitor"
 import { Button } from "@/components/ui/button"
-import { unlessOnControl } from "@/lib/double-click"
+import { afterPresses, doublePress } from "@/lib/double-click"
 import { dragged, startDrag } from "@/lib/dragged"
+import { fadeEdges } from "@/lib/fade-edges"
 import { scrollBehavior } from "@/lib/motion"
 import { cn, REVEAL_IN_ROW } from "@/lib/utils"
 import { notify } from "@/engine/notify"
@@ -58,17 +59,25 @@ function clock(seconds: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`
 }
 
-/** The live and heard items each schedule box last scrolled to. Kept while it is off the desk. */
-const seenBy = new WeakMap<HTMLElement, { live: string | null; heard: string | null }>()
+/** The picked, live and heard items each schedule box last scrolled to. Kept while it is off the desk. */
+const seenBy = new WeakMap<
+  HTMLElement,
+  { picked: string | null; live: string | null; heard: string | null }
+>()
 
 /**
- * Scroll the live item, or the item just heard, into view when it changes.
+ * Scroll the item picked, live or just heard into view when it changes.
  * A return to the desk only scrolls for a change made while away, so a list
  * the operator scrolled stays put. Stable, so it binds once per showing.
  */
 function followSchedule(box: HTMLDivElement | null) {
   if (!box) return
   let frame = 0
+  let callOff = () => {}
+  const drop = () => {
+    callOff()
+    cancelAnimationFrame(frame)
+  }
   const scrollTo = (id: string | null) => {
     if (!id) return
     const idx = useScheduleStore.getState().items.findIndex((i) => i.id === id)
@@ -76,28 +85,38 @@ function followSchedule(box: HTMLDivElement | null) {
       .querySelector(`[data-schedule-idx="${idx}"]`)
       ?.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" })
   }
-  const check = (s: { liveItem: ScheduleItem | null; highlightedId: string | null }) => {
+  const check = (s: {
+    activeItemId: string | null
+    liveItem: ScheduleItem | null
+    highlightedId: string | null
+  }) => {
     const seen = seenBy.get(box)
-    const now = { live: s.liveItem?.id ?? null, heard: s.highlightedId }
+    const now = { picked: s.activeItemId, live: s.liveItem?.id ?? null, heard: s.highlightedId }
+    const picked = now.picked !== seen?.picked
     const live = now.live !== seen?.live
     const heard = now.heard !== seen?.heard
     // A queued scroll is dropped even when nothing differs from what was
     // seen, since A to B and back to A before the frame must not show B.
-    cancelAnimationFrame(frame)
-    if (!live && !heard) return
+    drop()
+    if (!picked && !live && !heard) return
     // After React has painted the row. It only counts as seen once scrolled,
     // so a box hidden before the frame scrolls when it shows again.
-    frame = requestAnimationFrame(() => {
-      if (live) scrollTo(now.live)
-      if (heard) scrollTo(now.heard)
-      seenBy.set(box, now)
+    callOff = afterPresses(box, () => {
+      frame = requestAnimationFrame(() => {
+        if (picked) scrollTo(now.picked)
+        if (live) scrollTo(now.live)
+        if (heard) scrollTo(now.heard)
+        seenBy.set(box, now)
+      })
     })
   }
   check(useScheduleStore.getState())
   const off = useScheduleStore.subscribe(check)
+  const unfade = fadeEdges(box)
   return () => {
     off()
-    cancelAnimationFrame(frame)
+    drop()
+    unfade?.()
   }
 }
 
@@ -196,7 +215,7 @@ const ScheduleRow = memo(function ScheduleRow({
         if (what?.kind === "row") useScheduleStore.getState().moveItem(what.id, index)
       }}
       onClick={() => cueRow(item)}
-      onDoubleClick={unlessOnControl(() => {
+      onDoubleClick={doublePress(() => {
         cueRow(item)
         scheduleActions.commitLive()
       })}
@@ -442,7 +461,7 @@ export function SchedulePanel() {
       <div
         ref={followSchedule}
         // The margin and padding leave room for the ring around a focused row.
-        className="-m-1 min-h-0 flex-1 overflow-y-auto p-1 piece-band:piece-tiny:block!"
+        className="-m-1 min-h-0 flex-1 fade-edges overflow-y-auto p-1 piece-band:piece-tiny:block!"
         onDragOver={(e) => e.preventDefault()}
         onDrop={addDropped}
       >

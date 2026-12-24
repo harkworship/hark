@@ -3,6 +3,8 @@ import type { ActionId } from "@/lib/hotkeys"
 import { scheduleActions } from "@/stores"
 import { useBindings } from "@/lib/hotkeys-live"
 import { cn, SKIP_OUT_OF_VIEW } from "@/lib/utils"
+import { afterPresses, doublePress } from "@/lib/double-click"
+import { fadedBelow, fadeEdges } from "@/lib/fade-edges"
 import { formatBinding } from "@/lib/hotkeys"
 import type { ReactNode, KeyboardEvent } from "react"
 import { ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, ArrowDownIcon } from "lucide-react"
@@ -174,6 +176,7 @@ function PartList({ side, view, roomOff }: { side: Side; view: SideView; roomOff
   // row of this list has focus, focus follows the outline, so Enter shows the
   // part the arrows stepped to. A row reached with Tab passes its hold on
   // Space and Enter along, so Enter presses the new row and never Takes.
+  useLayoutEffect(() => fadeEdges(listRef.current), [])
   useLayoutEffect(() => {
     const list = listRef.current
     const row = list?.children[at] as HTMLElement | undefined
@@ -182,11 +185,16 @@ function PartList({ side, view, roomOff }: { side: Side; view: SideView; roomOff
     if (list.contains(document.activeElement) && document.activeElement !== button) {
       if (button) keepFocus(button, focusHoldsKeys(), { preventScroll: true })
     }
-    const top = row.offsetTop - list.offsetTop
-    const above = top - row.offsetHeight
-    if (above < list.scrollTop || top + row.offsetHeight > list.scrollTop + list.clientHeight) {
-      list.scrollTop = Math.max(0, list.clientHeight < row.offsetHeight * 2 ? top : above)
-    }
+    return afterPresses(list, () => {
+      const height = row.offsetHeight
+      const top = row.offsetTop - list.offsetTop
+      const above = top - height
+      // The outline never sits under the fade, which would dim the red one.
+      const room = list.clientHeight - fadedBelow(list)
+      if (above < list.scrollTop || top + height > list.scrollTop + room) {
+        list.scrollTop = Math.max(0, room < height * 2 ? top : above)
+      }
+    })
   }, [at, parts])
   const where =
     side === "preview" ? "in Preview" : roomOff ? "on screen, room screen off" : "on screen"
@@ -203,7 +211,7 @@ function PartList({ side, view, roomOff }: { side: Side; view: SideView; roomOff
         data-slot="slide-list"
         data-side={side}
         aria-label={side === "preview" ? "Parts in Preview" : "Parts on screen"}
-        className="flex min-h-0 shrink flex-col overflow-y-auto piece-row:max-h-7.5"
+        className="flex min-h-0 shrink fade-edges flex-col overflow-y-auto [--fade-top:0px] piece-row:max-h-7.5"
       >
         {parts.map((part, i) => (
           <PartRow
@@ -288,7 +296,7 @@ const PartRow = memo(function PartRow({
         aria-current={current ? "true" : undefined}
         aria-label={`${part.label}, ${words}${pageLabel ? `, ${pageLabel}` : ""}${current ? `, ${where}` : ""}`}
         onClick={part.go}
-        onDoubleClick={side === "preview" ? part.show : undefined}
+        onDoubleClick={side === "preview" && part.show ? doublePress(part.show) : undefined}
         onKeyDown={onKeyDown}
         className={cn(
           "flex h-7.5 w-full min-w-0 items-center gap-3 rounded-sm px-3 text-left text-sm leading-none outline-none focus-visible:shadow-focus",

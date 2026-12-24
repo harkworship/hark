@@ -10,7 +10,7 @@ import {
   PresentationIcon,
   TextQuoteIcon,
 } from "lucide-react"
-import { unlessOnControl } from "@/lib/double-click"
+import { doublePress } from "@/lib/double-click"
 import { cn } from "@/lib/utils"
 import { songIn } from "@/search/actions"
 import type { Row } from "@/search/rows"
@@ -95,7 +95,7 @@ export const FinderRow = memo(function FinderRow({
       // Keep focus in the field, so typing carries on.
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => does.point(row)}
-      onDoubleClick={unlessOnControl(() => does.send(row))}
+      onDoubleClick={doublePress(() => does.send(row))}
       className={cn(
         "flex min-h-15 cursor-default items-center gap-3.5 rounded-2xl px-3 py-2",
         on ? "bg-sel text-sel-text ring-1 ring-sel-edge" : "hover:bg-control",

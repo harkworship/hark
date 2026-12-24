@@ -1,7 +1,7 @@
 /** What the decks and the media in the Library have in common, as rows of a `RowList`. */
 import { useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react"
 import { pressesRow, wayBack } from "@/engine/key-focus"
-import { unlessOnControl } from "@/lib/double-click"
+import { doublePress } from "@/lib/double-click"
 import { startDrag, type Dragged } from "@/lib/dragged"
 import { ROW_HELP } from "./row-list"
 
@@ -33,7 +33,7 @@ export const rowProps = ({
   draggable: true,
   onDragStart: (e: DragEvent) => startDrag(e, drag),
   onClick: cue,
-  onDoubleClick: unlessOnControl(show),
+  onDoubleClick: doublePress(show),
   onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
     if (pressesRow(e)) cue()
   },

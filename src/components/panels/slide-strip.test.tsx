@@ -45,6 +45,7 @@ import { fetchChapter, forgetChapters } from "@/lib/chapters"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { songDesignOf } from "@/lib/song-style"
 import { SAMPLE_PRESENTATION } from "@/lib/sample-presentation"
+import { doubleClick } from "@/test/keys"
 import type { Presentation, ScheduleItem, Slide, TextElement, Verse } from "@/types"
 import { startKeymap } from "@/engine/keymap"
 import { setProgress } from "@/engine/program-progress"
@@ -286,9 +287,7 @@ describe("slide strip", () => {
     expect(onAirWords()).toBeUndefined()
 
     await act(async () => {
-      rows("preview")[1].click()
-      rows("preview")[1].click()
-      rows("preview")[1].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))
+      doubleClick(rows("preview")[1])
     })
     expect(onAirWords()).toBe("Holy 2")
     expect(states("screen")).toEqual(["default", "on-screen", "default"])
@@ -796,6 +795,43 @@ describe("slide strip scroll", () => {
     // Row 6 is still in view, so nothing moves.
     await act(async () => scheduleActions.previewSlide(5))
     expect(list().scrollTop).toBe(90)
+    // Once the last row in view is faded, the outline stops short of it.
+    list().toggleAttribute("data-more-below", true)
+    await act(async () => scheduleActions.previewSlide(4))
+    expect(list().scrollTop).toBe(90)
+    await act(async () => scheduleActions.previewSlide(5))
+    expect(list().scrollTop).toBe(120)
+  })
+
+  it.each(["preview", "screen"] as const)(
+    "keeps the rows still between the two presses of a double click (%s)",
+    async (side) => {
+      if (side === "screen") scheduleActions.commitLive()
+      await act(async () => root.render(<SlideStrip />))
+      vi.useFakeTimers()
+      try {
+        const list = document.querySelector<HTMLElement>(`ul[data-side="${side}"]`)!
+        const row = list.querySelectorAll("button")[3]!
+        act(() => void row.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })))
+        expect(row.dataset.state).not.toBe("default")
+        act(() => vi.advanceTimersByTime(490))
+        expect(list.scrollTop).toBe(0)
+        act(() => vi.advanceTimersByTime(20))
+        expect(list.scrollTop).toBe(60)
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  it("shows nothing when the second press of a double click lands on another row", async () => {
+    await act(async () => root.render(<SlideStrip />))
+    const [first, second] = [...list().querySelectorAll("button")]
+    await act(async () => doubleClick(second!, first))
+    expect(useScheduleStore.getState().liveItem).toBeNull()
+
+    await act(async () => doubleClick(second!))
+    expect(useScheduleStore.getState().liveSlideIndex).toBe(1)
   })
 })
 
