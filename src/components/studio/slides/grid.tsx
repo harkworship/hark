@@ -101,7 +101,8 @@ export function SlideGrid() {
         <div className="min-w-0 flex-1">
           <HintRow
             hints={[
-              ["Shift-click", "Add to selection"],
+              [`${MOD}click`, "Add to selection"],
+              ["Shift-click", "Select a range"],
               [`${MOD}←→`, "Move"],
               ["Del", "Delete"],
               ["Esc", "Close"],

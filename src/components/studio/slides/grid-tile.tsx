@@ -36,7 +36,8 @@ export const GridTile = memo(function GridTile({
   const aspect = size && size.w > 0 && size.h > 0 ? `${size.w} / ${size.h}` : "16 / 9"
   return (
     // The button is the option. The list item only lays the tile out, so the
-    // listbox holds options, and the menu button stays a Tab stop of its own.
+    // listbox holds options, and the menu button is a Tab stop of its own on
+    // the slide with focus.
     <li
       role="presentation"
       className={cn("group relative", dragging && "opacity-40")}
@@ -88,6 +89,8 @@ export const GridTile = memo(function GridTile({
       </button>
       <SlideMenuButton
         slideId={slide.id}
+        index={index}
+        tabbable={tabbable}
         hints
         className={cn(
           "absolute top-1.5 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100",

@@ -123,7 +123,9 @@ export function useGridPicks(slides: Slide[], cols: number) {
         ps().deleteSlides(ids)
         setSel([])
         const left = usePresentationStore.getState().draft?.slides ?? []
-        const next = left[Math.min(i, left.length - 1)]
+        // The slide that moved up into the place of this one.
+        const at = slides.slice(0, i).filter((s) => !ids.includes(s.id)).length
+        const next = left[Math.min(at, left.length - 1)]
         if (next) {
           focus(next.id)
           anchor.current = next.id

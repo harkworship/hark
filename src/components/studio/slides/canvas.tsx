@@ -280,7 +280,7 @@ export function SlidesCanvas() {
               tabIndex={0}
               role="application"
               aria-roledescription="slide canvas"
-              aria-label={`Slide canvas. ${elements.length} items. Arrows move, Tab picks the next item, Enter edits.`}
+              aria-label={`Slide canvas. ${elements.length} ${elements.length === 1 ? "item" : "items"}. Arrows move, Tab picks the next item, Enter edits.`}
               onKeyDown={(e) => onCanvasKey(e, { elements, selectedIds, single })}
               className="absolute rounded shadow-lifted outline-none focus-visible:shadow-focus"
               style={{

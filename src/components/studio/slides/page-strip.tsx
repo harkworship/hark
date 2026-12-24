@@ -84,10 +84,15 @@ export function HiddenBadge() {
 /** The "…" on a slide, with the shared slide menu. */
 export const SlideMenuButton = memo(function SlideMenuButton({
   slideId,
+  index,
+  tabbable,
   hints,
   className,
 }: {
   slideId: string
+  index: number
+  /** Only the slide Tab lands on has a menu Tab stops at, so a long deck isn't a hundred stops. */
+  tabbable: boolean
   /** Name the keys that do the same, for where a slide has them. */
   hints?: boolean
   className?: string
@@ -106,7 +111,8 @@ export const SlideMenuButton = memo(function SlideMenuButton({
       trigger={
         <button
           type="button"
-          aria-label="Slide options"
+          tabIndex={tabbable ? 0 : -1}
+          aria-label={`Slide ${index + 1} options`}
           className={cn(
             "relative flex size-7 items-center justify-center rounded-full bg-ink/85 text-text outline-none after:absolute after:-inset-1 hover:bg-control focus-visible:shadow-focus data-[state=open]:bg-chalk data-[state=open]:text-ink",
             className,
@@ -265,6 +271,8 @@ const StripThumb = memo(function StripThumb({
       </button>
       <SlideMenuButton
         slideId={slide.id}
+        index={index}
+        tabbable={tabbable}
         className={cn(
           "absolute top-1.5 right-1.5",
           !active &&

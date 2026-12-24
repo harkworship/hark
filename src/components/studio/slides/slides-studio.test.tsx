@@ -1499,11 +1499,19 @@ describe("SlidesStudio", () => {
         expect(li.getAttribute("role")).toBe("presentation")
         const option = li.querySelector('[role="option"]')!
         expect(option.parentElement).toBe(li)
-        // The menu button sits beside the option, not inside it, and Tab reaches it.
-        const menu = [...li.querySelectorAll("button")].find((b) => nameOf(b) === "Slide options")!
+        // The menu button sits beside the option, not inside it.
+        const menu = [...li.querySelectorAll("button")].find((b) => nameOf(b).endsWith(" options"))!
         expect(option.contains(menu)).toBe(false)
-        expect(menu.tabIndex).toBe(0)
       }
+    })
+
+    it("has Tab go from the slide with focus to its own menu button, and skip the others", async () => {
+      const stops = () => all("button", /^Slide \d options$/).filter((b) => b.tabIndex === 0)
+      const first = openGrid()
+      expect(stops().map(nameOf)).toEqual(["Slide 1 options"])
+      key(first, "ArrowRight")
+      await frames()
+      expect(stops().map(nameOf)).toEqual(["Slide 2 options"])
     })
 
     it("marks the active slide when the grid opens, as the strip does", () => {
@@ -1725,6 +1733,19 @@ describe("SlidesStudio", () => {
       expect(order()).toEqual([ids[1], ids[2]])
     })
 
+    it("puts the keys on the slide after the gap when several go", async () => {
+      act(() => ps().duplicateSlides(order()))
+      const ids = order()
+      openGrid()
+      click(get("option", /^Slide 2,/))
+      click(get("option", /^Slide 4,/), { shiftKey: true })
+      act(() => get("option", /^Slide 4,/).focus())
+      key(get("option", /^Slide 4,/), "Delete")
+      await frames()
+      expect(order()).toEqual([ids[0], ids[4], ids[5]])
+      expect(document.activeElement?.getAttribute("data-grid-button")).toBe(ids[4])
+    })
+
     it("duplicates and deletes every slide picked", () => {
       const ids = order()
       const first = openGrid()
@@ -1742,7 +1763,7 @@ describe("SlidesStudio", () => {
       const ids = order()
       openGrid()
       const dots = document.querySelector<HTMLElement>(
-        `[data-grid-slide="${ids[0]}"] [aria-label="Slide options"]`,
+        `[data-grid-slide="${ids[0]}"] [aria-label$=" options"]`,
       )!
       act(() => dots.focus())
       key(dots, "Enter")
@@ -1775,6 +1796,13 @@ describe("SlidesStudio", () => {
       expect(get("status", "Moved to position 1")).toBeTruthy()
     })
 
+    it("has one menu button that Tab stops at, the slide being edited's", () => {
+      const stops = () => all("button", /^Slide \d options$/).filter((b) => b.tabIndex === 0)
+      expect(stops().map(nameOf)).toEqual(["Slide 1 options"])
+      key(get("button", /^Slide 1,/), "ArrowRight")
+      expect(stops().map(nameOf)).toEqual(["Slide 2 options"])
+    })
+
     it("steps between slides with the arrows", () => {
       const ids = order()
       const strip = get("button", /^Slide 1,/)
@@ -1801,17 +1829,25 @@ describe("SlidesStudio", () => {
     /** Press an entry in the "…" menu of a slide in the strip. */
     function fromMenu(id: string, entry: RegExp) {
       const dots = document.querySelector<HTMLElement>(
-        `[data-strip-slide="${id}"] [aria-label="Slide options"]`,
+        `[data-strip-slide="${id}"] [aria-label$=" options"]`,
       )!
       act(() => dots.focus())
       key(dots, "Enter")
       click(get("menuitem", entry))
     }
 
+    it("says the menu closed when the slide goes and takes the menu with it", async () => {
+      const [first] = order()
+      fromMenu(first!, /^Delete/)
+      await frames(3)
+      expect(order()).not.toContain(first)
+      expect(studioUi.get().menuOpen).toBe(false)
+    })
+
     it("names no keys in a slide's menu that only work in the grid", async () => {
       const ids = order()
       const dots = document.querySelector<HTMLElement>(
-        `[data-strip-slide="${ids[0]}"] [aria-label="Slide options"]`,
+        `[data-strip-slide="${ids[0]}"] [aria-label$=" options"]`,
       )!
       act(() => dots.focus())
       key(dots, "Enter")
