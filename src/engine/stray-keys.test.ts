@@ -151,6 +151,34 @@ describe("words typed on the page, by an operator who thinks a field has the key
     expect(take).toHaveBeenCalledTimes(1)
   })
 
+  const openWindow = (inside: string) => {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<div role="dialog" aria-modal="true" id="window">${inside}</div>`,
+    )
+    document.querySelector<HTMLElement>("#window > *")!.focus()
+  }
+  const closeWindow = () => {
+    document.querySelector("#window")!.remove()
+    row().focus()
+  }
+
+  it("show nothing when they began at a window that is closed since", () => {
+    openWindow("<button>Close</button>")
+    type("grace")
+    closeWindow()
+    key("Space")
+    expect(take).not.toHaveBeenCalled()
+  })
+
+  it("let the page show at once what was picked by typing in a window's field", () => {
+    openWindow("<input />")
+    type("grace")
+    closeWindow()
+    key("Space")
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
   it("never hold back Blank, for the operator whose finger slipped first", () => {
     key("KeyV")
     key("KeyB")

@@ -42,9 +42,10 @@ const TYPING_MS = 1000
 let typedAt = 0
 
 /**
- * Whether this Space or Enter goes on from a letter that does nothing here, so
- * it is part of what is being typed. A B still blanks: hiding the screen after
- * a slip of the finger can't wait, and it's undone with the same key.
+ * Whether this Space or Enter goes on from a letter that does nothing where it
+ * was typed, so it is part of what is being typed. A B still blanks: hiding the
+ * screen after a slip of the finger can't wait, and it's undone with the same
+ * key. Also notes such a letter, so every one typed outside a field comes here.
  */
 export function isTyping(e: KeyboardEvent, bound: boolean): boolean {
   if (e.ctrlKey || e.metaKey || e.altKey) return false
