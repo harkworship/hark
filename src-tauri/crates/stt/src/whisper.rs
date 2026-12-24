@@ -53,7 +53,7 @@ fn extract_segments(state: &WhisperState, eot: i32, start_ms: u64) -> (String, V
         let Some(segment) = state.get_segment(index) else {
             continue;
         };
-        let text = segment.to_str_lossy().unwrap_or_default();
+        let text = without_halves(&segment.to_str_lossy().unwrap_or_default());
         let mut segment_count = 0;
         let segment_probability: f64 = (0..segment.n_tokens())
             .filter_map(|token| segment.get_token(token))
@@ -91,6 +91,11 @@ fn extract_segments(state: &WhisperState, eot: i32, start_ms: u64) -> (String, V
         words,
         probability / f64::from(tokens.max(1)),
     )
+}
+
+/// Whisper hears music as note signs, and can stop halfway through one. A half reads as "\u{FFFD}".
+fn without_halves(text: &str) -> String {
+    text.replace(char::REPLACEMENT_CHARACTER, "")
 }
 
 #[derive(Debug)]

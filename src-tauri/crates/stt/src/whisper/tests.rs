@@ -26,6 +26,13 @@ fn closed_audio() -> mpsc::Receiver<AudioFrame> {
 }
 
 #[test]
+fn half_a_note_sign_is_not_a_word() {
+    let heard = |bytes| without_halves(&String::from_utf8_lossy(bytes));
+    assert_eq!(heard(b" \xE2\x99").trim(), "");
+    assert_eq!(heard("Amen caf\u{E9} \u{266A}".as_bytes()), "Amen caf\u{E9} \u{266A}");
+}
+
+#[test]
 fn connected_only_after_the_model_loads() {
     let (tx, mut rx) = mpsc::channel(4);
     let loaded = load_then_connect(
