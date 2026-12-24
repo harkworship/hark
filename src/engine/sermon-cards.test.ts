@@ -251,7 +251,9 @@ describe("saving into the summary folder", () => {
       title: "Summary was not saved",
       action: { label: "Choose folder" },
     })
-    expect(failed!.detail).toContain("the disk is full")
+    expect(failed!.detail).toBe(
+      "Hark couldn't save it: the disk is full. Free some space, then try again. Or pick another folder, and it saves there.",
+    )
     cloud.writeFails = null
     vi.mocked(open).mockResolvedValueOnce("/media/usb/Sermons" as never)
     failed!.action!.run()

@@ -22,10 +22,12 @@ import { useBibleStore } from "@/stores/bible-store"
 import { isHeld, useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import { useSettingsStore } from "@/stores/settings-store"
+import { useUiStore } from "@/stores/ui-store"
 import { sanitizeOverrides } from "@/lib/hotkeys"
 import { island, SETTLE_MS } from "./island"
 import { keepFocus } from "./key-focus"
 import { startKeymap } from "./keymap"
+import { sermon } from "./sermon"
 
 const toggleBlank = useBroadcastStore.getState().toggleBlack
 
@@ -58,12 +60,25 @@ describe("operator keys", () => {
   afterEach(() => {
     stop()
     useBroadcastStore.setState({ toggleBlack: toggleBlank })
+    useUiStore.getState().setHelpOpen(false)
     vi.restoreAllMocks()
   })
 
   it("takes on Space from the page", () => {
     press(document.body, { code: "Space", key: " " })
     expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("starts the sermon on Alt+S, once however long it is held, and opens the keys on ?", () => {
+    const toggle = vi.spyOn(sermon, "toggle").mockImplementation(() => {})
+    press(document.body, { code: "KeyS", key: "s", altKey: true })
+    press(document.body, { code: "KeyS", key: "s", altKey: true, repeat: true })
+    expect(toggle).toHaveBeenCalledTimes(1)
+    expect(useUiStore.getState().helpOpen).toBe(false)
+
+    press(document.body, { code: "Slash", key: "?", shiftKey: true })
+    expect(useUiStore.getState().helpOpen).toBe(true)
+    expect(toggle).toHaveBeenCalledTimes(1)
   })
 
   /** What the webview does for Tab: keydown, focus moves, keyup. */

@@ -65,6 +65,19 @@ describe("the sermon summary draft on disk", () => {
     })
   })
 
+  it("is written once for changes that come close together", async () => {
+    await boot()
+    await persist.hydrateSermonSummary()
+    summary.getState().applyResult("Grace.", ["Grace."], 120, 1)
+    await vi.advanceTimersByTimeAsync(300)
+    summary.getState().editPoint(0, "Grace.", "Grace alone.")
+    await vi.advanceTimersByTimeAsync(300)
+    summary.getState().editPoint(0, "Grace alone.", "By grace alone.")
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(file.saves).toBe(1)
+    expect(draft().current).toMatchObject({ paragraphs: ["By grace alone."] })
+  })
+
   it("keeps the title through a restart, and reads an older draft that has none", async () => {
     await boot()
     await persist.hydrateSermonSummary()

@@ -563,6 +563,21 @@ describe("summary themes", () => {
     expect(bg(row()!.slides[0])).toBe(notesBg)
   })
 
+  it("gives an earlier sermon's points the new theme, and keeps them that sermon's", () => {
+    rewrite([G, P])
+    summaryDeck.add()
+    const earlier = deckId()
+    sum().reset()
+    sum().applyResult([L, G].join("\n\n"), [L, G], 200, Date.now(), "Next sermon")
+    useSettingsStore.setState({ summaryThemeId: "mine" })
+    const item = sched().items.find(
+      (i) => i.kind === "presentation" && i.presentationId === earlier,
+    )
+    const slides = item?.kind === "presentation" ? item.slides : []
+    expect(slides.map(bg)).toEqual(["#123456", "#123456"])
+    expect(slides.map(text)).toEqual([G, P])
+  })
+
   it("a pick for one deck redraws Preview and waiting points, and the on-air point waits for Show", () => {
     rewrite([G, P, L])
     summaryDeck.add()

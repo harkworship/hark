@@ -131,15 +131,21 @@ describe("a key a busy computer hands over after the click that followed it", ()
 })
 
 describe("words typed on the page, by an operator who thinks a field has the keys", () => {
-  const type = (text: string) => {
+  const type = (text: string, each = 300) => {
     for (const letter of text) {
       key(letter === " " ? "Space" : `Key${letter.toUpperCase()}`)
-      vi.advanceTimersByTime(300)
+      vi.advanceTimersByTime(each)
     }
   }
 
   it("show nothing", () => {
     type("o come b")
+    key("Enter")
+    expect(take).not.toHaveBeenCalled()
+  })
+
+  it("show nothing when a slow word ends in a letter that has a job of its own", () => {
+    type("job", 600)
     key("Enter")
     expect(take).not.toHaveBeenCalled()
   })

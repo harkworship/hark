@@ -428,6 +428,20 @@ describe("heard passages and chapters in Heard today", () => {
     ])
   })
 
+  it("shows and adds a passage's first verse when its chapter can't be loaded", async () => {
+    const bible = invoke.getMockImplementation()!
+    invoke.mockImplementation((cmd, args) =>
+      cmd === "get_chapter" ? Promise.reject(new Error("db busy")) : bible(cmd, args),
+    )
+    const show = vi.spyOn(bibleActions, "showVerse").mockImplementation(() => {})
+    await showHeardVerse(heard({}))
+    expect(show).toHaveBeenCalledWith(romans(1))
+    await addHeardVerse(heard({}))
+    expect(useScheduleStore.getState().items).toMatchObject([
+      { kind: "scripture", verses: [{ verse: 1 }] },
+    ])
+  })
+
   it("says so and adds nothing when the words can't be loaded", async () => {
     invoke.mockImplementation(() => Promise.reject(new Error("db closed")))
     const warn = vi.spyOn(notify, "warn").mockImplementation(() => {})

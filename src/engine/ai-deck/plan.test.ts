@@ -88,9 +88,12 @@ describe("cleanBuilderPlan", () => {
     const plan = clean([
       slideOf({ role: "lyrics", title: "Amazing grace", sub: "how sweet the sound" }),
       slideOf({ role: "announcement", title: "Picnic", when: "Sunday" }),
+      slideOf({ role: "announcement", title: "This week", what: "Choir practice" }),
     ])
     expect(plan.slides[0].lyric).toBe("Amazing grace\nhow sweet the sound")
     expect(plan.slides[1]).toMatchObject({ what: "Picnic", when: "Sunday" })
+    // An event it was given stays.
+    expect(plan.slides[2]).toMatchObject({ what: "Choir practice" })
   })
 
   it("drops empty slides, and a scripture slide with no reference", () => {

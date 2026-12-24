@@ -807,6 +807,18 @@ describe("removing a PowerPoint deck", () => {
     expect(invokeMock).not.toHaveBeenCalledWith("delete_pptx", expect.anything())
   })
 
+  it("leaves nothing for Blank to bring back when its slide was blanked", async () => {
+    clearStage()
+    scheduleActions.cuePresentation(seedDeck(frames("r1")), 1)
+    scheduleActions.commitLive()
+    useBroadcastStore.getState().toggleBlack()
+
+    await removeDeck("deck")
+    useBroadcastStore.getState().toggleBlack()
+
+    expect(useBroadcastStore.getState().programSlide).toBeNull()
+  })
+
   it("drops its row so Page Down cues the next remaining deck without airing it", async () => {
     clearStage()
     const deck = seedDeck(frames("r1"))
