@@ -14,6 +14,7 @@ import { splitVerseRefs } from "@/lib/verse-refs"
 import { useTranscriptStore } from "@/stores"
 import { useTranscription } from "@/hooks/use-transcription"
 import { useSermonSummary, useWordsHeard } from "@/hooks/use-sermon-summary"
+import { isSignedOut } from "@/components/sermon/summary-piece/shared"
 import { shownLayout, useDesks } from "@/desks/store"
 
 /** "just now" under a minute, then "Xm ago", then "Xh ago". */
@@ -175,6 +176,10 @@ export function TranscriptPanel() {
   // The Sermon summary piece shows the points in full, so this short version
   // only shows on a desk without it.
   const summaryOnDesk = useDesks((s) => shownLayout(s).summary !== undefined)
+  // With summaries off, or no account to write them, sermon mode only keeps
+  // time, so there is nothing to wait for here. Points already written stay.
+  const summariesOn = useSettingsStore((s) => s.summariesEnabled)
+  const updates = summariesOn && !isSignedOut(sermon)
   const { isTranscribing, isStarting, startTranscription, stopTranscription } = useTranscription()
   const empty = useTranscriptStore((s) => s.segments.length === 0 && s.currentPartial === "")
   const setupDone = useSettingsStore((s) => s.setupDone)
@@ -242,7 +247,7 @@ export function TranscriptPanel() {
         </div>
       </div>
 
-      {sermon.enabled && !summaryOnDesk && (
+      {sermon.enabled && !summaryOnDesk && (updates || sermon.paragraphs.length > 0) && (
         <div className="shrink-0 border-t border-hairline">
           <div className="flex items-center gap-2 px-3 pt-2">
             <SparklesIcon className="size-3 text-action" />
@@ -273,7 +278,7 @@ export function TranscriptPanel() {
               size="sm"
               className={SUMMARY_BUTTON}
               onClick={sermon.refreshNow}
-              disabled={sermon.status === "updating"}
+              disabled={!updates || sermon.status === "updating"}
             >
               <RefreshCwIcon
                 className={cn("size-3", sermon.status === "updating" && "animate-spin")}

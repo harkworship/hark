@@ -33,7 +33,9 @@ vi.mock("@/components/ui/panel-header", async (load) => {
   return { ...real, PanelHeader }
 })
 
+import { useCloudStore } from "@/stores/cloud-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import type { TranscriptSegment } from "@/types"
 import { TranscriptPanel } from "./transcript-panel"
@@ -105,6 +107,29 @@ describe("the short sermon summary under the transcript", () => {
     act(() => root.unmount())
     useTranscriptStore.setState({ segments: [] })
     useSermonSummaryStore.setState({ enabled: false })
+  })
+
+  it.each([
+    ["summaries are off", () => useSettingsStore.setState({ summariesEnabled: false })],
+    ["there is no account", () => useCloudStore.setState({ phase: "signedOut" })],
+  ])("isn't waited for while %s, and keeps the points it has", async (_, stop) => {
+    const root = createRoot(document.body.appendChild(document.createElement("div")))
+    const refresh = () =>
+      [...document.querySelectorAll("button")].find((b) => b.textContent === "Refresh")
+    useSermonSummaryStore.setState({ enabled: true, paragraphs: [] })
+    await act(async () => root.render(<TranscriptPanel />))
+    expect(refresh()?.disabled).toBe(false)
+
+    act(stop)
+    expect(document.body.textContent).not.toContain("Sermon summary")
+    act(() => useSermonSummaryStore.setState({ paragraphs: ["Grace is given."] }))
+    expect(document.body.textContent).toContain("Grace is given.")
+    expect(refresh()?.disabled).toBe(true)
+
+    act(() => root.unmount())
+    useSermonSummaryStore.setState({ enabled: false, paragraphs: [] })
+    useSettingsStore.setState({ summariesEnabled: true })
+    useCloudStore.setState({ phase: "unknown" })
   })
 })
 
