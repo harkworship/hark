@@ -5,6 +5,7 @@ import { refreshRenderedDeck, removeDeck } from "@/engine/deck-render"
 import { notify } from "@/engine/notify"
 import { pickFiles } from "@/engine/pick"
 import { isSummaryDeck } from "@/engine/summary-deck"
+import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { scheduleActions } from "@/stores/schedule-store"
 import { exportPresentation, reportExport } from "@/lib/presentation-files"
@@ -26,7 +27,10 @@ export function usePresentations() {
     usePresentationStore.getState().openNew()
   }, [])
 
-  /** Open a parsed/blank deck in the object editor. */
+  /**
+   * Open a parsed/blank deck in the object editor, at its slide on air (or the
+   * one Blank holds), else the one in Preview, else the first.
+   */
   const edit = useCallback((id: string) => {
     // Each rewrite redraws today's summary deck, so edits made in the Studio would be lost.
     if (isSummaryDeck(id)) {
@@ -36,7 +40,13 @@ export function usePresentations() {
       })
       return
     }
-    usePresentationStore.getState().openEditor(id)
+    const ps = usePresentationStore.getState()
+    const { programSlide, preBlackSlide, previewSlide } = useBroadcastStore.getState()
+    const slides = ps.items.find((p) => p.id === id)?.slides
+    const at = [programSlide, preBlackSlide, previewSlide].find((shown) =>
+      slides?.some((s) => s.id === shown?.id),
+    )
+    ps.openEditor(id, at?.id)
   }, [])
 
   /** Pick `.pptx` and `.harkpres` files and import them. */

@@ -49,7 +49,7 @@ export const editor: Part<EditorState> = (set, get) => ({
       future: [],
     })
   },
-  openEditor: (id) => {
+  openEditor: (id, slideId) => {
     const found = get().items.find((i) => i.id === id)
     if (!found) return
     const draft = migratePresentation(structuredClone(found), defaultMaster)
@@ -59,7 +59,7 @@ export const editor: Part<EditorState> = (set, get) => ({
       activeThemeId: null,
       editingId: id,
       draft,
-      activeSlideId: draft.slides[0]?.id ?? null,
+      activeSlideId: (draft.slides.find((s) => s.id === slideId) ?? draft.slides[0])?.id ?? null,
       masterMode: false,
       selectedIds: [],
       past: [],

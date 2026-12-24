@@ -67,7 +67,8 @@ export interface EditorState {
   masterMode: boolean
   selectedIds: string[]
   openNew: () => void
-  openEditor: (id: string) => void
+  /** Opens the deck at the slide given, or at its first when it has no such slide. */
+  openEditor: (id: string, slideId?: string) => void
   closeEditor: () => void
   saveEditor: () => void
   setActiveSlide: (slideId: string) => void

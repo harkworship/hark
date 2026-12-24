@@ -116,6 +116,42 @@ describe("PresentationsTab deck card", () => {
     await act(async () => edit.click())
     expect(usePresentationStore.getState().isEditorOpen).toBe(true)
   })
+
+  it("opens Edit slides at the slide on air, then the one in Preview, then the first", async () => {
+    const ps = usePresentationStore.getState
+    const id = ps().items[0]!.id
+    ps().openEditor(id)
+    ps().insertSlide(null)
+    ps().insertSlide(null)
+    ps().saveEditor()
+    ps().closeEditor()
+    const deck = ps().items[0]!
+    const place = () => deck.slides.findIndex((s) => s.id === ps().activeSlideId) + 1
+    await act(async () => root.render(<PresentationsTab />))
+    const edit = async () => {
+      await act(async () => button("Edit slides").click())
+      const at = place()
+      await act(async () => ps().closeEditor())
+      return at
+    }
+    expect(await edit()).toBe(1)
+
+    await act(async () => scheduleActions.cuePresentation(deck, 1))
+    expect(await edit()).toBe(2)
+
+    await act(async () => {
+      scheduleActions.commitLive()
+      scheduleActions.cuePresentation(deck, 2)
+    })
+    expect(await edit()).toBe(2)
+
+    // Blank keeps the slide to bring back, so that is still the one to mend.
+    await act(async () => useBroadcastStore.getState().toggleBlack())
+    expect(await edit()).toBe(2)
+
+    await act(async () => useBroadcastStore.getState().clearProgram())
+    expect(await edit()).toBe(3)
+  })
 })
 
 describe("Add to schedule", () => {
