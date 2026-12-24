@@ -218,6 +218,20 @@ function onKeyUp(e: KeyboardEvent): void {
 }
 
 /**
+ * WebKit looks for where Shift+Tab goes from the spot last clicked. When that
+ * was the words or the icon inside a control, it finds the same control again,
+ * however often it's pressed. Focus put back on the control makes it look from
+ * there.
+ */
+function lookFromControl(): void {
+  const el = document.activeElement
+  if (!(el instanceof HTMLElement) || el === document.body || !el.firstElementChild) return
+  if (focusHoldsKeys()) return
+  el.blur()
+  el.focus({ preventScroll: true })
+}
+
+/**
  * Note a key press as it arrives. Returns the control the key before it
  * pressed, or null, so the caller can tell a control that went away with it.
  */
@@ -225,7 +239,10 @@ export function noteKey(e: KeyboardEvent): Element | null {
   pressed = null
   const last = keyPressed
   keyPressed = null
-  if (isTab(e) && !e.altKey && !e.ctrlKey && !e.metaKey) tabPending = true
+  if (isTab(e) && !e.altKey && !e.ctrlKey && !e.metaKey) {
+    if (e.shiftKey && !e.defaultPrevented) lookFromControl()
+    tabPending = true
+  }
   return last
 }
 

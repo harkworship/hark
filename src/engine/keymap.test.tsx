@@ -107,6 +107,30 @@ describe("operator keys", () => {
     expect(take).toHaveBeenCalledTimes(1)
   })
 
+  it("puts focus back on a control clicked on its icon, so Shift+Tab leaves it", () => {
+    const back = { key: "Tab", code: "Tab", shiftKey: true }
+    const b = button()
+    const icon = b.appendChild(document.createElement("span"))
+    const put = vi.fn()
+    b.addEventListener("focus", put)
+    icon.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    b.focus()
+    press(b, back)
+    expect(put).toHaveBeenCalledTimes(2)
+    expect(document.activeElement).toBe(b)
+    // The click still gave Space to Take.
+    b.dispatchEvent(new KeyboardEvent("keyup", { ...back, bubbles: true }))
+    press(b, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+
+    // One Tab reached is left alone.
+    b.blur()
+    tabTo(b)
+    put.mockClear()
+    press(b, back)
+    expect(put).not.toHaveBeenCalled()
+  })
+
   it("takes on Space after a click left focus on a button, until Tab moves it there", () => {
     const b = button()
     b.dispatchEvent(new Event("pointerdown", { bubbles: true }))
