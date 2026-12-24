@@ -143,7 +143,7 @@ function HexField({ value, onCommit }: { value: string; onCommit: (hex: string) 
     setDraft(value)
   }
   const valid = normalizeHex(draft)
-  // What Enter sent, so the blur that follows does not send it again.
+  // What Enter sent or Esc dropped, so the blur that follows does not send it.
   const sent = useRef<string | null>(null)
   return (
     <label className="flex min-w-32 flex-1 items-center gap-2 rounded-full bg-control px-3">
@@ -163,8 +163,13 @@ function HexField({ value, onCommit }: { value: string; onCommit: (hex: string) 
           else if (valid !== sent.current && valid !== normalizeHex(value)) onCommit(valid)
         }}
         onKeyDown={(e) => {
+          // Esc drops what was typed. With nothing typed it closes the panel.
+          if (e.key === "Escape" && draft === value) return
           e.stopPropagation()
-          if (e.key === "Enter" && valid) {
+          if (e.key === "Escape") {
+            sent.current = valid
+            setDraft(value)
+          } else if (e.key === "Enter" && valid) {
             sent.current = valid
             onCommit(valid)
           }

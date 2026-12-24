@@ -88,6 +88,7 @@ export const GridTile = memo(function GridTile({
       </button>
       <SlideMenuButton
         slideId={slide.id}
+        hints
         className={cn(
           "absolute top-1.5 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100",
           slide.hidden ? "right-10" : "right-1.5",

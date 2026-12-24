@@ -9,6 +9,7 @@ import { Chip, Helper, Section, SidePanel } from "../../shell"
 import { themeUi, useThemeUi } from "../studio-ui"
 import { BUNDLED_FONTS, fontKind, type FontInfo } from "../fonts"
 import { setRole, type TextRole } from "../actions"
+import { useListKeys } from "../../use-list-keys"
 import { useSongMode, useVerseName, useVerseText } from "../words"
 
 /** The text role the panel works on: the picked one, or the verse. */
@@ -33,9 +34,21 @@ function RoleSwitch({ role }: { role: TextRole }) {
 
 type FontFilter = "all" | "serif" | "sans"
 
-function FontRow({ family, on, onPick }: { family: string; on: boolean; onPick: () => void }) {
+function FontRow({
+  family,
+  on,
+  onPick,
+  ...stop
+}: {
+  family: string
+  on: boolean
+  onPick: () => void
+  tabIndex: number
+  onFocus: () => void
+}) {
   return (
     <button
+      {...stop}
       type="button"
       role="option"
       aria-selected={on}
@@ -80,24 +93,35 @@ export function FontsPanel() {
   const brandFonts = [brand.verse, brand.reference].filter(
     (f, i, all): f is string => !!f && all.indexOf(f) === i,
   )
-  const sections: { title: string; fonts: FontInfo[]; action?: React.ReactNode }[] = [
-    {
-      title: "Brand fonts",
-      fonts: brandFonts.map((family) => ({ family, kind: fontKind(family) })).filter(keep),
-      action: (
-        <Button variant="link" size="sm" onClick={() => themeUi.openTab("brand")}>
-          Edit
-        </Button>
-      ),
-    },
-    {
-      title: "Recently used",
-      fonts: recent.map((family) => ({ family, kind: fontKind(family) })).filter(keep),
-    },
-    { title: "In Hark", fonts: BUNDLED_FONTS.filter(keep) },
-    { title: "On this computer", fonts: system.filter(keep) },
-  ]
-  const total = sections.reduce((n, s) => n + s.fonts.length, 0)
+  const onComputer = system.filter(keep)
+  const sections: { title: string; fonts: FontInfo[]; more?: number; action?: React.ReactNode }[] =
+    [
+      {
+        title: "Brand fonts",
+        fonts: brandFonts.map((family) => ({ family, kind: fontKind(family) })).filter(keep),
+        action: (
+          <Button variant="link" size="sm" onClick={() => themeUi.openTab("brand")}>
+            Edit
+          </Button>
+        ),
+      },
+      {
+        title: "Recently used",
+        fonts: recent.map((family) => ({ family, kind: fontKind(family) })).filter(keep),
+      },
+      { title: "In Hark", fonts: BUNDLED_FONTS.filter(keep) },
+      {
+        title: "On this computer",
+        fonts: onComputer.slice(0, SYSTEM_LIMIT),
+        more: onComputer.length - SYSTEM_LIMIT,
+      },
+    ].filter((s) => s.fonts.length > 0)
+  // A font can be in two sections, so each row goes by its section too.
+  const rows = sections.flatMap((s) => s.fonts.map((f) => ({ ...f, key: s.title + f.family })))
+  const keys = useListKeys(
+    rows.map((r) => r.key),
+    rows.find((r) => r.family === current)?.key,
+  )
   return (
     <SidePanel title="Fonts" onClose={themeUi.closePanel}>
       <RoleSwitch role={role} />
@@ -106,7 +130,8 @@ export function FontsPanel() {
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => e.stopPropagation()}
+          // Esc goes on, to close the panel.
+          onKeyDown={(e) => e.key !== "Escape" && e.stopPropagation()}
           placeholder="Search fonts"
           aria-label="Search fonts"
           className="min-w-0 flex-1 bg-transparent text-[14px] text-text outline-none placeholder:text-text-3"
@@ -125,28 +150,23 @@ export function FontsPanel() {
           </Chip>
         ))}
       </div>
-      <div role="listbox" aria-label="Fonts">
-        {sections
-          .filter((s) => s.fonts.length > 0)
-          .map((s) => (
-            <Section key={s.title} title={s.title} action={s.action}>
-              {s.fonts
-                .slice(0, s.title === "On this computer" ? SYSTEM_LIMIT : undefined)
-                .map((f) => (
-                  <FontRow
-                    key={s.title + f.family}
-                    family={f.family}
-                    on={f.family === current}
-                    onPick={() => pick(f.family)}
-                  />
-                ))}
-              {s.title === "On this computer" && s.fonts.length > SYSTEM_LIMIT && (
-                <Helper>Search to find the other {s.fonts.length - SYSTEM_LIMIT} fonts.</Helper>
-              )}
-            </Section>
-          ))}
+      <div role="listbox" aria-label="Fonts" onKeyDown={keys.onKeyDown}>
+        {sections.map((s) => (
+          <Section key={s.title} title={s.title} action={s.action}>
+            {s.fonts.map((f) => (
+              <FontRow
+                key={s.title + f.family}
+                family={f.family}
+                on={f.family === current}
+                onPick={() => pick(f.family)}
+                {...keys.option(s.title + f.family)}
+              />
+            ))}
+            {!!s.more && s.more > 0 && <Helper>Search to find the other {s.more} fonts.</Helper>}
+          </Section>
+        ))}
       </div>
-      {total === 0 && <Helper>No font matches “{query}”.</Helper>}
+      {rows.length === 0 && <Helper>No font matches “{query}”.</Helper>}
     </SidePanel>
   )
 }

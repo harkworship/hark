@@ -180,8 +180,12 @@ export function slideMenuTitle(slideId: string): string {
   return i === -1 ? "Slide" : `Slide ${i + 1} · ${slideTitle(slides[i]!.elements)}`
 }
 
-/** One menu for a slide, shared by the grid and the page strip. */
-export function slideMenu(slideId: string): MenuSpec {
+/**
+ * One menu for a slide, shared by the grid and the page strip. With `hints`
+ * it names the grid's keys. In the strip Ctrl+D copies the picked item, not
+ * the slide, and Del does nothing.
+ */
+export function slideMenu(slideId: string, hints = false): MenuSpec {
   const s = usePresentationStore.getState()
   const draft = s.draft
   const slide = draft?.slides.find((x) => x.id === slideId)
@@ -196,7 +200,7 @@ export function slideMenu(slideId: string): MenuSpec {
     { label: "Add slide after", icon: PlusIcon, onSelect: () => s.insertSlide(slideId) },
     {
       label: many ? `Duplicate ${targets.length} slides` : "Duplicate",
-      hint: KEY.duplicate,
+      hint: hints ? KEY.duplicate : undefined,
       icon: CopyPlusIcon,
       onSelect: () => s.duplicateSlides(targets),
     },
@@ -232,7 +236,7 @@ export function slideMenu(slideId: string): MenuSpec {
     "separator",
     {
       label: many ? `Delete ${targets.length} slides` : "Delete",
-      hint: KEY.delete,
+      hint: hints ? KEY.delete : undefined,
       icon: Trash2Icon,
       onSelect: () => {
         s.deleteSlides(targets)

@@ -23,6 +23,12 @@ const setSel = (ids: string[]) => studioUi.set({ slideSel: ids })
 const stillIn = (slides: Slide[], sel: string[]) =>
   sel.filter((id) => slides.some((s) => s.id === id))
 
+/** The slides from where the last pick started to `id`. It starts at `from` when that slide is gone. */
+function rangeTo(anchor: { current: string | null }, slides: Slide[], from: string, id: string) {
+  if (!slides.some((s) => s.id === anchor.current)) anchor.current = from
+  return rangeIds(slides, anchor.current, id)
+}
+
 /** The picked slides, the focused one, and the clicks and keys that act on them. */
 export function useGridPicks(slides: Slide[], cols: number) {
   const activeSlideId = usePresentationStore((s) => s.activeSlideId)
@@ -50,7 +56,7 @@ export function useGridPicks(slides: Slide[], cols: number) {
     const picked = stillIn(slides, studioUi.get().slideSel)
     setFocusId(id)
     if (e.shiftKey) {
-      setSel(rangeIds(slides, anchor.current, id))
+      setSel(rangeTo(anchor, slides, id, id))
     } else if (e.ctrlKey || e.metaKey) {
       setSel(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id])
       anchor.current = id
@@ -86,7 +92,7 @@ export function useGridPicks(slides: Slide[], cols: number) {
       case "focus": {
         const next = slides[Math.max(0, Math.min(slides.length - 1, i + cmd.delta))]
         if (!next) return
-        if (cmd.extend) setSel(rangeIds(slides, anchor.current ?? id, next.id))
+        if (cmd.extend) setSel(rangeTo(anchor, slides, id, next.id))
         else {
           setSel([next.id])
           anchor.current = next.id
@@ -118,7 +124,10 @@ export function useGridPicks(slides: Slide[], cols: number) {
         setSel([])
         const left = usePresentationStore.getState().draft?.slides ?? []
         const next = left[Math.min(i, left.length - 1)]
-        if (next) focus(next.id)
+        if (next) {
+          focus(next.id)
+          anchor.current = next.id
+        }
         say(ids.length > 1 ? `Deleted ${ids.length} slides` : "Slide deleted")
         return
       }

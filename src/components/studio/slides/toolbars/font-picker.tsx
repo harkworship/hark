@@ -2,6 +2,7 @@
 import { useFonts } from "@/hooks/use-fonts"
 import { useState } from "react"
 import { StudioPopover, ToolButton } from "../../shell"
+import { useListKeys } from "../../use-list-keys"
 import { studioUi } from "../studio-ui"
 import { TypeIcon, ChevronDownIcon, SearchIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -26,6 +27,9 @@ export function FontPicker({
   const matches = q ? fonts.filter((f) => f.toLowerCase().includes(q)) : fonts
   const shown = matches.slice(0, FONT_LIMIT)
   const name = (f: string) => f.split(",")[0]!.replace(/["']/g, "")
+  // A deck can name a font without its fallbacks, as an imported one does.
+  const inUse = shown.find((f) => f === value) ?? shown.find((f) => name(f) === name(value))
+  const keys = useListKeys(shown, inUse)
 
   return (
     <StudioPopover
@@ -74,17 +78,23 @@ export function FontPicker({
           className="min-w-0 flex-1 bg-transparent text-[14px] text-text outline-none placeholder:text-text-3"
         />
       </label>
-      <div role="listbox" aria-label="Fonts" className="mt-2 max-h-80 overflow-y-auto">
+      <div
+        role="listbox"
+        aria-label="Fonts"
+        onKeyDown={keys.onKeyDown}
+        className="mt-2 max-h-80 overflow-y-auto"
+      >
         {shown.map((f) => (
           <button
             key={f}
             type="button"
             role="option"
-            aria-selected={f === value}
+            aria-selected={f === inUse}
+            {...keys.option(f)}
             onClick={() => onPick(f)}
             className={cn(
               "flex h-10 w-full items-center rounded-sm px-3 text-left text-[16px] text-text outline-none hover:bg-control-hover focus-visible:shadow-focus",
-              f === value && "bg-control-hover",
+              f === inUse && "bg-control-hover",
             )}
             style={{ fontFamily: cssFamily(f) }}
           >
