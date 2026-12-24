@@ -1,5 +1,6 @@
 /** The Slides piece, with a half for Preview and one for the screen. */
 import { cn } from "@/lib/utils"
+import { reducedMotion } from "@/lib/motion"
 import { PIECE_SHELL } from "@/components/ui/piece"
 import { useState, useEffect } from "react"
 import { EmptyObject } from "@/components/ui/empty-state"
@@ -102,14 +103,6 @@ function useArrival(hasPreview: boolean, hasScreen: boolean): Side | null {
     return arrived
   }
   return was.arrived
-}
-
-/** Whether the system asks for less motion. */
-function reducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-  )
 }
 
 /** How long the split takes, as the split-animate classes in index.css. */

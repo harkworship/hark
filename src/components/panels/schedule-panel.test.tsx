@@ -252,6 +252,18 @@ describe("schedule scroll", () => {
     expect(scrolled).toEqual([])
   })
 
+  it("jumps to the live item with no glide when the computer asks for less motion", async () => {
+    const how: unknown[] = []
+    Element.prototype.scrollIntoView = (o) => void how.push((o as ScrollIntoViewOptions).behavior)
+    act(() => useScheduleStore.setState({ liveItem: other }))
+    await frame()
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("reduce") }))
+    act(() => useScheduleStore.setState({ liveItem: item }))
+    await frame()
+    vi.unstubAllGlobals()
+    expect(how).toEqual(["smooth", "auto"])
+  })
+
   it("shows the item that went live just before the piece was hidden", async () => {
     scrolled.length = 0
     act(() => useScheduleStore.setState({ liveItem: other }))

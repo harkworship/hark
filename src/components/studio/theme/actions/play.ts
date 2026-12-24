@@ -9,6 +9,7 @@ import {
   FOREGROUND_DELAY_RATIO,
 } from "@/lib/transition"
 import { useSettingsStore } from "@/stores/settings-store"
+import { reducedMotion } from "@/lib/motion"
 import { sampleOf, themeUi } from "../studio-ui"
 import { onStage } from "./edit"
 
@@ -19,13 +20,6 @@ const PLAY_HOLD_MS = 700
 
 let playTimer: ReturnType<typeof setTimeout> | null = null
 let playRuns = 0
-
-function reducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-  )
-}
 
 /** The transition this theme airs with, the same way the output resolves it. */
 export function playSpec(t: BroadcastTheme): TransitionSpec {

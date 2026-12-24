@@ -10,6 +10,7 @@ import { startEngine } from "@/engine"
 import { notify } from "@/engine/notify"
 import { transcription } from "@/engine/transcription"
 import { announceKeyChanges } from "@/lib/key-notice"
+import { reducedMotion } from "@/lib/motion"
 import { readBibleNames, retryBibleNames } from "@/app/bible-names"
 import { announceLibraryFault } from "@/app/library-notice"
 import { loadSavedData } from "@/app/startup"
@@ -42,7 +43,7 @@ const EASE_ENTER = "cubic-bezier(0, 0, 0, 1)"
  * fade with no movement.
  */
 function riseIn() {
-  const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+  const still = reducedMotion()
   const parts = document.querySelectorAll<HTMLElement>(
     '[data-slot="top-bar"], [data-slot="island"], [data-piece], [data-slot="first-launch"] > *',
   )

@@ -8,6 +8,7 @@ import { RoomOffTag } from "@/components/ui/monitor"
 import { Button } from "@/components/ui/button"
 import { unlessOnControl } from "@/lib/double-click"
 import { dragged, startDrag } from "@/lib/dragged"
+import { scrollBehavior } from "@/lib/motion"
 import { cn, REVEAL_IN_ROW } from "@/lib/utils"
 import { notify } from "@/engine/notify"
 import {
@@ -73,7 +74,7 @@ function followSchedule(box: HTMLDivElement | null) {
     const idx = useScheduleStore.getState().items.findIndex((i) => i.id === id)
     box
       .querySelector(`[data-schedule-idx="${idx}"]`)
-      ?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+      ?.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" })
   }
   const check = (s: { liveItem: ScheduleItem | null; highlightedId: string | null }) => {
     const seen = seenBy.get(box)

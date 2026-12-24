@@ -31,6 +31,7 @@ import { songOnAir, verseOnAir } from "@/engine/heard-shown"
 import { focusHoldsKeys, keepFocus, pressesRow } from "@/engine/key-focus"
 import { clearHeardToday } from "@/engine/undo-clear"
 import { unlessOnControl } from "@/lib/double-click"
+import { scrollBehavior } from "@/lib/motion"
 import { cn } from "@/lib/utils"
 import type { DetectionResult, SongDetectionResult } from "@/types"
 
@@ -335,7 +336,7 @@ function useRowsBelow() {
     const next = Array.from(list.querySelectorAll<HTMLElement>('[data-slot="heard-row"]')).find(
       (row) => row.getBoundingClientRect().bottom > bottom + 1,
     )
-    next?.scrollIntoView({ block: "start", behavior: "smooth" })
+    next?.scrollIntoView({ block: "start", behavior: scrollBehavior() })
     if (next) keepFocus(next, focusHoldsKeys(), { preventScroll: true })
   }
 

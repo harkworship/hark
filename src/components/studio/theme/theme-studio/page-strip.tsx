@@ -4,6 +4,7 @@ import { useBroadcastStore } from "@/stores"
 import { useThemeUi } from "../studio-ui"
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react"
 import { isChorusSlide, slideDeps } from "@/lib/song-style"
+import { scrollBehavior } from "@/lib/motion"
 import { showSlide, onStage } from "../actions"
 import { cn } from "@/lib/utils"
 import { LiveThumb } from "../thumb"
@@ -19,7 +20,7 @@ const subscribeStage = (onChange: () => void) => {
 
 /** A page of the strip each way. */
 function scrollStrip(list: HTMLElement, dir: 1 | -1) {
-  list.scrollBy?.({ left: dir * Math.max(120, list.clientWidth * 0.8), behavior: "smooth" })
+  list.scrollBy?.({ left: dir * Math.max(120, list.clientWidth * 0.8), behavior: scrollBehavior() })
 }
 
 /** Set the strip's arrows through the DOM, so scrolling never renders React. */
