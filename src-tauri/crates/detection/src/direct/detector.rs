@@ -295,7 +295,7 @@ impl DirectDetector {
             // The joined line already starts with the held fragment and the sentence before it.
             self.carry.forget_before();
         }
-        let tokens = parser::tokenize(&text);
+        let tokens = parser::tokenize_in_order(&text);
         let line = Line {
             text: &text,
             tokens: &tokens,

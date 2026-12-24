@@ -17,6 +17,7 @@ mod later;
 mod leads;
 mod not_verses;
 mod numbers;
+mod ordinals;
 mod put_offs;
 mod ranges;
 mod refusals;
@@ -57,7 +58,8 @@ pub(super) use not_verses::{
 };
 pub use numbers::parse_spoken_number;
 pub(super) use numbers::{chapter_before, verse_before};
-pub(crate) use numbers::{consume_number_at, grouped_hundreds, number_prefix, ordinal};
+pub(crate) use numbers::{consume_number_at, grouped_hundreds, number_prefix, ordinal, verse_prefix};
+pub(super) use ordinals::tokenize_in_order;
 pub(crate) use put_offs::{later_other_talk, puts_off, PutOff};
 pub(super) use ranges::{bare_verse, range_lead};
 #[cfg(test)]

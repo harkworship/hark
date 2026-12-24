@@ -5007,3 +5007,79 @@ fn talk_of_a_verse_with_no_number_keeps_the_chapter() {
         assert!(best(&[said]) < 0.8, "{said}");
     }
 }
+
+#[test]
+fn a_chapter_and_a_verse_said_in_order_are_read_after_the_book() {
+    for (said, expected) in [
+        ("Romans the eighth chapter and the first verse.", "Romans 8:1"),
+        ("Romans, the 8th chapter and the 1st verse.", "Romans 8:1"),
+        ("Romans the eighth chapter, verse 28.", "Romans 8:28"),
+        ("The eighth chapter of Romans, the twenty-eighth verse.", "Romans 8:28"),
+        ("The sixteenth verse of John chapter 3.", "John 3:16"),
+        ("The hundred and twenty-first chapter of Psalms, the first verse.", "Psalms 121:1"),
+        ("Psalm 119, the one hundred and fifth verse.", "Psalms 119:105"),
+        ("John chapter 3, the sixteenth verse.", "John 3:16"),
+        ("John chapter 3, the 16th verse.", "John 3:16"),
+        ("John chapter 3 and the sixteenth verse says that God loved the world.", "John 3:16"),
+        ("The book of Isaiah, the fifty third chapter and the fifth verse.", "Isaiah 53:5"),
+        ("Turn to Matthew, sixth chapter, thirty-third verse.", "Matthew 6:33"),
+    ] {
+        assert_eq!(queued(&[said]), [[expected]], "{said}");
+    }
+    let range = "John chapter 3, from the sixteenth verse to the eighteenth verse.";
+    assert_eq!(DirectDetector::new().detect(range)[0].verse_ref.verse_end, Some(18));
+    assert_eq!(queued(&["Turn to the book of Isaiah, the fifty-third chapter."]), [["Isaiah 53:1"]]);
+    assert_eq!(
+        refs(&["Turn to John chapter 3", "the sixteenth verse."]).concat().last().map(String::as_str),
+        Some("John 3:16")
+    );
+}
+
+#[test]
+fn a_first_or_a_second_of_something_else_names_no_verse() {
+    for said in [
+        "John chapter 3, the first time I read it I cried.",
+        "John chapter 3, the third verse of the hymn says the same.",
+        "Psalm 23, the first verse I learned as a child.",
+        "Romans chapter 8, the first two verses.",
+        "Romans chapter 8, my first verse for today.",
+        "Romans chapter 8, the second and third verse.",
+        "Romans chapter 8, the third to the twelfth verse.",
+    ] {
+        let found = refs(&[said]).concat();
+        assert!(found.iter().all(|name| name.ends_with(":1")), "{said}: {found:?}");
+    }
+    for said in [
+        "Mark, the second chapter of my life has begun.",
+        "My first verse is for the children.",
+        "Ruth, the third chapter of your thesis is due.",
+        "The first verse of the song and the second verse.",
+    ] {
+        assert!(refs(&[said]).concat().is_empty(), "{said}");
+    }
+    // After a verse was read, a first verse of anything else is not the passage's.
+    for said in [
+        "The first verse I learned as a child was about sheep.",
+        "The first verse in the Bible says God created.",
+        "The first verse of the Bible says God created.",
+        "Second verse, everybody.",
+    ] {
+        assert!(refs(&["Romans 8:28.", said])[1].is_empty(), "{said}");
+    }
+}
+
+#[test]
+fn a_psalm_past_a_hundred_is_read_all_in_words() {
+    for (said, expected) in [
+        ("Psalm one nineteen, one oh five.", "Psalms 119:105"),
+        ("Psalm one nineteen one oh five.", "Psalms 119:105"),
+        ("Psalm one nineteen, verse one oh five.", "Psalms 119:105"),
+        ("Psalm one twenty one, one to three.", "Psalms 121:1"),
+        ("Psalm one oh three, five.", "Psalms 103:5"),
+        ("Psalm one nineteen.", "Psalms 119:1"),
+        ("Turn to Psalm one thirty nine, please.", "Psalms 139:1"),
+    ] {
+        assert_eq!(refs(&[said]), [[expected]], "{said}");
+    }
+    assert!(refs(&["Psalm one, two people came."]).concat().is_empty());
+}

@@ -19,7 +19,7 @@ pub(crate) fn ordinal(word: &str) -> Option<i32> {
 
 /// "eighth", "twentieth" or "8th" as a number, for chapters said as
 /// ordinals. `ordinal` above covers only the three that start book names.
-fn chapter_ordinal(word: &str) -> Option<i32> {
+pub(super) fn chapter_ordinal(word: &str) -> Option<i32> {
     const ORDINALS: [&str; 19] = [
         "first",
         "second",
@@ -73,26 +73,38 @@ fn chapter_ordinal(word: &str) -> Option<i32> {
 /// name, and `text` is what they were cut from.
 pub(crate) fn chapter_before(tokens: &[Token<'_>], text: &str) -> Option<i32> {
     let rest = before_of(tokens)?;
-    let word = |token: &Token<'_>| &text[token.start..token.end];
-    let tens =
-        |token: &Token<'_>| spoken(&[*token], 0).filter(|value| value % 10 == 0 && *value >= 20);
-    let sum = |before: &Token<'_>, unit: &Token<'_>| {
-        let unit = chapter_ordinal(word(unit)).filter(|unit| *unit < 10);
-        unit.zip(tens(before)).map(|(unit, tens)| tens + unit)
-    };
     match rest {
-        // "twenty-first chapter of" and "twenty first chapter of"
-        [.., before, dash, unit, chapter]
-            if chapter_word(chapter) && dash.kind == Kind::Dash && tens(before).is_some() =>
-        {
-            sum(before, unit)
+        [before @ .., chapter] if chapter_word(chapter) => {
+            ordinal_at_end(before, text).map(|(number, _)| number)
         }
-        [.., before, unit, chapter] if chapter_word(chapter) && tens(before).is_some() => {
-            sum(before, unit)
-        }
-        [.., unit, chapter] if chapter_word(chapter) => chapter_ordinal(word(unit)),
         _ => number_after(rest, chapter_word, consume_number_at),
     }
+}
+
+/// The order `tokens` ends on, as in "eighth", "twenty-first" or "one hundred and fifth", and
+/// the token it starts at.
+pub(super) fn ordinal_at_end(tokens: &[Token<'_>], text: &str) -> Option<(i32, usize)> {
+    let (last, rest) = tokens.split_last()?;
+    let unit = chapter_ordinal(&text[last.start..last.end])?;
+    let ends_on = |rest: &[Token<'_>], kind: Kind<'_>| rest.last().is_some_and(|token| token.kind == kind);
+    let number_at = |end: usize| Some((spoken(tokens, end.checked_sub(1)?)?, end - 1));
+    // "Twenty-first", but "chapter twenty, first verse" when "chapter" comes before.
+    let (number, start) = number_at(rest.len() - usize::from(ends_on(rest, Kind::Dash)))
+        .filter(|&(tens, at)| {
+            unit < 10
+                && (20..100).contains(&tens)
+                && tens % 10 == 0
+                && !(at > 0 && chapter_word(&tokens[at - 1]))
+        })
+        .map_or((unit, rest.len()), |(tens, at)| (tens + unit, at));
+    let joined = start - usize::from(tokens[..start].last().is_some_and(|token| token.is_word("and")));
+    let Some((100, hundred)) = number_at(joined).filter(|_| number < 100) else {
+        return Some((number, start));
+    };
+    Some(match number_at(hundred).filter(|(count, _)| (1..10).contains(count)) {
+        Some((count, at)) => (100 * count + number, at),
+        None => (100 + number, hundred),
+    })
 }
 
 /// The verse in "verse 5 of", when `before` ends with it. `before` is every
@@ -230,6 +242,18 @@ pub(crate) fn consume_number_at(tokens: &[Token<'_>], start: usize) -> Option<(i
 }
 
 pub(crate) fn number_prefix(text: &str) -> Option<(i32, &str)> {
+    prefix(text, consume_number_at)
+}
+
+/// [`number_prefix`] for a verse, which "one oh five" may name in Psalm 119.
+pub(crate) fn verse_prefix(text: &str) -> Option<(i32, &str)> {
+    prefix(text, explicit_verse_number)
+}
+
+fn prefix(
+    text: &str,
+    read: impl Fn(&[Token<'_>], usize) -> Option<(i32, usize)>,
+) -> Option<(i32, &str)> {
     let mut head = [Token {
         kind: Kind::Other,
         start: 0,
@@ -240,7 +264,7 @@ pub(crate) fn number_prefix(text: &str) -> Option<(i32, &str)> {
         .zip(lex(text))
         .map(|(slot, token)| *slot = token)
         .count();
-    let (number, end) = consume_number_at(&head[..count], 0)?;
+    let (number, end) = read(&head[..count], 0)?;
     Some((number, &text[head[end - 1].end..]))
 }
 

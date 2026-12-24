@@ -2,7 +2,7 @@
 //! chapter 4".
 
 use super::{BareNumberContext, ChapterChange, ReadingAdvance, ReadingMode, STALE_FRAGMENTS};
-use crate::direct::parser::number_prefix;
+use crate::direct::parser::{number_prefix, verse_prefix};
 
 impl ReadingMode {
     /// Looks for a chapter command such as "chapter N", "next chapter", or
@@ -395,7 +395,7 @@ fn asks_for_chapter(text: &str, book: &str, reading_on: bool) -> bool {
 /// Parses a digit or spoken number at the start of `text`. Accepts 1 to 176,
 /// the most verses in any chapter.
 fn parse_number_token(text: &str) -> Option<i32> {
-    number_prefix(text).map(|(number, _)| number).filter(|number| (1..=176).contains(number))
+    verse_prefix(text).map(|(number, _)| number).filter(|number| (1..=176).contains(number))
 }
 
 /// Reads a chapter and optional verse. "chapter 3" gives `(3, None)`.
@@ -409,7 +409,7 @@ pub(super) fn extract_chapter_and_verse(text: &str) -> Option<(i32, Option<i32>)
             if let Some(verse_pos) = rest_after_chapter.find("verse ") {
                 let verse_rest = &rest_after_chapter[verse_pos + "verse ".len()..];
                 log::debug!("[EXTRACT] Found 'verse' at pos {verse_pos}, verse_rest: {verse_rest:?}");
-                if let Some((verse, _)) = parse_number_and_rest(verse_rest) {
+                if let Some((verse, _)) = verse_prefix(verse_rest) {
                     log::debug!("[EXTRACT] Parsed verse={verse}");
                     return Some((chapter, Some(verse)));
                 }
@@ -427,7 +427,7 @@ pub(super) fn extract_chapter_and_verse(text: &str) -> Option<(i32, Option<i32>)
         log::debug!("[EXTRACT] Number-first pattern: chapter={chapter}, rest: {rest_after_number:?}");
         let rest = rest_after_number.trim_start_matches(|c: char| c == ',' || c.is_whitespace());
         if let Some(verse_rest) = rest.strip_prefix("verse ") {
-            if let Some((verse, _)) = parse_number_and_rest(verse_rest) {
+            if let Some((verse, _)) = verse_prefix(verse_rest) {
                 return Some((chapter, Some(verse)));
             }
         }

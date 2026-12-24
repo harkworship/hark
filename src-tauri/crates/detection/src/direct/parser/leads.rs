@@ -2,6 +2,7 @@
 
 use super::address::{chapter_talk, chapter_word, verse_separator, verse_word, Address, Talk};
 use super::not_verses::{quantity_word, verse_talk, NOT_PLURALS};
+use super::numbers::chapter_ordinal;
 use super::ranges::{explicit_verse_number, verse_range};
 use super::room::address_len;
 use super::tokens::{pause, Kind, Token};
@@ -109,6 +110,9 @@ fn said_on(rest: &[Token<'_>]) -> Option<usize> {
     let another = between
         .last()
         .is_some_and(|word| word.is_any(&["next", "last", "another", "previous"]));
+    // "Psalm one hundred and nineteenth, verse one" goes on with its number.
+    let counted = first.is_word("and")
+        && matches!(between.get(1).map(|token| token.kind), Some(Kind::Word(word)) if chapter_ordinal(word).is_some());
     let end = said
         .iter()
         .position(|token| token.kind == Kind::Stop)
@@ -116,6 +120,7 @@ fn said_on(rest: &[Token<'_>]) -> Option<usize> {
     (of_the_chapter
         && !quantity_word(first)
         && !another
+        && !counted
         && !between.iter().any(other)
         && !(0..end).any(|word| song_word(rest, word))
         && !points_back(&spoken(between), &spoken(&said[1..]), true))

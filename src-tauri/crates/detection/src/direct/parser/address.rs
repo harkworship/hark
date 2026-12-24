@@ -116,11 +116,12 @@ pub(super) fn ignore_intro(token: &Token<'_>) -> bool {
 fn chapter_number(tokens: &[Token<'_>], start: usize, grouped: bool) -> Option<(i32, usize)> {
     if grouped {
         if let Some((number, end)) = grouped_hundreds(tokens, start) {
-            // "one nineteen, verse one oh five": a comma may come before the "verse".
-            let next = end + usize::from(tokens.get(end).is_some_and(|t| t.kind == Kind::Comma));
-            if number <= 150
-                && (end == tokens.len() || tokens.get(next).is_some_and(verse_separator))
-            {
+            // "one nineteen, verse one oh five", "one nineteen, one oh five" and "one nineteen."
+            // Psalm 1 has only six verses, so none of them can be a verse of it.
+            let closes = |next: &Token<'_>| {
+                verse_separator(next) || next.is_number() || matches!(next.kind, Kind::Comma | Kind::Stop)
+            };
+            if number <= 150 && tokens.get(end).is_none_or(closes) {
                 return Some((number, end));
             }
         }

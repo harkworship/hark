@@ -1439,3 +1439,14 @@ fn test_context_resets_after_full_reference() {
     assert_eq!(change.new_chapter, 3);
     assert_eq!(change.start_verse, Some(5));
 }
+
+#[test]
+fn a_verse_past_a_hundred_is_followed_when_said_in_words() {
+    let verses = (1..=176).map(|verse| (verse, format!("Words of verse {verse}."))).collect();
+    for said in ["Verse one oh five.", "Let us go to verse one hundred and five."] {
+        let mut rm = ReadingMode::new();
+        assert!(rm.start(1, 19, "Psalms", 119, 100, Vec::clone(&verses)));
+        let advance = rm.check_transcript(said).map(|advance| advance.verse);
+        assert_eq!(advance, Some(105), "{said}");
+    }
+}
