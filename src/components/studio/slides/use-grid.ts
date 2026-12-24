@@ -8,6 +8,7 @@ import {
   type MouseEvent,
 } from "react"
 import { notify } from "@/engine/notify"
+import { startMove } from "@/lib/dragged"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { Slide } from "@/types/presentation"
 import { gridCommand } from "../keys"
@@ -165,7 +166,7 @@ export function useGridDrag(slides: Slide[], picks: ReturnType<typeof useGridPic
       if (!id) return
       if (!picked.includes(id)) setSel([id])
       setDrag(picked.includes(id) ? picked : [id])
-      e.dataTransfer.effectAllowed = "move"
+      startMove(e)
     },
     onDragOver: (e: DragEvent<HTMLElement>) => {
       if (!drag) return

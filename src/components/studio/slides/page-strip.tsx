@@ -22,6 +22,7 @@ import {
   PlusIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { startMove } from "@/lib/dragged"
 import { ALT } from "@/lib/keys"
 import { scrollBehavior } from "@/lib/motion"
 import { cn, SKIP_OUT_OF_VIEW } from "@/lib/utils"
@@ -430,7 +431,7 @@ export function PageStrip() {
           const id = (e.target as HTMLElement).dataset.stripButton
           if (!id) return
           setDrag(id)
-          e.dataTransfer.effectAllowed = "move"
+          startMove(e)
         }}
         onDragEnd={() => {
           setDrag(null)

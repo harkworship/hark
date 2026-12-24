@@ -12,6 +12,7 @@ import {
   Volume2Icon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { startMove } from "@/lib/dragged"
 import { ALT } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 import { usePresentationStore } from "@/stores/presentation-store"
@@ -102,7 +103,7 @@ export function LayersTab() {
               draggable
               onDragStart={(e) => {
                 setDragId(el.id)
-                e.dataTransfer.effectAllowed = "move"
+                startMove(e)
               }}
               onDragEnd={() => {
                 setDragId(null)

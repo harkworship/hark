@@ -232,17 +232,27 @@ function focusCanvas() {
   return c
 }
 
-/** Drag a tile or row to one side of another and let go. jsdom has no sizes, so 0 is the middle. */
+/**
+ * Drag a tile or row to one side of another and let go. jsdom has no sizes, so 0
+ * is the middle. As in WebKitGTK, a drag that carries nothing is offered to nothing.
+ */
 function dragSlide(from: Element, to: Element, side: "before" | "after", letGo = "drop") {
+  const carried = new Map<string, string>()
+  const dataTransfer = {
+    setData: (type: string, data: string) => void carried.set(type, data),
+    getData: (type: string) => carried.get(type) ?? "",
+  }
   const send = (el: Element, type: string) => {
     const e = new Event(type, { bubbles: true, cancelable: true })
     const at = side === "before" ? -1 : 1
-    Object.assign(e, { dataTransfer: {}, clientX: at, clientY: at })
+    Object.assign(e, { dataTransfer, clientX: at, clientY: at })
     act(() => void el.dispatchEvent(e))
   }
   send(from, "dragstart")
-  send(to, "dragover")
-  send(to, letGo)
+  if (carried.size > 0) {
+    send(to, "dragover")
+    send(to, letGo)
+  }
 }
 
 describe("SlidesStudio", () => {

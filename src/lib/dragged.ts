@@ -25,6 +25,15 @@ export function startDrag(e: DragEvent, what: Dragged) {
   e.dataTransfer.effectAllowed = what.kind === "row" ? "move" : "copy"
 }
 
+/**
+ * A move within one list, which keeps for itself what is moving. The drag still
+ * has to carry something: WebKitGTK offers an empty one to nothing.
+ */
+export function startMove(e: DragEvent) {
+  e.dataTransfer.setData(TYPE, "null")
+  e.dataTransfer.effectAllowed = "move"
+}
+
 /** What a drop brought, or null when it is not one of ours. */
 export function dragged(e: DragEvent): Dragged | null {
   try {
