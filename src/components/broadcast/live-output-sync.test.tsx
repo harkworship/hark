@@ -220,11 +220,11 @@ describe("program video and output player together", () => {
       expect(vi.mocked(HTMLMediaElement.prototype.pause).mock.contexts).toContain(output())
       expect(play()).not.toHaveBeenCalled()
 
+      // Both set off at once, so they stay together.
       useBroadcastStore.getState().setProgramMedia(patch)
+      expect(enginePlayed()).toBe(true)
       await deliver()
       expect(play().mock.contexts).toContain(output())
-      output().dispatchEvent(new Event("playing"))
-      expect(enginePlayed()).toBe(true)
       for (const v of [engine(), output()]) expect(v.currentTime).toBeCloseTo(from)
     },
   )

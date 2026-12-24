@@ -276,7 +276,8 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
     stoppedShort = false
     setProgramEnded(finished)
     setProgress({ currentTime: 0, duration: 0 })
-    if (useOutputStore.getState().outputOpen) {
+    // One that comes back ended stands still, so there is no start to wait for.
+    if (useOutputStore.getState().outputOpen && !next.ended) {
       hold = setTimeout(release, holdCeilingSeconds(outgoing) * 1000)
     }
   }
