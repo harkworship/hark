@@ -58,7 +58,7 @@ pub enum CaptureError {
     #[error("could not scale or save the picture: {0}")]
     Encode(String),
     #[error("taking a picture of the screen is not supported on this system")]
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "only a system with no way to take a picture says it")]
     Unsupported,
 }
 
@@ -331,17 +331,17 @@ mod tests {
         }
     }
 
-    #[allow(clippy::unnecessary_wraps)]
+    #[allow(clippy::unnecessary_wraps, reason = "it stands in for a capture, which can fail")]
     fn frame(byte: u8) -> Result<Capture, String> {
         Ok(Capture::Frame(vec![byte; 4]))
     }
 
-    #[allow(clippy::unnecessary_wraps)]
+    #[allow(clippy::unnecessary_wraps, reason = "compared with what `next` gives, which may be none")]
     fn frame_update(byte: u8) -> Option<PictureUpdate> {
         frame_at(byte, 0)
     }
 
-    #[allow(clippy::unnecessary_wraps)]
+    #[allow(clippy::unnecessary_wraps, reason = "compared with what `next` gives, which may be none")]
     fn frame_at(byte: u8, rev: u64) -> Option<PictureUpdate> {
         Some(PictureUpdate::Frame(vec![byte; 4], rev))
     }

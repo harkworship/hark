@@ -159,7 +159,7 @@ fn semantic(
         .collect();
     st.map.push(ms(t));
     let t = Instant::now();
-    #[expect(clippy::cast_possible_truncation)]
+    #[expect(clippy::cast_possible_truncation, reason = "good for 584 million years")]
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()

@@ -202,7 +202,7 @@ impl FromRequestParts<Arc<Hub>> for Authed {
 
     /// Let a request through only when it carries the session key, and only
     /// while the server has not been stopped.
-    #[allow(clippy::unused_async_trait_impl)]
+    #[allow(clippy::unused_async_trait_impl, reason = "axum's trait is async")]
     async fn from_request_parts(parts: &mut Parts, hub: &Arc<Hub>) -> Result<Self, Response> {
         if hub.gate.run(|| ()).is_none() {
             return Err(error_body(StatusCode::SERVICE_UNAVAILABLE, "Remote is off"));

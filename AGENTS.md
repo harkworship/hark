@@ -48,7 +48,7 @@ Use these words, and use them the same way every time.
 - **outputs** are the main screen (`live-output` window), the stage display (`stage-display` window) and the NDI feed.
 - **heard** means detection found something in the sermon: a verse, a hymn number or a song title. It opens a card in the island.
 - **island** is the notice area at the top centre. All operator messages go through it.
-- **piece** is one movable, resizable part of the main window (Schedule, Transcript, Preview, On screen, Search, Slides, Heard today, Live captions).
+- **piece** is one movable, resizable part of the main window (Schedule, Transcript, Preview, On screen, Search, Slides, Heard today, Live captions, Sermon summary, Sermon timer).
 - **desk** is a saved arrangement of pieces, switched with Alt+1 to Alt+9.
 - **Light** and **Booth** are the two interface themes. Booth is the dark one for sound booths.
 - **Mono** is the design system. Its tokens live in `src/index.css`.

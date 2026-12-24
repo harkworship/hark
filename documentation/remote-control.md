@@ -185,7 +185,7 @@ curl -N http://192.168.1.40:8080/api/v1/events -H "X-Hark-Key: YOUR_KEY"
 
 ### GET /api/v1/picture
 
-The latest picture of the main screen as `image/jpeg`, with `Cache-Control: no-store` the picture's number in `X-Hark-Picture` and the `screen_rev` it was taken at in `X-Hark-Picture-Rev`. Operator keys and keys with no role (scripts) can read it. A preacher key gets 403. It returns 204 when there is no picture: the main screen is closed, nothing has been captured yet, or no operator phone is connected so Hark isn't capturing.
+The latest picture of the main screen as `image/jpeg`, with `Cache-Control: no-store`, the picture's number in `X-Hark-Picture` and the `screen_rev` it was taken at in `X-Hark-Picture-Rev`. Operator keys and keys with no role (scripts) can read it. A preacher key gets 403. It returns 204 when there is no picture: the main screen is closed, nothing has been captured yet, or no operator phone is connected so Hark isn't capturing.
 
 The event stream tells you when there is a new one. For operator streams Hark sends `event: picture` with `{"seq":12,"state":"ok","rev":40}` whenever the picture changes. `state` is `ok`, `closed` (the main screen window isn't open) or `failed` (Hark couldn't take it). `rev` is the `screen_rev` the picture was taken at. Fetch `/api/v1/picture` only when you see a new `seq`, and show it only while the status's `screen_rev` matches its rev and the screen isn't blanked. Otherwise it is a picture of something the room no longer sees. Preacher streams never get this event.
 

@@ -177,8 +177,8 @@ Open the Manage Hymnals dialog from the Library's Songs tab (Ctrl+L, or Cmd+L on
 
 - **On and off**: every hymnal has a switch, built-in ones too. One that's off is left out of song lists, searches and what Hark hears, and its row says "Off". Songs from it that are already in the schedule, Preview or on screen keep working. The row that a number said on its own ("hymn 250") goes to says "Hymn numbers go here".
 - **Add a hymnal**: the packs Hark offers are listed under the installed ones, each added with one press. A pack's hymnals can be renamed and deleted like imported ones.
-- **Rename**: click the pencil icon on any hymnal that isn't built in, type a new name, press Enter or click the checkmark to confirm.
-- **Delete**: click the bin icon, then click the amber **Confirm** button that appears (auto-resets after 3 seconds if you change your mind).
+- **Rename**: click the pencil icon on any hymnal that isn't built in, type a new name, press Enter, click the checkmark or click anywhere else to save it. Esc keeps the old name.
+- **Delete**: click the bin icon. Hark asks "Remove <name> from the library?", with **Keep it** and **Remove**.
 - **Deleting a hymnal does not break schedule items.** Schedule items snapshot their section text at the time they are added to the schedule; deleting the source hymnal leaves existing schedule entries intact.
 
 ---

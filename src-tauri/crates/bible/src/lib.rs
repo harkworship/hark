@@ -1,7 +1,7 @@
 //! Bible database access for the Hark application.
 //!
-//! Stores and reads Bible translations, books, verses and cross-references
-//! in `SQLite`. Full-text search uses FTS5 with BM25 ranking.
+//! Stores and reads Bible translations, books and verses, and hymnals, in
+//! `SQLite`. Full-text search uses FTS5 with BM25 ranking.
 //!
 //! # Key types
 //!

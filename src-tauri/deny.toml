@@ -4,7 +4,7 @@
 [advisories]
 yanked = "deny"
 ignore = [
-    { id = "RUSTSEC-2026-0192", reason = "ttf-parser has no maintainer. It has no known hole, its last version is from 2024, and it only reads fonts through fontdb. Look again when fontdb moves off it." },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser has no maintainer. It has no known hole, its last version is from 2024, and it only reads fonts, for fontdb and for the ones a deck brings. Look again when fontdb moves off it." },
 ]
 
 # Licences that let us ship Hark's installers. One that isn't here fails the

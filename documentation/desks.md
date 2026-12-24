@@ -51,7 +51,7 @@ Edit mode is visibly different from normal operation:
 - A dashed Glacier outline surrounds the work area.
 - The top island shows "Editing" followed by the desk name, with Undo alongside it.
 - Add piece and Done appear in the top bar.
-- A hint reads "Drag to move · pull an edge to resize · Esc cancels".
+- A hint reads "Drag to move · pull an edge to resize · Esc cancels a drag or leaves".
 
 Drag a piece to move it. Pull an edge or corner to resize it. Use Undo to reverse a layout change, Done to save the layout, or Escape to cancel the edit.
 

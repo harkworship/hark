@@ -148,7 +148,7 @@ pub(super) fn unused_second(
             return true;
         }
         let (lead, rest) = (&tokens[from..at], &tokens[at..]);
-        #[allow(clippy::if_not_else)]
+        #[allow(clippy::if_not_else, reason = "the common case first")]
         if !(starts_number || verse_word(token) || chapter_word(token)) {
             match token.kind {
                 Kind::Word(_) => words += 1,

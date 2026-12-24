@@ -373,9 +373,9 @@ impl BibleDb {
         }
     }
 
-    /// A free connection for a point read: a chapter, verse, hymn, list or
-    /// cross reference. The two other lanes together leave a connection free,
-    /// so this waits only for other point reads.
+    /// A free connection for a point read: a chapter, verse, hymn or list. The
+    /// two other lanes together leave a connection free, so this waits only
+    /// for other point reads.
     pub(crate) fn point_conn(&self) -> Conn<'_> {
         self.checkout(Lane::Point)
     }
