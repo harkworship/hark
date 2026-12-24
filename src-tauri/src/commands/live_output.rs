@@ -394,6 +394,9 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &tauri::Win
             api.prevent_close();
             let _ = hide_screen(window.app_handle(), window.label());
         }
+        tauri::WindowEvent::CloseRequested { .. } if window.label() == MAIN_LABEL => {
+            crate::quit::close_asked(window.app_handle());
+        }
         tauri::WindowEvent::Destroyed if window.label() == MAIN_LABEL => {
             window.app_handle().exit(0);
         }

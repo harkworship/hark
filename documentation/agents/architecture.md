@@ -19,7 +19,7 @@ The Rust side is a Tauri app (`src-tauri/src`) over a workspace of crates:
 
 `src-tauri/src/commands/` has one module per area, called from the frontend with `invoke`. Rust pushes state to the frontend with events (`src-tauri/src/events.rs`).
 
-One Hark runs per data folder (`src-tauri/src/one_copy.rs`), because each keeps its files in memory and writes them whole.
+One Hark runs per data folder (`src-tauri/src/one_copy.rs`), because each keeps its files in memory and writes them whole. When the main window is asked to close, the page saves and may ask a question first. If the page has crashed and never answers, Hark ends without it after a few seconds (`src-tauri/src/quit.rs`).
 
 On the frontend, `src/main.tsx` boots through `src/app/boot.tsx`. Stores hydrate, then `startEngine` (`src/engine/index.ts`) starts each part in its `parts` table: transcription, mic, detection, sermon, keys, remote, outputs, desks, songs, countdown, program video and the rest. A part that fails to start is reported and the rest still run. Components read Zustand stores (`src/stores/`) and call actions. They don't own behaviour.
 

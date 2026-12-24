@@ -1,4 +1,9 @@
-//! Quit from the macOS app menu.
+//! Closing Hark: the main window's close button, and Quit in the macOS app menu.
+//!
+//! The page saves before the main window goes, so Tauri leaves the window open until the
+//! page says so. A page that has crashed never does, and the close button then did
+//! nothing. So the page has a few seconds to say it heard, and Hark ends without it if it
+//! doesn't.
 //!
 //! The menu Tauri gives macOS has the system Quit item, which ends the app
 //! at once. The main window's close handler never runs, so a change the page
@@ -23,28 +28,27 @@ use tauri::{AppHandle, Manager, Runtime, State};
 /// The id of Hark's own Quit item.
 pub const QUIT_ID: &str = "hark-quit";
 
-/// Quit ends the app this long after asking, so a page that never answers can
-/// not keep Hark open. The page answers (`close_heard`) before it saves. If that
+/// Hark ends this long after a close is asked for, so a page that never answers can
+/// not keep it open. The page answers (`close_heard`) before it saves. If that
 /// answer is lost, its 2 s wait on the desks still fits (`CLOSE_WAIT_MS` in
 /// src/components/studio/save-on-close.ts).
 pub const QUIT_WAIT: Duration = Duration::from_secs(5);
 
-/// The last Quit the page hasn't answered yet, by number. 0 once it has.
+/// How many closes were asked for, and which was the last the page answered.
 #[derive(Default)]
 pub struct Quitting {
     asked: AtomicU64,
-    unanswered: AtomicU64,
+    answered: AtomicU64,
 }
 
 impl Quitting {
     fn ask(&self) -> u64 {
-        let quit = self.asked.fetch_add(1, Ordering::SeqCst) + 1;
-        self.unanswered.store(quit, Ordering::SeqCst);
-        quit
+        self.asked.fetch_add(1, Ordering::SeqCst) + 1
     }
 
-    fn is_unanswered(&self, quit: u64) -> bool {
-        self.unanswered.load(Ordering::SeqCst) == quit
+    /// Pressing the button again doesn't start the wait over.
+    fn is_unanswered(&self, close: u64) -> bool {
+        self.answered.load(Ordering::SeqCst) < close
     }
 }
 
@@ -53,7 +57,7 @@ impl Quitting {
 #[tauri::command]
 #[expect(clippy::needless_pass_by_value, reason = "Tauri command extractors require pass-by-value")]
 pub fn close_heard(quitting: State<'_, Quitting>) {
-    quitting.unanswered.store(0, Ordering::SeqCst);
+    quitting.answered.store(quitting.asked.load(Ordering::SeqCst), Ordering::SeqCst);
 }
 
 /// Tauri's default menu, with its Quit item swapped for Hark's own.
@@ -90,16 +94,19 @@ pub fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
 }
 
 /// Close the main window, which saves and then ends the app. With no main
-/// window, or if the page does not answer in time, end the app directly.
+/// window, end the app directly.
 fn quit<R: Runtime>(app: &AppHandle<R>) {
-    let asked = app.state::<Quitting>().ask();
     let closing = app
         .get_webview_window("main")
         .is_some_and(|main| main.close().inspect_err(|e| log::warn!("[quit] {e}")).is_ok());
     if !closing {
         app.exit(0);
-        return;
     }
+}
+
+/// The main window was asked to close. End Hark if its page does not answer in time.
+pub fn close_asked<R: Runtime>(app: &AppHandle<R>) {
+    let asked = app.state::<Quitting>().ask();
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(QUIT_WAIT);
@@ -129,6 +136,31 @@ mod tests {
         let second = quitting.ask();
         assert!(quitting.is_unanswered(second));
         assert!(!quitting.is_unanswered(first));
+
+        // Pressing again and again doesn't put the end off.
+        quitting.ask();
+        assert!(quitting.is_unanswered(second));
+    }
+
+    #[test]
+    fn the_close_button_does_not_wait_for_a_page_that_has_crashed() {
+        let app = crate::test_app::hark();
+        app.manage(Quitting::default());
+        let main = crate::test_app::window(&app, "main");
+        let hark = app.handle().clone();
+        app.run(move |_, event| match event {
+            tauri::RunEvent::Ready => main.close().unwrap(),
+            // Tauri's stand-in windows only tell the app, so tell the handler from here.
+            tauri::RunEvent::WindowEvent { event, .. } => {
+                crate::commands::live_output::on_window_event(&main.as_ref().window(), &event);
+            }
+            _ => {}
+        });
+        let quitting = hark.state::<Quitting>();
+        assert_eq!(quitting.asked.load(Ordering::SeqCst), 1);
+        assert!(quitting.is_unanswered(1));
+        // Answered now, so the wait this started has nothing to end.
+        close_heard(hark.state());
     }
 
     #[test]

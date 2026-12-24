@@ -216,7 +216,7 @@ describe("saveOnClose", () => {
     askMock.mockResolvedValue(false)
     expect((await closeWindow()).destroyed).toBe(false)
     expect(askMock).toHaveBeenCalledWith(
-      expect.stringContaining("If you quit now"),
+      expect.stringContaining("If you quit now, your latest changes are lost."),
       expect.objectContaining({ okLabel: "Quit without saving" }),
     )
 

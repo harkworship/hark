@@ -55,7 +55,7 @@ const ASK_ENDING = {
     okLabel: "Close anyway",
   },
   quit: {
-    ending: "If you quit now, they are lost.",
+    ending: "If you quit now, your latest changes are lost.",
     okLabel: "Quit without saving",
   },
 } as const
@@ -172,13 +172,15 @@ async function saveDesks(): Promise<void> {
  * the write lands. A write that stalls asks once whether to quit without it,
  * so it can't hold the window open.
  *
- * Quit from the macOS menu ends Hark after a few seconds unless it hears that
- * the page has the close (src-tauri/src/quit.rs), so say that first.
+ * Hark ends a few seconds after a close is asked for unless it hears that the
+ * page has it (src-tauri/src/quit.rs), so say that first.
  */
 export function saveOnClose(win: Pick<Window, "onCloseRequested">): Promise<() => void> {
   let saving = false
   return win.onCloseRequested(async (event) => {
-    invoke("close_heard").catch((e: unknown) => console.warn("[save] could not answer Quit", e))
+    invoke("close_heard").catch((e: unknown) =>
+      console.warn("[save] could not answer the close", e),
+    )
     if (saving) {
       event.preventDefault()
       return
