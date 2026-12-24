@@ -274,6 +274,7 @@ impl Listener {
             return;
         }
         self.quiet.note(&event, Instant::now());
+        self.asked.note(&event);
         let session = self.live.session;
         match event {
             TranscriptEvent::Partial { transcript, .. } => {

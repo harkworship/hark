@@ -9,8 +9,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use base64::Engine;
 use sha2::{Digest, Sha256};
 
+use crate::container::IMAGE_EXTS;
 use crate::error::{DeckError, Result};
 use crate::fsx::{hex16, sync_file, write_atomic_via};
+use crate::pixels::too_many_pixels;
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -83,18 +85,27 @@ pub fn put_media(root: &Path, bytes: &[u8], ext: &str) -> Result<String> {
     Ok(format!("{MEDIA_FOLDER}/{name}"))
 }
 
+/// What [`put_stream`] made of a file.
+pub(crate) struct Streamed {
+    /// Its name in the folder, which it has even when it wasn't kept.
+    pub(crate) name: String,
+    pub(crate) bytes: u64,
+    pub(crate) kept: bool,
+}
+
 /// Copy `reader` into `dir` as `<hash>.<ext>`, named by the SHA-256 of what
 /// came out, without holding the bytes in memory. It stops with an error as
 /// soon as more than `max` bytes arrive, whatever the file's header claimed.
 /// `head_ok` sees the first bytes and can refuse the file before anything is
-/// written. Returns the file name and how many bytes it holds.
+/// written. A picture with more pixels than Hark draws isn't kept, unless it is
+/// there already.
 pub(crate) fn put_stream(
     dir: &Path,
     reader: &mut dyn Read,
     ext: &str,
     max: u64,
     head_ok: &dyn Fn(&[u8]) -> bool,
-) -> Result<(String, u64)> {
+) -> Result<Streamed> {
     use std::io::Write;
     let ext = clean_ext(ext)?;
     let mut head = Vec::with_capacity(4);
@@ -132,13 +143,15 @@ pub(crate) fn put_stream(
     match copied {
         Ok((name, count)) => {
             let dest = dir.join(&name);
-            if is_whole(&dest, count) {
+            let there = is_whole(&dest, count);
+            let kept = there || !(IMAGE_EXTS.contains(&ext.as_str()) && too_many_pixels(&tmp));
+            if there || !kept {
                 let _ = fs::remove_file(&tmp);
             } else if let Err(e) = fs::rename(&tmp, &dest) {
                 let _ = fs::remove_file(&tmp);
                 return Err(DeckError::io("write a picture", e));
             }
-            Ok((name, count))
+            Ok(Streamed { name, bytes: count, kept })
         }
         Err(e) => {
             let _ = fs::remove_file(&tmp);

@@ -4,7 +4,14 @@ import { createRoot } from "react-dom/client"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const { invoke, open } = vi.hoisted(() => ({
-  invoke: vi.fn<(cmd: string, args: { paths?: string[] }) => Promise<unknown>>(),
+  invoke:
+    vi.fn<
+      (
+        cmd: string,
+        args: { paths?: string[] },
+        sent?: { headers: { name: string } },
+      ) => Promise<unknown>
+    >(),
   open: vi.fn<() => Promise<string[] | null>>(),
 }))
 vi.mock("@tauri-apps/api/core", () => ({ invoke, convertFileSrc: (p: string) => p }))
@@ -151,11 +158,11 @@ describe("importing media", () => {
   })
 
   it("does the same for files dropped on the library", async () => {
-    invoke.mockImplementation((_cmd, args) => {
-      const { files } = args as unknown as { files: { name: string }[] }
-      return files.some((f) => f.name === "b.png")
+    invoke.mockImplementation((_cmd, _bytes, sent) => {
+      const name = sent!.headers.name
+      return name === "b.png"
         ? Promise.reject("write b.png: No space left on device")
-        : Promise.resolve(files.map((f) => ({ kind: "image", path: f.name, name: f.name })))
+        : Promise.resolve([{ kind: "image", path: name, name }])
     })
     const file = (name: string) => new File(["x"], name)
     await act(() => media.importDroppedFiles([file("a.png"), file("b.png")]))

@@ -1,7 +1,6 @@
-# Looks for known security holes in the packages Hark uses, and for a Rust
-# licence we can't ship. Runs when a dependency changes, before a release is
-# built, and every Monday, because most holes are found in packages that
-# haven't changed.
+# Looks for known security holes in the packages Hark uses, and for a licence
+# we can't ship. Runs when a dependency changes, before a release is built, and
+# every Monday, because most holes are found in packages that haven't changed.
 name: Dependencies
 on:
   pull_request:
@@ -13,12 +12,18 @@ on:
       - src-tauri/Cargo.lock
       - src-tauri/**/Cargo.toml
       - src-tauri/deny.toml
+      - scripts/*-licenses.ts
       - .github/workflows/dependencies.yml
       - .github/actions/**
   schedule:
     - cron: "23 5 * * 1"
   workflow_dispatch:
   workflow_call:
+    inputs:
+      shipped-only:
+        description: Pass over the JavaScript tools that never reach an installer
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,9 +42,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/javascript
-      - run: bun audit --audit-level=moderate
-      - run: bun audit --audit-level=moderate
+      # A hole in a lint or build tool shouldn't hold up an urgent release. Vite
+      # is one, and --prod alone keeps it, because Tailwind's plugin has it as a peer.
+      - run: bun audit --audit-level=moderate ${{ inputs.shipped-only && '--prod --omit=peer' || '' }}
+      # The relay's packages are all tools. None of them ship.
+      - if: ${{ !inputs.shipped-only }}
+        run: bun audit --audit-level=moderate
         working-directory: relay
+      - run: bun install --frozen-lockfile
+      - run: bun run scripts/check-licenses.ts
 
   rust:
     name: Rust packages

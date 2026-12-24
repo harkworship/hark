@@ -1252,6 +1252,35 @@ describe("backend events", () => {
     expect(mockInfo).toHaveBeenCalledTimes(1)
   })
 
+  it("says when a Bible asked for by voice isn't on this computer, but never in a test or practice", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcription, startEvents } = await load()
+    startEvents()
+    await transcription.start()
+    const service = transcription.session()
+    emit("bible_missing", "NIV", service)
+    const detail = "Settings > Bible version has the Bibles you can add."
+    expect(mockInfo).toHaveBeenCalledWith("The NIV isn't on this computer", {
+      id: "voice-bible",
+      detail,
+    })
+    // Asked for by its language, so it is called by its language.
+    emit("bible_missing", "FreJND", service)
+    expect(mockInfo).toHaveBeenLastCalledWith("The French Bible isn't on this computer", {
+      id: "voice-bible",
+      detail,
+    })
+
+    await transcription.stop()
+    emit("bible_missing", "NIV", service)
+    await transcription.startTest()
+    emit("bible_missing", "NIV", transcription.session())
+    await transcription.stop()
+    await transcription.start({ practice: true })
+    emit("bible_missing", "NIV", transcription.session())
+    expect(mockInfo).toHaveBeenCalledTimes(2)
+  })
+
   it("a stop pressed as the provider ends still brings a voice command's translation", async () => {
     // Rust's state: "read in NIV" switched it, then the provider ended.
     mockInvoke.mockImplementation((cmd: string) =>

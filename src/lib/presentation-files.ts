@@ -3,7 +3,7 @@ import { save } from "@tauri-apps/plugin-dialog"
 import { notify } from "@/engine/notify"
 import type { Presentation } from "@/types"
 import { PRESENTATION_VERSION } from "@/types/presentation"
-import { fileBytes } from "@/lib/file-base64"
+import { fileBytes } from "@/lib/file-bytes"
 import { moveMedia } from "@/lib/media-move"
 import { migratePresentation } from "@/lib/presentation-migrate"
 import { isPresentation } from "@/lib/saved-shape"
@@ -37,6 +37,8 @@ interface Opened {
   deck: string
   fonts: string[]
   newFonts: number
+  /** Pictures with more pixels than Hark draws, which stayed out. */
+  leftOut: number
 }
 
 /** Drop fields that don't travel with a shared file (local render paths). */
@@ -75,17 +77,29 @@ async function toLibraryDeck(text: string): Promise<Presentation> {
   return (await moveMedia(adoptDeck(current))).value
 }
 
+/** What to tell the operator about pictures that were too big, if any were. */
+function tooBigNote(pictures: number): string | undefined {
+  if (!pictures) return undefined
+  const said =
+    pictures === 1
+      ? "1 picture was too big to show, so it was"
+      : `${pictures} pictures were too big to show, so they were`
+  return `${said} left out. Check the deck before the service.`
+}
+
 /**
  * Open a `.harkpres` file into a fresh library deck, from its path or, for a
  * dropped file, which has none, its bytes. The pictures, videos and fonts in it
- * go where Hark keeps them.
+ * go where Hark keeps them. `leftOut` says what didn't come in.
  */
-export async function openHarkpres(file: string | File): Promise<Presentation> {
+export async function openHarkpres(
+  file: string | File,
+): Promise<{ deck: Presentation; leftOut?: string }> {
   const opened =
     typeof file === "string"
       ? await invoke<Opened>("harkpres_import", { path: file })
       : await invoke<Opened>("harkpres_import_bytes", await fileBytes(file))
-  return toLibraryDeck(opened.deck)
+  return { deck: await toLibraryDeck(opened.deck), leftOut: tooBigNote(opened.leftOut) }
 }
 
 function list(names: string[]): string {

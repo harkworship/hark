@@ -1,3 +1,6 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use hark_audio::FRAME_SAMPLES;
 
 use super::queue::{Limit, QUEUED_CHUNKS};
@@ -721,6 +724,32 @@ fn a_decode_runs_to_its_end_on_a_plain_stop_and_while_a_start_has_waited_a_momen
         assert_eq!(lost, 0, "waiting: {waiting}");
         assert!(!told.iter().any(|event| matches!(event, TranscriptEvent::Error(_))), "{told:?}");
     }
+}
+
+#[test]
+fn the_wait_for_the_slot_starts_again_when_nobody_waits() {
+    let slot = Arc::new(WorkerSlot::default());
+    let guard = slot.try_take().unwrap();
+    let cut_short = Arc::new(AtomicBool::new(false));
+    let (start, passed) = (Instant::now(), Rc::new(Cell::new(0)));
+    let clock = passed.clone();
+    let now = move || start + Duration::from_secs(clock.get());
+    let mut outwaited = guard.outwaited(Duration::from_secs(3), cut_short.clone(), now);
+    let mut outwaited_at = |secs| {
+        passed.set(secs);
+        outwaited()
+    };
+
+    let first = slot.wait();
+    assert!(!outwaited_at(0) && !outwaited_at(2));
+    // That start gives up, and another comes 5 s after it.
+    drop(first);
+    assert!(!outwaited_at(4));
+    let _second = slot.wait();
+    assert!(!outwaited_at(5) && !outwaited_at(7), "the second start got the first one's wait");
+    assert!(!cut_short.load(Ordering::SeqCst));
+    assert!(outwaited_at(8));
+    assert!(cut_short.load(Ordering::SeqCst));
 }
 
 #[test]

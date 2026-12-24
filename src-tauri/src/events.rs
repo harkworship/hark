@@ -8,6 +8,8 @@ pub const EVENT_SONGS_UNREAD: &str = "songs_unread";
 pub const EVENT_QUOTES_UNREAD: &str = "quotes_unread";
 /// The Bible couldn't be read, so a chapter or a Bible asked for may not come up.
 pub const EVENT_BIBLE_UNREAD: &str = "bible_unread";
+/// A Bible asked for by voice isn't on this computer.
+pub const EVENT_BIBLE_MISSING: &str = "bible_missing";
 pub const EVENT_TRANSCRIPT_PARTIAL: &str = "transcript_partial";
 pub const EVENT_TRANSCRIPT_FINAL: &str = "transcript_final";
 pub const EVENT_AUDIO_SOURCE_LOST: &str = "audio_source_lost";

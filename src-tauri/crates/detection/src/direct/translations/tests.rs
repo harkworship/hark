@@ -64,6 +64,8 @@ const TALK: &[&str] = &[
     "King James and his men worked for seven years.",
     "They had the NIV, the ESV, the NLT.",
     "Tell me about the Bible.",
+    "This is a MP from Accra.",
+    "Give us a MP who prays.",
 ];
 
 /// Requests, as preachers say them and as Whisper and Deepgram write them, and the Bible asked for.
@@ -74,6 +76,8 @@ const REQUESTS: &[(&str, &str)] = &[
     ("Read it in the N.I.V.", "NIV"),
     ("Can we see that in the N-I-V?", "NIV"),
     ("Give me the N IV.", "NIV"),
+    ("Read it in the A M P.", "AMP"),
+    ("give me the a s v", "ASV"),
     ("Switch to the N K J V, please.", "NKJV"),
     ("NIV.", "NIV"),
     ("Okay, NIV, please.", "NIV"),

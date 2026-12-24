@@ -21,7 +21,7 @@ use hark_decks::disk_reason;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
-use super::upload::Upload;
+use super::upload::{in_place, Upload};
 use crate::state::{lock_or_recover, off_main};
 
 const VIDEO_EXTS: &[&str] = &["mp4", "webm", "mov", "mkv", "m4v", "avi"];
@@ -214,25 +214,21 @@ pub async fn import_media(
     .await
 }
 
-/// Write dropped files, sent as base64, into the app's media folder.
-#[tauri::command]
-pub async fn import_media_bytes(
+/// Write a dropped file into the app's media folder. The answer is a list so the
+/// window reads it as it reads `import_media`'s.
+#[tauri::command(async)]
+pub fn import_media_bytes(
     app: AppHandle,
-    files: Vec<Upload>,
+    request: tauri::ipc::Request<'_>,
 ) -> Result<Vec<ImportedMediaFile>, String> {
+    let file = Upload::of(&request)?;
     let dir = media_dir(&app)?;
-    off_main("The import stopped unexpectedly. Try again.", move || {
+    in_place("The import stopped unexpectedly. Try again.", || {
         let _one = lock_or_recover(&IMPORTS);
-        files
-            .iter()
-            .map(|f| {
-                let bytes = f.bytes()?;
-                write_in(&dir, &f.name, &bytes)
-                    .map_err(|e| format!("Hark couldn't save it: {}", disk_reason(&e)))
-            })
-            .collect()
+        write_in(&dir, &file.name, file.bytes)
+            .map(|kept| vec![kept])
+            .map_err(|e| format!("Hark couldn't save it: {}", disk_reason(&e)))
     })
-    .await
 }
 
 /// Delete an imported media file. Only files inside the app's media folder

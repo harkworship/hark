@@ -321,7 +321,9 @@ It also refuses an entry that unpacks to more than its header says, and a font e
 
 Entry names never become paths. A reader only takes `media/` and `fonts/` entries named `<16 hex>.<ext>` with a type Hark knows, ignores every other name, and files each one under the hash of the bytes it read. If two entries have the same name, the first one counts.
 
-Slides and elements aren't counted in a version 2 file, and there is no limit yet on picture pixels. The converter has its own limits for a `.pptx` (see [Pipeline](#pipeline)).
+A picture of more than 64 million pixels stays out while the rest of the deck comes in, and the operator is told how many did. Its size is read from its header (`src-tauri/crates/decks/src/pixels.rs`). A picture whose size Hark can't read there comes in as it is. That includes every SVG, which has no pixels, and every TIFF, which only macOS shows.
+
+Slides, elements and pixels aren't counted in a version 2 file. The converter has its own limits for a `.pptx` (see [Pipeline](#pipeline)).
 
 ## Part 2: How decks are kept in the app
 

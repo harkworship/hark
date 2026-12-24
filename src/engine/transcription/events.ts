@@ -41,6 +41,15 @@ interface TranscriptPayload {
 /** Why a session ended on its own, and the Bible in force when it did. */
 type Ended = ActiveTranslation & { error: string | null }
 
+/** Bibles asked for by their language, not by the short name Hark keeps them under. */
+const SAID: Record<string, string> = {
+  FreJND: "French Bible",
+  SpaRV: "Spanish Bible",
+  PorBLivre: "Portuguese Bible",
+  GerElb1905: "German Bible",
+  ChiUn: "Chinese Bible",
+}
+
 /** The time of day as the operator reads it, like 10:44. */
 function clock(): string {
   return new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
@@ -234,6 +243,15 @@ export function startTranscriptionEvents(): () => void {
       if (bible() !== was) {
         notify.info(`Bible changed to ${switched.abbreviation}`, { id: "voice-bible" })
       }
+    }),
+
+    // "read in NIV" when the NIV was never added.
+    onSession<string>("bible_missing", (abbreviation) => {
+      if (isTest() || isPractice()) return
+      notify.info(`The ${SAID[abbreviation] ?? abbreviation} isn't on this computer`, {
+        id: "voice-bible",
+        detail: "Settings > Bible version has the Bibles you can add.",
+      })
     }),
   ])
 }

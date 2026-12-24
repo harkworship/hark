@@ -53,11 +53,12 @@ impl SlotGuard {
     }
 
     /// What whisper.cpp asks between the steps of a decode. It answers yes, and sets
-    /// `cut_short`, once another session has waited `grace`.
+    /// `cut_short`, once another session has waited `grace` by the clock `now`.
     pub(super) fn outwaited(
         &self,
         grace: Duration,
         cut_short: Arc<AtomicBool>,
+        now: impl Fn() -> Instant + 'static,
     ) -> impl FnMut() -> bool + 'static {
         let slot = self.0.clone();
         let mut since = None;
@@ -66,7 +67,8 @@ impl SlotGuard {
                 since = None;
                 return false;
             }
-            let over = since.get_or_insert_with(Instant::now).elapsed() >= grace;
+            let now = now();
+            let over = now.duration_since(*since.get_or_insert(now)) >= grace;
             if over {
                 cut_short.store(true, Ordering::SeqCst);
             }

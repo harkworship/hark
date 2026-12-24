@@ -13,6 +13,8 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tokio::task::AbortHandle;
 
+use super::upload::{in_place, Upload};
+
 /// The job that is running, if any.
 #[derive(Default)]
 pub struct DesignJobs(Mutex<Option<(String, AbortHandle)>>);
@@ -52,11 +54,10 @@ const NOTES_FOLDER: &str = "notes-drop";
 /// Hark Builder reads notes by path. Each drop gets its own folder and only the
 /// last few are kept, so Try again on an earlier job still reads its own file
 /// and nothing piles up.
-#[tauri::command]
-pub async fn stash_notes(app: AppHandle, name: String, data: String) -> Result<String, String> {
-    use base64::Engine as _;
-
-    let file_name = std::path::Path::new(&name)
+#[tauri::command(async)]
+pub fn stash_notes(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let file = Upload::of(&request)?;
+    let file_name = std::path::Path::new(&file.name)
         .file_name()
         .and_then(|n| n.to_str())
         .map(str::to_owned)
@@ -64,19 +65,16 @@ pub async fn stash_notes(app: AppHandle, name: String, data: String) -> Result<S
     let cap = hark_claude::NotesFormat::from_path(std::path::Path::new(&file_name))
         .ok_or_else(|| "Hark can't use this file.".to_string())?
         .byte_limit();
+    if file.bytes.len() as u64 > cap {
+        return Err(format!("{file_name} is too big to read."));
+    }
     let dir = app
         .path()
         .app_local_data_dir()
         .map_err(|_| "Hark couldn't find its data folder.".to_string())?
         .join(NOTES_FOLDER);
 
-    tauri::async_runtime::spawn_blocking(move || {
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(data.as_bytes())
-            .map_err(|_| "Hark couldn't read this file. Try adding it again.".to_string())?;
-        if bytes.len() as u64 > cap {
-            return Err(format!("{file_name} is too big to read."));
-        }
+    in_place("Hark couldn't keep a copy of this file.", || {
         prune_drops(&dir, KEEP_DROPS - 1);
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -86,12 +84,10 @@ pub async fn stash_notes(app: AppHandle, name: String, data: String) -> Result<S
         std::fs::create_dir_all(&folder)
             .map_err(|_| "Hark couldn't keep a copy of this file.".to_string())?;
         let path = folder.join(&file_name);
-        std::fs::write(&path, bytes)
+        std::fs::write(&path, file.bytes)
             .map_err(|_| "Hark couldn't keep a copy of this file.".to_string())?;
         Ok(path.to_string_lossy().into_owned())
     })
-    .await
-    .map_err(|_| "Hark couldn't keep a copy of this file.".to_string())?
 }
 
 /// How many dropped notes files are kept.

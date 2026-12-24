@@ -328,15 +328,16 @@ fn mention_at(said: &[Said<'_>], at: usize) -> Option<Mention> {
     })
 }
 
-/// A name said letter by letter, however Whisper cuts it: "n i v", "N IV".
+/// A name said letter by letter, however Whisper cuts it: "n i v", "N IV". An "a" is
+/// joined only to single letters: "a MP" is a member of parliament, not the AMP.
 fn spelled(said: &[Said<'_>], at: usize) -> Option<(&'static str, Kind, usize)> {
     if said[at].word.len() != 1 {
         return None;
     }
     let mut letters = String::new();
-    for (i, said) in said[at..].iter().enumerate() {
-        letters.push_str(&said.word);
-        if letters.len() > 4 {
+    for (i, piece) in said[at..].iter().enumerate() {
+        letters.push_str(&piece.word);
+        if letters.len() > 4 || (said[at].word == "a" && piece.word.len() > 1) {
             return None;
         }
         let name = NAMES.iter().find(|(words, ..)| **words == [&*letters]);

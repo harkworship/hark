@@ -5,7 +5,7 @@
  */
 import { invoke } from "@tauri-apps/api/core"
 import { errorText } from "@/lib/error-text"
-import { fileToBase64 } from "@/lib/file-base64"
+import { fileBytes, sendFile } from "@/lib/file-bytes"
 import { openHarkpres } from "@/lib/presentation-files"
 import { defaultMaster, usePresentationStore } from "@/stores/presentation-store"
 import type { Presentation } from "@/types"
@@ -21,7 +21,7 @@ interface Imported {
   deck: Presentation
   /** How it came in, which is the message's second line when all is well. */
   how: string
-  /** What the converter had to leave out. */
+  /** What had to stay out. */
   leftOut?: string
 }
 
@@ -64,37 +64,81 @@ function deckFromConverter(json: string, title: string): Imported {
   }
 }
 
-/** Draw a `.pptx` with PowerPoint. Null when this computer has no PowerPoint. */
-async function render(command: string, args: object, title: string): Promise<Imported | null> {
-  try {
-    const rendered = await invoke<RenderedDeck>(command, { ...args })
-    return { deck: deckFromRender(rendered, title), how: RENDERED }
-  } catch (err) {
-    if (String(err).includes("POWERPOINT_UNAVAILABLE")) return null
-    throw err
-  }
+/**
+ * The most the window takes in of a dropped deck. A picked `.pptx` stops here too
+ * (`MAX_COMPRESSED` in `hark-pptx`), but Rust reads a picked `.harkpres` as it goes.
+ */
+const MAX_DROPPED = 2 * 1024 ** 3
+
+/** Refuse a dropped deck the window has no room for, before any of it is read. */
+function checkSize(file: DeckFile) {
+  if (typeof file === "string" || file.size <= MAX_DROPPED) return
+  throw new Error(
+    isKind(file, "pptx")
+      ? "This deck is too large to open."
+      : "This deck is too large to drop. Use Import to add it.",
+  )
+}
+
+/** Sends one `.pptx` to a command: its path, or a dropped file's bytes, which are read once. */
+type Send = <T>(command: "render_pptx" | "import_pptx") => Promise<T>
+
+async function senderOf(file: DeckFile): Promise<Send> {
+  if (typeof file === "string") return (command) => invoke(command, { path: file })
+  const bytes = await fileBytes(file)
+  return (command) => sendFile(`${command}_bytes`, file.name, bytes)
+}
+
+/** Draw a `.pptx` with PowerPoint. */
+async function render(send: Send, title: string): Promise<Imported> {
+  const rendered = await send<RenderedDeck>("render_pptx")
+  return { deck: deckFromRender(rendered, title), how: RENDERED }
+}
+
+/** Make a `.pptx` into editable slides with Hark's own converter. */
+async function convert(send: Send, title: string): Promise<Imported> {
+  return deckFromConverter(await send<string>("import_pptx"), title)
 }
 
 /**
- * Opens `.pptx` files one after another: with PowerPoint, or with Hark's own
- * converter once PowerPoint turns out not to be there.
+ * Convert a deck PowerPoint is here for but failed on, and say so. When that fails too,
+ * PowerPoint's reason is the one to give: it is the program the operator can look in.
+ */
+async function convertAfter(failure: unknown, send: Send, title: string): Promise<Imported> {
+  let deck: Imported
+  try {
+    deck = await convert(send, title)
+  } catch (err) {
+    console.error("[decks] the converter couldn't open it either", err)
+    throw failure
+  }
+  const why = errorText(failure)
+  // After a stopped export (`cleanup_note` in Rust) PowerPoint may still need closing.
+  const what = why.includes("Hark stopped the export")
+    ? `${why} The deck came in as editable slides.`
+    : "PowerPoint couldn't export this deck, so it came in as editable slides."
+  return { ...deck, leftOut: `${what} ${deck.leftOut ?? "Check the deck before the service."}` }
+}
+
+/**
+ * Opens `.pptx` files one after another: with PowerPoint, or with Hark's own converter for
+ * a deck PowerPoint fails on, and for all of them once PowerPoint turns out not to be there.
  */
 function pptxOpener(): (file: DeckFile) => Promise<Imported> {
   let powerPoint = true
   return async (file) => {
     const title = titleOf(file)
-    const picked = typeof file === "string"
-    const args = picked
-      ? { path: file }
-      : { file: { name: file.name, data: await fileToBase64(file) } }
-    if (powerPoint) {
-      await afterDeckCleanup()
-      const drawn = await render(picked ? "render_pptx" : "render_pptx_bytes", args, title)
-      if (drawn) return drawn
-      powerPoint = false
+    const send = await senderOf(file)
+    if (!powerPoint) return convert(send, title)
+    await afterDeckCleanup()
+    try {
+      return await render(send, title)
+    } catch (err) {
+      powerPoint = !String(err).includes("POWERPOINT_UNAVAILABLE")
+      if (!powerPoint) return convert(send, title)
+      console.error("[decks] PowerPoint couldn't export it", err)
+      return convertAfter(err, send, title)
     }
-    const json = await invoke<string>(picked ? "import_pptx" : "import_pptx_bytes", args)
-    return deckFromConverter(json, title)
   }
 }
 
@@ -110,10 +154,11 @@ export async function importDecks(files: DeckFile[]): Promise<void> {
   const busy = notify.busy(all.length === 1 ? "Opening the deck…" : `Opening ${all.length} decks…`)
   for (const file of all) {
     try {
+      checkSize(file)
       imported.push(
         isKind(file, "pptx")
           ? await openPptx(file)
-          : { deck: await openHarkpres(file), how: HARKPRES },
+          : { ...(await openHarkpres(file)), how: HARKPRES },
       )
     } catch (err) {
       console.error("[decks] import failed", err)

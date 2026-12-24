@@ -31,6 +31,10 @@ import { defaultMaster, usePresentationStore } from "@/stores/presentation-store
 import { PRESENTATION_VERSION, type Presentation } from "@/types/presentation"
 
 const NOT_POWERPOINT = "This file isn't a PowerPoint deck."
+const NOT_EXPORTED =
+  "PowerPoint couldn't export this deck. Check that it opens in PowerPoint, close it there, then try again."
+const STOPPED =
+  "PowerPoint did not finish within 300 seconds. Hark stopped the export and closed PowerPoint."
 const NEWER = "This deck was made with a newer Hark. Update Hark to open it."
 
 /** The words after the last slash. */
@@ -48,28 +52,45 @@ const deckNamed = (title: string) => ({
   updatedAt: 1,
 })
 
+/** What the backend says about a `.harkpres` file. "huge 2" has two pictures too big to show. */
+const shared = (title: string) => ({
+  deck: JSON.stringify(deckNamed(title)),
+  fonts: [],
+  newFonts: 0,
+  leftOut: Number(/huge (\d)/.exec(title)?.[1] ?? 0),
+})
+
 interface Asked {
   path?: string
-  file?: { name: string }
 }
 
-/** The backend, with or without PowerPoint. It can't open a file with "bad" in its name. */
+/** What a dropped file is sent with. */
+interface Sent {
+  headers: { name: string }
+}
+
+/**
+ * The backend, with or without PowerPoint. It can't open a file with "bad" in its name.
+ * PowerPoint can't export "stubborn" ones, and never finishes "stuck" ones.
+ */
 function backend({ powerPoint = () => false }: { powerPoint?: (name: string) => boolean } = {}) {
-  invokeMock.mockImplementation(async (cmd: string, args?: Asked | Uint8Array) => {
+  invokeMock.mockImplementation(async (cmd: string, args?: Asked | Uint8Array, sent?: Sent) => {
     if (cmd === "harkpres_import_bytes") {
       const words = new TextDecoder().decode(args as Uint8Array)
       if (words.includes("bad")) throw NEWER
-      return { deck: JSON.stringify(deckNamed(words)), fonts: [], newFonts: 0 }
+      return shared(words)
     }
     const asked = (args ?? {}) as Asked
-    const name = asked.file?.name ?? nameIn(asked.path ?? "")
+    const name = sent ? decodeURIComponent(sent.headers.name) : nameIn(asked.path ?? "")
     if (cmd === "harkpres_import") {
       if (name.includes("bad")) throw NEWER
-      return { deck: JSON.stringify(deckNamed(name)), fonts: [], newFonts: 0 }
+      return shared(name)
     }
     if (cmd === "render_pptx" || cmd === "render_pptx_bytes") {
       if (!powerPoint(name)) throw "POWERPOINT_UNAVAILABLE"
       if (name.includes("bad")) throw "PowerPoint couldn't open it."
+      if (name.includes("stubborn")) throw NOT_EXPORTED
+      if (name.includes("stuck")) throw STOPPED
       return {
         id: `r-${name}`,
         sourcePath: "/s.pptx",
@@ -81,7 +102,10 @@ function backend({ powerPoint = () => false }: { powerPoint?: (name: string) => 
     }
     if (cmd === "import_pptx" || cmd === "import_pptx_bytes") {
       if (name.includes("bad")) throw NOT_POWERPOINT
-      return JSON.stringify(deckNamed("from the converter"))
+      const importNote = name.includes("chart")
+        ? "1 chart may look different. Check the deck before the service."
+        : undefined
+      return JSON.stringify({ ...deckNamed("from the converter"), importNote })
     }
     return undefined
   })
@@ -147,12 +171,62 @@ describe.each(ways)("importing decks that were %s", (_, bring) => {
     })
   })
 
+  it.each([
+    [
+      "stubborn.pptx",
+      "PowerPoint couldn't export this deck, so it came in as editable slides. Check the deck before the service.",
+    ],
+    [
+      "stubborn chart.pptx",
+      "PowerPoint couldn't export this deck, so it came in as editable slides. 1 chart may look different. Check the deck before the service.",
+    ],
+    [
+      "stuck.pptx",
+      `${STOPPED} The deck came in as editable slides. Check the deck before the service.`,
+    ],
+  ])("makes %s editable when PowerPoint can't export it, and says so", async (name, detail) => {
+    backend({ powerPoint: () => true })
+    await bring([name])
+
+    expect(titles()).toEqual([name.replace(".pptx", "")])
+    expect(notify.success).not.toHaveBeenCalled()
+    expect(notify.warn).toHaveBeenCalledExactlyOnceWith("Imported 1 presentation", { detail })
+  })
+
+  it("still asks PowerPoint for the file after one it can't export", async () => {
+    backend({ powerPoint: () => true })
+    await bring(["stubborn.pptx", "last.pptx"])
+
+    const items = usePresentationStore.getState().items
+    expect(items.find((p) => p.title === "last")!.id).toBe("r-last.pptx")
+    expect(notify.warn).toHaveBeenCalledExactlyOnceWith("Imported 2 presentations", {
+      detail:
+        "stubborn: PowerPoint couldn't export this deck, so it came in as editable slides. Check the deck before the service.",
+    })
+  })
+
   it("keeps the good Hark decks and names the one it can't open", async () => {
     await bring(["first.harkpres", "bad.harkpres", "last.harkpres"])
 
     expect(titles()).toHaveLength(2)
     expect(notify.error).toHaveBeenCalledExactlyOnceWith("Imported 2 of 3 presentations", {
       detail: `bad.harkpres: ${NEWER}`,
+    })
+  })
+
+  it("says when pictures in a Hark deck were too big to show", async () => {
+    await bring(["huge 1.harkpres"])
+    expect(titles()).toHaveLength(1)
+    expect(notify.success).not.toHaveBeenCalled()
+    expect(notify.warn).toHaveBeenCalledExactlyOnceWith("Imported 1 presentation", {
+      detail:
+        "1 picture was too big to show, so it was left out. Check the deck before the service.",
+    })
+
+    await bring(["huge 2.harkpres"])
+    expect(notify.warn).toHaveBeenLastCalledWith("Imported 1 presentation", {
+      detail:
+        "2 pictures were too big to show, so they were left out. Check the deck before the service.",
     })
   })
 
@@ -191,6 +265,42 @@ describe.each(ways)("importing decks that were %s", (_, bring) => {
     expect(items.find((p) => p.title === "first")!.id).toBe("r-first.pptx")
     expect(invokeMock).not.toHaveBeenCalledWith("delete_pptx", expect.anything())
     expect(notify.success).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("a dropped PowerPoint deck", () => {
+  it.each([
+    ["PowerPoint", true, ["render_pptx_bytes"]],
+    ["the converter", false, ["render_pptx_bytes", "import_pptx_bytes"]],
+  ])("goes to %s as it is, under its own name", async (_, powerPoint, commands) => {
+    backend({ powerPoint: () => powerPoint })
+    const read = vi.fn(async () => new Uint8Array([1, 2, 255]).buffer)
+    await withApi((api) => api.importDroppedPptx([dropped("Noël 🎄 100%.pptx", read)]))
+
+    expect(titles()).toEqual(["Noël 🎄 100%"])
+    expect(read).toHaveBeenCalledTimes(1)
+    const sent = invokeMock.mock.calls.filter(([cmd]) => String(cmd).endsWith("_pptx_bytes"))
+    expect(sent.map(([cmd]) => cmd)).toEqual(commands)
+    for (const [, body, { headers }] of sent) {
+      expect(body).toEqual(new Uint8Array([1, 2, 255]))
+      // A header holds nothing else.
+      expect(headers.name).toMatch(/^[!-~]+$/)
+      expect(decodeURIComponent(headers.name)).toBe("Noël 🎄 100%.pptx")
+    }
+  })
+})
+
+describe("a dropped deck too large for the window", () => {
+  it.each([
+    ["Easter.pptx", "This deck is too large to open."],
+    ["Easter.harkpres", "This deck is too large to drop. Use Import to add it."],
+  ])("is refused before %s is read", async (name, why) => {
+    const read = vi.fn()
+    const file = Object.defineProperty(dropped(name, read), "size", { value: 2 * 1024 ** 3 + 1 })
+    await withApi((api) => api.importDroppedPptx([file]))
+
+    expect(read).not.toHaveBeenCalled()
+    expect(notify.error).toHaveBeenCalledExactlyOnceWith(`Couldn't import ${name}`, { detail: why })
   })
 })
 
