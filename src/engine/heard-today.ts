@@ -7,9 +7,10 @@ import { fetchChapter } from "@/lib/chapters"
 import { pressedAt } from "@/lib/pressed-at"
 import { formatPassageReference } from "@/lib/reference-parser"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { MIN_CONFIDENCE_THRESHOLD } from "@/stores/settings-store"
 import { keyOf as songKey, useSongDetectionStore } from "@/stores/song-detection-store"
 import type { DetectionResult, ScheduleSource, Song, SongDetectionResult, Verse } from "@/types"
-import { SETTLE_MS } from "./island"
+import { HEARD_MS, SETTLE_MS } from "./island"
 import { notify } from "./notify"
 
 /** A row of Heard today: a verse or a song, with when it was last heard. */
@@ -18,8 +19,17 @@ export type HeardEntry =
   | { kind: "song"; key: string; at: number; detection: SongDetectionResult }
 
 /**
+ * Hark only thinks this was meant, as a verse close in meaning is. Never sure,
+ * wherever the operator set the line in Settings.
+ */
+const isGuess = (e: HeardEntry) => e.detection.confidence < MIN_CONFIDENCE_THRESHOLD
+
+/**
  * Verses and songs together, newest heard first, as Heard today lists them.
- * Each list is already newest first, and the sort is stable, so rows heard
+ * A guess goes under what was heard for sure in the 20 seconds before it. Every
+ * sentence is searched by meaning too, so "hymn 14, Amazing Grace" finds the
+ * hymn and then, a moment later, a verse about grace. The top row is the one
+ * Alt+Enter shows, so it has to be the hymn. The sort is stable, so rows heard
  * together keep their order.
  */
 export function heardEntries(
@@ -40,7 +50,14 @@ export function heardEntries(
       detection: d,
     })),
   ]
-  return entries.sort((a, b) => b.at - a.at)
+  const sureAt = entries.filter((e) => !isGuess(e)).map((e) => e.at)
+  const placed = entries.map((e) => {
+    const guess = isGuess(e)
+    const before = guess ? sureAt.filter((at) => at <= e.at && e.at - at < HEARD_MS) : []
+    return { e, guess, at: before.length > 0 ? Math.max(...before) : e.at }
+  })
+  placed.sort((a, b) => b.at - a.at || Number(a.guess) - Number(b.guess) || b.e.at - a.e.at)
+  return placed.map(({ e }) => e)
 }
 
 /** Every verse a hit names: its range, or the one verse. */

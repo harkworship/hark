@@ -83,7 +83,7 @@ The standard pieces:
 - **On screen.** What the room sees right now, with a red outline and an "On air" chip. The footer has Clear slide. Use the On screen list in Slides or the Up and Down keys to step what the room sees.
 - **Search.** One field that opens the finder. A taller piece shows the library's Slides, Songs and Media under it. See [Finding things](#finding-things).
 - **Slides.** Two lists side by side. In Preview (white dot) lists the parts of the cued item, with the held part outlined in white. On screen (red dot) lists the parts of the live item, with the part the room sees outlined in red. A part is a slide, a stanza, a page of a passage, or a verse: a single verse opens into its chapter, so the operator can read on. A click on the left cues that part and a double-click shows it. A click on the right puts that part on screen at once. When only one side has anything, its list fills the piece.
-- **Heard today.** Every verse and song Hark has heard, newest first, with the words, the time and the translation or hymnal. Rows show "On air", "Shown", or a Show button.
+- **Heard today.** Every verse and song Hark has heard, newest first, with the words, the time and the translation or hymnal. A guess goes under anything Hark heard for sure in the 20 seconds before it, so Alt+Enter shows the sure one. Rows show "On air", "Shown", or a Show button.
 
 Extra pieces from the Add piece tray: Sermon timer and Sermon summary.
 
@@ -158,7 +158,7 @@ A suggestion never reaches the room by itself, even if the operator lowers the c
 On screen it uses the same Heard pattern as verses:
 
 - **The island.** The reference reads "Hymn 250" with the hymnal's short name beside it. The quote holds the title on the first line and the hymn's first line under it. A title match that's only a suggestion says "Maybe" instead of "Heard". Show puts verse 1 in the room, and Preview queues it.
-- **Heard today.** Hymns and verses share one list, newest first. A hymn row shows the number, the title, the time and the hymnal.
+- **Heard today.** Hymns and verses share one list, newest first, with a guess under what was heard for sure just before it. A hymn row shows the number, the title, the time and the hymnal.
 
 Once a hymn is up, the operator steps through its verses with Up and Down or the On screen side of Slides. Stepping stops at the last part, and Slides says what Enter shows next. Hark doesn't follow along with the singing.
 

@@ -19,7 +19,7 @@ import {
   showHeardVerse,
   showTopHeard,
 } from "./heard-today"
-import { SETTLE_MS } from "./island"
+import { HEARD_MS, SETTLE_MS } from "./island"
 import { notify } from "./notify"
 
 function verse(ref: string, text = "For God so loved the world"): DetectionResult {
@@ -85,6 +85,49 @@ describe("heardEntries", () => {
       {},
     )
     expect(entries.map((e) => e.key)).toEqual(["v:John 3:16", "v:John 3:17"])
+  })
+
+  const guess = (ref: string, confidence = 0.6): DetectionResult => ({
+    ...verse(ref),
+    source: "vector",
+    confidence,
+  })
+  const order = (verseAt: Record<string, number>, songAt: number, ...guesses: string[]) =>
+    heardEntries(
+      Object.keys(verseAt).map((ref) => (guesses.includes(ref) ? guess(ref) : verse(ref))),
+      verseAt,
+      [song(14)],
+      { "sda:14": songAt },
+    ).map((e) => e.key)
+
+  it("keeps a guess under what was heard for sure just before it", () => {
+    expect(order({ "Hebrews 4:16": 1_800 }, 1_000, "Hebrews 4:16")).toEqual([
+      "s:sda:14",
+      "v:Hebrews 4:16",
+    ])
+  })
+
+  it("keeps two guesses under the sure one newest first, over what came before it", () => {
+    const at = { "Hebrews 4:16": 9_000, "John 15:14": 3_000, "Romans 8:28": 500 }
+    expect(order(at, 1_000, "Hebrews 4:16", "John 15:14")).toEqual([
+      "s:sda:14",
+      "v:Hebrews 4:16",
+      "v:John 15:14",
+      "v:Romans 8:28",
+    ])
+  })
+
+  it("puts a guess on top once the sure one before it is old", () => {
+    const at = { "Hebrews 4:16": 1_000 + HEARD_MS }
+    expect(order(at, 1_000, "Hebrews 4:16")).toEqual(["v:Hebrews 4:16", "s:sda:14"])
+  })
+
+  it("keeps a song that is only a guess under the verse named with it", () => {
+    const maybe = { ...song(14), confidence: 0.7, source: "title" as const }
+    const entries = heardEntries([verse("John 3:16")], { "John 3:16": 100 }, [maybe], {
+      "sda:14": 100,
+    })
+    expect(entries.map((e) => e.key)).toEqual(["v:John 3:16", "s:sda:14"])
   })
 })
 
@@ -178,6 +221,23 @@ describe("showTopHeard", () => {
     expect(showTopHeard()).toBe(true)
     await flush()
     expect(invoke).toHaveBeenCalledWith("get_song", { hymnal: "sda", id: 108 })
+    expect(showSong).toHaveBeenCalledWith(amazing, 0)
+    expect(showVerse).not.toHaveBeenCalled()
+  })
+
+  it("shows the hymn that was called, not a verse guessed from the same words", async () => {
+    const amazing = { id: 14, title: "Amazing Grace" } as Song
+    invoke.mockResolvedValue(amazing)
+    useSongDetectionStore.getState().addSongDetections([song(14)])
+    // The search by meaning waits for the end of the sentence, so it lands later.
+    vi.setSystemTime(Date.now() + 1500)
+    useDetectionStore
+      .getState()
+      .addDetections([{ ...verse("Hebrews 4:16"), source: "vector", confidence: 0.6 }])
+
+    // The guess changed nothing at the top, so it doesn't hold the press back either.
+    expect(showTopHeard()).toBe(true)
+    await flush()
     expect(showSong).toHaveBeenCalledWith(amazing, 0)
     expect(showVerse).not.toHaveBeenCalled()
   })
