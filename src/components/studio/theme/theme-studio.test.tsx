@@ -33,6 +33,7 @@ import { useBroadcastStore } from "@/stores"
 import { island } from "@/engine/island"
 import { renderVerse } from "@/lib/verse-renderer"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
+import { EMPTY_KIT, useBrandStore } from "@/stores/brand-store"
 import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { filterCss } from "@/lib/element-look"
@@ -130,6 +131,7 @@ afterEach(async () => {
   bs().setDesignerOpen(false)
   bs().clearProgram()
   useOutputStore.setState({ outputOpen: false })
+  useBrandStore.setState(EMPTY_KIT)
   // jsdom starts no new frames while one is still due, so one left on this
   // test's clock would stop every animation in the tests after it.
   await pass(100)
@@ -867,6 +869,11 @@ describe("Theme Studio", () => {
     key(hex, "Enter")
     expect(d().textEffect?.color?.toLowerCase()).toBe("#12ab34")
     expect(all("button", /^More colours, now #12ab34$/i)).toHaveLength(1)
+    // The same colour again is no change to undo or save.
+    const past = themeUi.get().past
+    typeInto(hex, "#12AB34")
+    key(hex, "Enter")
+    expect(themeUi.get().past).toBe(past)
   })
 
   describe("readability", () => {
@@ -2163,6 +2170,43 @@ describe("Theme Studio", () => {
       expect(document.activeElement).toBe(slide())
     })
 
+    it("lands on the text being edited, so the arrows still nudge it", async () => {
+      click(get("button", "Verse text"))
+      act(() => themeUi.togglePanel("fonts"))
+      await press(get("button", "Close Fonts"))
+      const verse = all("button", "Verse text").find((b) => b.closest("[data-pick-stage]"))
+      expect(document.activeElement).toBe(verse)
+    })
+
+    it("lands on the slide when Edit beside the brand fonts leaves for the brand kit", async () => {
+      act(() => useBrandStore.setState({ fonts: { verse: "Geist", reference: null } }))
+      act(() => themeUi.togglePanel("fonts"))
+      await press(get("button", "Edit"))
+      expect(all("complementary", "Fonts")).toHaveLength(0)
+      expect(document.activeElement).toBe(slide())
+    })
+
+    it.each(["Apply brand kit to this theme", "Remove #d9b38c", "Remove from kit"])(
+      "lands on the slide after %s in the brand kit",
+      async (name) => {
+        act(() => useBrandStore.setState({ colours: ["#d9b38c"], logo: PHOTO }))
+        click(get("button", "Brand"))
+        await press(get("button", name))
+        expect(all("button", name)).toHaveLength(0)
+        expect(document.activeElement).toBe(slide())
+      },
+    )
+
+    it("lands on the slide once the hard to read line has gone with its button", async () => {
+      click(get("button", "Background"))
+      click(get("button", "Colour #ffffff"))
+      await settle()
+      await press(get("button", "Add a shade"))
+      await settle()
+      expect(all("button", "Add a shade")).toHaveLength(0)
+      expect(document.activeElement).toBe(slide())
+    })
+
     it("leaves the keys where they are when the control that closed the panel stays", async () => {
       click(get("button", "Verse text"))
       const font = get("button", /^Font: /)
@@ -2170,6 +2214,36 @@ describe("Theme Studio", () => {
       await press(font)
       expect(all("complementary", "Fonts")).toHaveLength(0)
       expect(document.activeElement).toBe(font)
+    })
+  })
+
+  describe("the brand kit on a theme", () => {
+    const apply = () => click(get("button", "Apply brand kit to this theme"))
+
+    beforeEach(() => {
+      act(() => useBrandStore.setState({ colours: ["#d9b38c"] }))
+      click(get("button", "Brand"))
+    })
+
+    it("goes on as one step, and its Undo takes it back", () => {
+      const before = d().reference.color
+      apply()
+      expect(d().reference.color).toBe("#d9b38c")
+      const [, inTheDrawer] = all("button", "Undo")
+      click(inTheDrawer!)
+      expect(d().reference.color).toBe(before)
+    })
+
+    it("offers no Undo when the theme had it already, which would take back something else", () => {
+      apply()
+      act(() => bs().updateDraft({ name: "Sunday" }))
+      act(() => themeUi.set({ brandApplied: false }))
+      act(() => island.reset())
+      const past = themeUi.get().past
+      apply()
+      expect(themeUi.get().past).toBe(past)
+      expect(themeUi.get().brandApplied).toBe(false)
+      expect(island.get().notice?.title).toBe("This theme has your brand kit already")
     })
   })
 

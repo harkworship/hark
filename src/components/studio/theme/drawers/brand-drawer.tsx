@@ -3,6 +3,7 @@ import { StudioMenu, Section, Helper, Tip, StudioPopover } from "../../shell"
 import { draft, placeLogo, themeColours, undo, applyBrandKit } from "../actions"
 import { useBrandStore, isKitEmpty } from "@/stores/brand-store"
 import { BUNDLED_FONTS } from "../fonts"
+import { keysToSlideWhenGone } from "../focus"
 import { useThemeUi, themeUi } from "../studio-ui"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
@@ -91,6 +92,7 @@ export function BrandDrawer() {
             <div className="flex flex-col items-start gap-1">
               <span className="text-compact text-text-2">Click to put it on this theme.</span>
               <Button
+                ref={keysToSlideWhenGone}
                 variant="ghost"
                 size="sm"
                 onClick={() => useBrandStore.getState().setLogo(null)}
@@ -107,7 +109,7 @@ export function BrandDrawer() {
       <Section title="Church colours">
         <div className="flex flex-wrap gap-2">
           {colours.map((c) => (
-            <span key={c} className="group relative">
+            <span key={c} ref={keysToSlideWhenGone} className="group relative">
               <span
                 className="block size-9 rounded-full border border-control-line"
                 style={{ background: c }}
@@ -118,7 +120,7 @@ export function BrandDrawer() {
                   type="button"
                   aria-label={`Remove ${c}`}
                   onClick={() => useBrandStore.getState().removeColour(c)}
-                  className="absolute -top-1 -right-1 flex size-5 items-center justify-center rounded-full bg-chalk text-ink outline-none focus-visible:shadow-focus"
+                  className="absolute -top-1 -right-1 flex size-5 items-center justify-center rounded-full bg-chalk text-ink outline-none after:absolute after:-inset-y-2 after:-right-1 after:-left-3 focus-visible:shadow-focus"
                 >
                   <XIcon className="size-3" />
                 </button>
@@ -163,7 +165,10 @@ export function BrandDrawer() {
       </Section>
       <div className="mt-6">
         {applied ? (
-          <div className="flex items-center justify-between gap-2 rounded-md bg-control px-3 py-2">
+          <div
+            ref={keysToSlideWhenGone}
+            className="flex items-center justify-between gap-2 rounded-md bg-control px-3 py-2"
+          >
             <span className="text-[14px] text-text">Brand kit applied.</span>
             <Button variant="secondary" size="sm" onClick={undo}>
               <UndoIcon />
@@ -172,6 +177,7 @@ export function BrandDrawer() {
           </div>
         ) : (
           <Button
+            ref={keysToSlideWhenGone}
             variant="outline"
             className="w-full"
             disabled={empty}

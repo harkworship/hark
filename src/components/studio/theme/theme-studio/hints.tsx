@@ -1,5 +1,6 @@
 /** The lines under the stage: keys, readability and sample verses. */
 import type { ThemePanel } from "../studio-ui"
+import { keysToSlideWhenGone } from "../focus"
 import { useThemeUi, themeUi, chorusOnShow } from "../studio-ui"
 import { useBroadcastStore } from "@/stores"
 import { hasPicture, darkenPhoto, edit } from "../actions"
@@ -164,11 +165,12 @@ export function ReadabilityLine() {
       </span>
       {!previewing &&
         (picture ? (
-          <Button size="sm" variant="secondary" onClick={darkenPhoto}>
+          <Button ref={keysToSlideWhenGone} size="sm" variant="secondary" onClick={darkenPhoto}>
             Darken photo
           </Button>
         ) : !shadeOn ? (
           <Button
+            ref={keysToSlideWhenGone}
             size="sm"
             variant="secondary"
             onClick={() => {

@@ -221,6 +221,8 @@ export const themeUi = {
     // Clicking the open tab folds the drawer away.
     if (s.tab === tab && s.drawerOpen && !s.panel) useThemeUi.setState({ drawerOpen: false })
     else useThemeUi.setState({ tab, drawerOpen: true, panel: null })
+    // "Edit" beside the brand fonts goes away with the drawer it is in.
+    refocusIfLost()
   },
   /** Open a side panel, or close it when it is already open. */
   togglePanel: (panel: ThemePanel) => {

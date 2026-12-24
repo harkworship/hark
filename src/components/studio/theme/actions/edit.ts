@@ -35,18 +35,20 @@ export function step(): void {
 
 /**
  * Change the draft. With `record` it is its own undo step. Without it the
- * change joins the step a slider or drag took when it started.
+ * change joins the step a slider or drag took when it started. False when the
+ * draft was that already.
  */
-export function edit(recipe: (t: BroadcastTheme) => BroadcastTheme, record = true): void {
+export function edit(recipe: (t: BroadcastTheme) => BroadcastTheme, record = true): boolean {
   const d = draft()
-  if (!d) return
+  if (!d) return false
   // An edit ends a look on trial, so the canvas never hides the change.
   if (themeUi.get().trial) themeUi.set({ trial: null })
   const next = recipe(d)
   // Picking what is already picked is no change to undo or save.
-  if (record && sameValue(next, d)) return
+  if (record && sameValue(next, d)) return false
   if (record) step()
   bs().replaceDraft({ ...next, updatedAt: Date.now() })
+  return true
 }
 
 /**
@@ -77,8 +79,16 @@ export function colourEdit<T = string>(apply: (value: T) => void) {
     const open = !!colourDrag && themeUi.get().past.at(-1) === colourDrag
     if (final === "end" || final === "once") colourDrag = null
     if (final === "end") return
-    if (final === "once" || final === "start" || !open) step()
-    if (final !== "once") colourDrag = themeUi.get().past.at(-1) ?? null
+    if (final === "once") {
+      const before = draft()
+      const takeBack = stepForDrag()
+      apply(value)
+      // The colour it had already is no change to undo or save.
+      if (before && sameValue({ ...draft(), updatedAt: before.updatedAt }, before)) takeBack()
+      return
+    }
+    if (final === "start" || !open) step()
+    colourDrag = themeUi.get().past.at(-1) ?? null
     apply(value)
   }
 }

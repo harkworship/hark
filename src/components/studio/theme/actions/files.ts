@@ -163,7 +163,7 @@ async function write(): Promise<boolean> {
 export function applyBrandKit(): boolean {
   const kit = brandKit()
   if (isKitEmpty(kit) || !draft()) return false
-  edit((t) => {
+  const changed = edit((t) => {
     const next: BroadcastTheme = {
       ...t,
       verseText: { ...t.verseText, fontFamily: kit.fonts.verse ?? t.verseText.fontFamily },
@@ -176,6 +176,8 @@ export function applyBrandKit(): boolean {
     }
     return kit.logo ? withLogo(next, kit.logo) : next
   })
-  themeUi.set({ brandApplied: true })
+  // Its Undo takes back the last step, so it is only offered when that step is the kit's.
+  if (changed) themeUi.set({ brandApplied: true })
+  else notify.info("This theme has your brand kit already", { id: "brand-kit" })
   return true
 }
