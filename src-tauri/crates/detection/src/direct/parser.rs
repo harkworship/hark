@@ -14,6 +14,7 @@ mod fixes;
 mod gaps;
 mod holds;
 mod later;
+mod leads;
 mod not_verses;
 mod numbers;
 mod put_offs;
@@ -49,6 +50,7 @@ pub(crate) use holds::{
 };
 pub(super) use holds::{ends_clause_after, only_trailing_words};
 pub(crate) use later::{announces_later, defers, opens_after_event, opens_deferred, past, timed};
+pub(super) use leads::verse_said_on;
 pub(super) use not_verses::{
     bare_pair, clock_like, counts_plural, plural_after_number, reads_as_time, says_its, skip_its,
     verse_talk,

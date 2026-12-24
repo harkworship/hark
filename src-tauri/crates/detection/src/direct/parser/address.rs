@@ -1,10 +1,11 @@
 //! Reads the chapter and verse that follow a book: "chapter 3 verse 16", "3:16", "3 16".
 
 use super::fixes::corrected;
+use super::leads::{of_a_song, verse_marker};
 use super::not_verses::{quantity_word, time_talk, NOT_PLURALS};
 use super::numbers::{consume_number_at, grouped_hundreds};
 use super::ranges::{explicit_verse_number, soft_run, soft_word, verse_range};
-use super::room::{address_len, ADDRESS_WORDS};
+use super::room::ADDRESS_WORDS;
 use super::tokens::TokenSlice;
 use super::tokens::{among, pause, Kind, Token};
 
@@ -105,67 +106,6 @@ pub(super) fn verse_separator(token: &Token<'_>) -> bool {
     verse_word(token) || token.is_any(&["versus", "v", "vs"])
 }
 
-/// Words that can sit between a chapter and "verse": "Romans 8, and from
-/// verse 28". Anything else, as in "Psalm 23 we sang verse 3", is talk.
-fn leads_to_verse(token: &Token<'_>) -> bool {
-    token.kind == Kind::Comma
-        || token.is_any(&[
-            "and",
-            "at",
-            "from",
-            "in",
-            "the",
-            "then",
-            "beginning",
-            "starting",
-            "reading",
-            "read",
-            "look",
-            "looking",
-            "i'm",
-            "i’m",
-            "i",
-            "am",
-            "we",
-            "we're",
-            "we’re",
-            "we'll",
-            "we’ll",
-            "will",
-            "are",
-            "uh",
-            "um",
-            "er",
-            "ah",
-            "start",
-            "begin",
-            "let's",
-            "let’s",
-            "let",
-            "us",
-            "shall",
-        ])
-}
-
-/// How many tokens after a chapter lead to the word "verse": the words of `leads_to_verse`
-/// and a word of address between, as in "Psalm 23, church, verse 4".
-fn lead_len(rest: &[Token<'_>]) -> usize {
-    let mut at = 0;
-    while at < 8 {
-        let Some(token) = rest.get(at) else { break };
-        let step = if leads_to_verse(token) {
-            1
-        } else {
-            address_len(rest, at)
-        };
-        if step == 0 {
-            break;
-        }
-        at += step;
-    }
-    at
-}
-
 pub(super) fn ignore_intro(token: &Token<'_>) -> bool {
     matches!(
         token.kind,
@@ -188,24 +128,31 @@ fn chapter_number(tokens: &[Token<'_>], start: usize, grouped: bool) -> Option<(
     consume_number_at(tokens, start)
 }
 
+/// "Verse 33", with its chapter if that comes next: "verse 33 of chapter 6".
+fn verse_first(tokens: &[Token<'_>], grouped: bool) -> Option<(Address, usize)> {
+    if of_a_song(tokens, 0) {
+        return None;
+    }
+    let (verse, after) = explicit_verse_number(tokens, 1)?;
+    let pending_chapter = tokens
+        .get(after)
+        .filter(|next| chapter_word(next))
+        .and_then(|_| chapter_number(tokens, after + 1, grouped));
+    let (chapter, after) =
+        pending_chapter.map_or((None, after), |(number, end)| (Some(number), end));
+    Some((verse_range(tokens, verse, after, chapter), after))
+}
+
 pub(super) fn address(tokens: &[Token<'_>], grouped: bool) -> Option<(Address, usize)> {
     let first = tokens.first()?;
     if verse_word(first) {
-        let (verse, after) = explicit_verse_number(tokens, 1)?;
-        let pending_chapter = tokens
-            .get(after)
-            .filter(|next| chapter_word(next))
-            .and_then(|_| chapter_number(tokens, after + 1, grouped));
-        let (chapter, after) =
-            pending_chapter.map_or((None, after), |(number, end)| (Some(number), end));
-        return Some((verse_range(tokens, verse, after, chapter), after));
+        return verse_first(tokens, grouped);
     }
 
     let explicit = chapter_word(first);
     let (chapter, after_chapter) = chapter_number(tokens, usize::from(explicit), grouped)?;
     let rest = &tokens[after_chapter..];
-    let lead = lead_len(rest);
-    let verse_marker = rest.get(lead).is_some_and(verse_separator).then_some(lead);
+    let verse_marker = verse_marker(rest);
     let colon = rest
         .first()
         .is_some_and(|token| token.kind == Kind::Colon || token.is_word("colon"));
@@ -226,16 +173,22 @@ pub(super) fn address(tokens: &[Token<'_>], grouped: bool) -> Option<(Address, u
                 after_verse,
             ));
         }
-        return (after_marker + skip == tokens.len()).then_some((
-            Address::Chapter {
-                number: chapter,
-                awaiting_verse: true,
-                at_end: true,
-                paused: true,
-                talk: Talk::No,
-            },
-            after_marker,
-        ));
+        if after_marker + skip == tokens.len() {
+            return Some((
+                Address::Chapter {
+                    number: chapter,
+                    awaiting_verse: true,
+                    at_end: true,
+                    paused: true,
+                    talk: Talk::No,
+                },
+                after_marker,
+            ));
+        }
+        // "Matthew 6, look at the verse that says": the chapter was still named.
+        if colon || !verse_word(&tokens[after_marker - 1]) {
+            return None;
+        }
     }
     if !explicit {
         // "Ephesians six, ten to eighteen" puts a comma where a colon goes.
@@ -306,7 +259,7 @@ pub(super) fn address(tokens: &[Token<'_>], grouped: bool) -> Option<(Address, u
 /// 21, a new heaven" plainly. Any other clause is loose talk: "Romans 9 wrestles with", "John
 /// 17 Jesus prays". A count, a time or a range is not talk: "Ruth 2 cars", "Mark 10 out of 10"
 /// is loose, and the caller asks more of a book that is also a name or a word.
-fn chapter_talk(rest: &[Token<'_>]) -> Talk {
+pub(super) fn chapter_talk(rest: &[Token<'_>]) -> Talk {
     let word = |at: usize| match rest.get(at).map(|token| token.kind) {
         Some(Kind::Word(word)) => Some(word),
         _ => None,

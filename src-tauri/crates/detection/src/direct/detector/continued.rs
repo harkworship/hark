@@ -48,7 +48,8 @@ impl DirectDetector {
             .tokens
             .iter()
             .position(|token| token.kind == Kind::Stop);
-        let tokens = &line.tokens[..stop.map_or(line.tokens.len(), |stop| stop + 1)];
+        let whole = line.tokens;
+        let tokens = &whole[..stop.map_or(whole.len(), |stop| stop + 1)];
         let line = Line { tokens, ..line };
         // "verse 5 of Romans 8" or "verse 5 of the next chapter" is about
         // somewhere else, not the chapter we're in.
@@ -82,7 +83,10 @@ impl DirectDetector {
                 }
                 return true;
             }
-            marked_address(&anchor, tokens, index)
+            // "Chapter 6. Verse 33.": the chapter's verse may come after the full stop.
+            marked_address(&anchor, whole, index)
+                .filter(|address| matches!(address, Address::Verse { .. }))
+                .or_else(|| marked_address(&anchor, tokens, index))
         } else if let Phase::Confirmed(chapter) = anchor.phase {
             return self.fix_verse(&anchor, chapter, line, results)
                 || self.extend_range(anchor.book, chapter, line, results)

@@ -4902,3 +4902,108 @@ fn a_verse_says_when_its_chapter_came_from_a_passage_already_sent() {
     assert_eq!(detector.release_held(at(3)).len(), 1);
     assert!(detector.detect_at("verse 2", at(8))[0].from_memory);
 }
+
+#[test]
+fn a_full_stop_between_a_chapter_and_its_verse_keeps_the_verse() {
+    for (said, expected) in [
+        ("Turn to Matthew chapter 6. Verse 33.", "Matthew 6:33"),
+        ("Romans chapter 8. Verse 28.", "Romans 8:28"),
+        ("We are in Matthew 6. Look at verse 33.", "Matthew 6:33"),
+        ("Matthew 6. Verse 33.", "Matthew 6:33"),
+        ("Turn to John 3. Are you there? Verse 16.", "John 3:16"),
+        ("Romans 8. There is no condemnation. That is verse 1.", "Romans 8:1"),
+    ] {
+        assert_eq!(queued(&[said]), [[expected]], "{said}");
+    }
+    // The book came first, or its chapter did.
+    for said in [
+        &["Turn to Matthew", "chapter 6. Verse 33."][..],
+        &["Turn to Matthew chapter 5", "sorry, chapter 6. Verse 33."],
+        &["Turn to chapter 6 of Matthew. Look at verse 33."],
+        &["In the sixth chapter of Matthew, we are going to read verse 33."],
+    ] {
+        assert_eq!(queued(said).concat(), ["Matthew 6:33"], "{said:?}");
+    }
+    // "Verse", with its number still to come.
+    assert_eq!(
+        queued(&["Turn to Matthew chapter 6. Verse", "33."]).concat(),
+        ["Matthew 6:33"]
+    );
+    // A verse of something else, or none at all, leaves the chapter a card at most.
+    for said in [
+        "We read Matthew 6. Verse 33 of the hymn says the same.",
+        "Psalm 23. Verse two of the song says it well.",
+        "Psalm 23. Choir, verse two.",
+        "Psalm 23, verse two of the song says it well.",
+        "We are in Matthew 6. Last week we stopped at verse 24.",
+        "Turn to Matthew chapter 6. We will not read verse 33.",
+        "Turn to Matthew chapter 6. This verse 3 people quoted to me.",
+        "Turn to Matthew chapter 6. Page 40 has verse 2.",
+        "In the sixth chapter of Matthew. Verse 33 of the hymn says the same.",
+        "Turn to Romans 8. We will come back to verse 3 later.",
+        "We are in John 3. Kofi will read verse 16 next week.",
+    ] {
+        let found = refs(&[said]).concat();
+        assert!(found.iter().all(|name| name.ends_with(":1")), "{said}: {found:?}");
+        assert!(best(&[said]) < 0.8, "{said}");
+    }
+}
+
+#[test]
+fn a_verse_called_after_a_few_words_goes_with_its_chapter() {
+    for (said, expected) in [
+        (
+            "Turn to John chapter 3, and we are going to read verse 16.",
+            "John 3:16",
+        ),
+        (
+            "Turn to John chapter 3, I will be reading from verse 16.",
+            "John 3:16",
+        ),
+        (
+            "Turn to John chapter 3, and our key text is verse 16.",
+            "John 3:16",
+        ),
+        (
+            "In Romans chapter 8, Paul says in verse 2 that we are free.",
+            "Romans 8:2",
+        ),
+        (
+            "John chapter 3 tells us in verse 16 that God loved the world.",
+            "John 3:16",
+        ),
+        ("Romans 8 says in verse 28 that all things work.", "Romans 8:28"),
+        (
+            "Turn to Matthew 6, do not worry about tomorrow, verse 34.",
+            "Matthew 6:34",
+        ),
+    ] {
+        assert_eq!(queued(&[said]), [[expected]], "{said}");
+        // Said in two breaths it comes to the same.
+        let (chapter, rest) = said.split_at(said.find([',', '.']).unwrap_or(0));
+        if !chapter.is_empty() && !rest.starts_with('.') {
+            let apart = refs(&[chapter, rest.trim_start_matches(", ")]).concat();
+            assert_eq!(apart.last().map(String::as_str), Some(expected), "{said}");
+        }
+    }
+    for said in [
+        "Turn to John chapter 3, we will not read verse 16.",
+        "Psalm 23, we sang verse 3 last night.",
+        "Matthew 5 and the next verse 3",
+        "Mark 3 Sarah wants to read verse 5.",
+        "John 3 men read verse 16.",
+    ] {
+        assert!(best(&[said]) < 0.8, "{said}");
+    }
+}
+
+#[test]
+fn talk_of_a_verse_with_no_number_keeps_the_chapter() {
+    for said in [
+        "Turn to Matthew chapter 6, look at the verses, church.",
+        "Turn to Matthew chapter 6, and the verse says do not worry.",
+    ] {
+        assert_eq!(refs(&[said]), [["Matthew 6:1"]], "{said}");
+        assert!(best(&[said]) < 0.8, "{said}");
+    }
+}

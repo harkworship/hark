@@ -181,13 +181,15 @@ impl<'a> Mention<'a> {
                 end,
                 also,
             },
-            (Some(Address::Book) | None, Some(number), _) => Address::Chapter {
-                number,
-                awaiting_verse: false,
-                at_end: true,
-                paused: true,
-                talk: Talk::No,
-            },
+            (Some(Address::Book) | None, Some(number), _) => {
+                parser::verse_said_on(self.tail, number).unwrap_or(Address::Chapter {
+                    number,
+                    awaiting_verse: false,
+                    at_end: true,
+                    paused: true,
+                    talk: Talk::No,
+                })
+            }
             (Some(Address::Chapter { number, .. }), None, Some(first)) => {
                 Address::one_verse(number, first)
             }
