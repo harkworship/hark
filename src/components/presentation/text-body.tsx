@@ -69,11 +69,12 @@ function Para({
   const a = build.animation
   const t = paragraphTargets(a)
   // In a click-driven build, each paragraph toggles with the build cursor.
+  // On a slide that comes up already built, it is simply there.
   if (build.revealedCount !== undefined) {
     const revealed = index < build.revealedCount
     return (
       <MotionDiv
-        initial={t.initial}
+        initial={revealed ? t.animate : t.initial}
         animate={revealed ? t.animate : t.initial}
         transition={
           !revealed

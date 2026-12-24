@@ -199,7 +199,8 @@ export const scheduleActions = {
   /**
    * Step the live program without touching Preview. A slide's click builds
    * go first. Then it steps through the live item, or through the chapter of
-   * a live verse, and stops at the ends.
+   * a live verse, and stops at the ends. Going back lands on a slide as the
+   * room last saw it, with every build showing.
    */
   liveAdvance: (delta: number) => {
     // This sits before the liveItem check so it works for ephemeral takes too.
@@ -212,7 +213,7 @@ export const scheduleActions = {
     }
     const slides = liveSlidesOf(s.liveItem)
     const target = liveStepTarget(slides, delta)
-    if (target >= 0 && target < slides.length) liveGoto(s.liveItem, target)
+    if (target >= 0 && target < slides.length) liveGoto(s.liveItem, target, delta < 0)
   },
 
   /**

@@ -1,6 +1,7 @@
 /** Cues an item in Preview, and puts one on screen. */
 import type { ScheduleItem, ScheduleSlide, Verse } from "@/types"
 import { notify } from "@/engine/notify"
+import { totalClickSteps } from "@/lib/element-builds"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { itemSlides, currentItem, scriptureTheme, songTheme, themeKindOf } from "./slides"
@@ -60,9 +61,10 @@ export function cueItem(scheduled: ScheduleItem, index: number): boolean {
 
 /**
  * Move the live program to a slide of an item. Take, stepping the screen,
- * Home and End use this. False when the item has no such slide.
+ * Home and End use this. The slide's click builds wait for their clicks, or
+ * all show at once with `built`. False when the item has no such slide.
  */
-export function liveGoto(scheduled: ScheduleItem, index: number): boolean {
+export function liveGoto(scheduled: ScheduleItem, index: number, built = false): boolean {
   const item = currentItem(scheduled)
   const slides = slidesForItem(item, scriptureTheme(), songTheme())
   sayNothingToShow(item, slides)
@@ -77,6 +79,7 @@ export function liveGoto(scheduled: ScheduleItem, index: number): boolean {
       slide.slide ?? null,
       themeKindOf(item),
       programSourceKey(item, index),
+      built ? totalClickSteps(slide.slide) : 0,
     )
   return true
 }

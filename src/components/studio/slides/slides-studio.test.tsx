@@ -1804,6 +1804,9 @@ describe("SlidesStudio", () => {
       expect(get("dialog", /^Preview, slide 2 of 2$/)).toBe(preview)
       expect(counter().textContent).toBe("2 of 2")
       expect(get("button", "Next slide").hasAttribute("disabled")).toBe(true)
+      // Back lands on the slide as it was left, then takes its builds off.
+      key(preview, "ArrowLeft")
+      expect(counter().textContent).toBe("1 of 2 · Build 1 of 1")
       key(preview, "ArrowLeft")
       expect(counter().textContent).toBe("1 of 2 · Build 0 of 1")
     })

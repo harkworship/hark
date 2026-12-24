@@ -121,7 +121,8 @@ export function AnimatedElementView({
  * A click-driven build. It stays mounted and toggles between hidden and shown
  * as Page Down and Page Up move the build cursor. Stepping back fades it out
  * quickly. With `instant` it snaps both ways but still follows the cursor,
- * because hidden content has to stay hidden.
+ * because hidden content has to stay hidden. On a slide that comes up already
+ * built it is simply there, since the room has seen it come in.
  */
 export function ClickBuildElementView({
   el,
@@ -158,7 +159,7 @@ export function ClickBuildElementView({
           }
   return (
     <MotionDiv
-      initial={initial}
+      initial={revealed ? animate : initial}
       animate={revealed ? animate : initial}
       transition={transition}
       style={{

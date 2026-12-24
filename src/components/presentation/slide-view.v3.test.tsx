@@ -9,6 +9,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }))
 
 import { FIXTURE_DECK, FIXTURE_ELEMENTS } from "@/lib/__fixtures__/render-deck"
+import { totalClickSteps } from "@/lib/element-builds"
 import { until } from "@/test/clock"
 import { clipsLoaded } from "@/test/media-element"
 import type { ElementAnimation, Slide } from "@/types/presentation"
@@ -353,6 +354,18 @@ describe("how a slide's elements come in", () => {
     await until(() => expect(shown(el)).toEqual([1, 1]))
     await clicks(slide, 1)
     await until(() => expect(shown(el)).toEqual([1, 0]))
+  })
+
+  it("has every part there at once on a slide that comes up already built", () => {
+    const slow = { trigger: "click" as const, durationMs: 600_000 }
+    const list = {
+      ...FIXTURE_ELEMENTS.text![0],
+      animation: { ...slow, type: "fade" as const, delayMs: 0, byParagraph: true },
+    }
+    const slide = { ...boxes(slow), elements: [...boxes(slow).elements, list] }
+    const el = draw(slide, { animateBuilds: true, buildStep: totalClickSteps(slide) })
+    expect(shown(el)[0]).toBe(1)
+    expect(shown(el, "[data-text-flow] > *").slice(0, 3)).toEqual([1, 1, 1])
   })
 
   it("doesn't cut off a shape's outline or shadow while it comes in", () => {

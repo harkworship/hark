@@ -86,6 +86,8 @@ export interface ProgramState {
     slide?: Slide | null,
     kind?: ThemeKind | null,
     source?: string | null,
+    /** How many of the slide's click builds are already showing. None unless given. */
+    builds?: number,
   ) => void
   /**
    * Patch the live media layer's settings (fit/loop/mute/paused/…) and re-push.

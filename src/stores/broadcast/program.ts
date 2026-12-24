@@ -39,7 +39,7 @@ export const program: Part<ProgramState> = (set, get) => ({
     }))
     void get().syncProgramToOutput()
   },
-  setProgram: (program, media = null, slide = null, kind = null, source = null) => {
+  setProgram: (program, media = null, slide = null, kind = null, source = null, builds = 0) => {
     set({
       program,
       programMedia: media,
@@ -47,7 +47,7 @@ export const program: Part<ProgramState> = (set, get) => ({
       programKind: kind,
       programSource: source,
       programCountdown: null,
-      programBuildStep: 0,
+      programBuildStep: builds,
       programRev: get().programRev + 1,
       ...(program || media || slide ? NO_BLACK_SNAPSHOT : {}),
     })
