@@ -192,6 +192,41 @@ describe("program video", () => {
     },
   )
 
+  it.each(["Play again", "Show"])(
+    "runs the end again after %s sets a clip going that Blank brought back ended, before it has loaded",
+    async (press) => {
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
+      const { setProgram, toggleBlack } = useBroadcastStore.getState()
+      setProgram(null, clip())
+      playTo(10)
+      el().dispatchEvent(new Event("ended"))
+      useBroadcastStore.getState().setProgramMedia({ onEnd: "next" })
+      toggleBlack()
+      toggleBlack()
+      // Not loaded yet, so going back to the start is no seek.
+      if (press === "Show") {
+        setProgram(null, clip({ onEnd: "next" }))
+        await Promise.resolve()
+      } else useBroadcastStore.getState().setProgramMedia({ restartToken: 1, paused: false })
+      expect(programEnded()).toBe(false)
+      playTo(10)
+      el().dispatchEvent(new Event("ended"))
+      expect(advance).toHaveBeenCalledTimes(1)
+      expect(programEnded()).toBe(true)
+    },
+  )
+
+  it("offers Pause once Loop sets a clip going that came back from Blank ended", () => {
+    useBroadcastStore.getState().setProgram(null, clip({ outPoint: 5 }))
+    playTo(5)
+    useBroadcastStore.getState().toggleBlack()
+    useBroadcastStore.getState().toggleBlack()
+    useBroadcastStore.getState().setProgramMedia({ outPoint: 8 })
+    expect(programEnded()).toBe(true)
+    useBroadcastStore.getState().setProgramMedia({ loop: true })
+    expect(programEnded()).toBe(false)
+  })
+
   describe("Show of the clip that is already on screen", () => {
     const showAgain = () => {
       useBroadcastStore.getState().setPreview(null, clip({ inPoint: 2 }))

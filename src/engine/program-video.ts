@@ -97,6 +97,14 @@ let endedWhilePaused = false
  */
 let stoppedShort = false
 
+/** The clip has more to play, so nothing holds from an end before now. */
+function goesOn() {
+  finished = false
+  endedWhilePaused = false
+  stoppedShort = false
+  setProgramEnded(false)
+}
+
 function endHold() {
   if (hold !== null) clearTimeout(hold)
   hold = null
@@ -234,10 +242,7 @@ function place(v: HTMLVideoElement, m: MediaItem): number | null {
  */
 function onSeeking() {
   if (finished && media?.ended) return
-  finished = false
-  stoppedShort = false
-  setProgramEnded(false)
-  endedWhilePaused = false
+  goesOn()
   endEnding()
   if (video?.paused && media && !media.paused && hold === null) {
     void video.play().catch(() => {})
@@ -251,7 +256,7 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
   if (!next || next.kind !== "video") {
     endHold()
     endEnding()
-    endedWhilePaused = false
+    goesOn()
     if (media) {
       v.pause()
       v.removeAttribute("src")
@@ -259,9 +264,6 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
     }
     media = null
     applied = null
-    finished = false
-    stoppedShort = false
-    setProgramEnded(false)
     setProgress({ currentTime: 0, duration: 0 })
     return
   }
@@ -269,11 +271,10 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
   if (!media || media.id !== next.id || media.src !== next.src) {
     endHold()
     endEnding()
-    endedWhilePaused = false
+    goesOn()
     v.src = playable(next.src)
     applied = null
     finished = !!next.ended
-    stoppedShort = false
     setProgramEnded(finished)
     setProgress({ currentTime: 0, duration: 0 })
     // One that comes back ended stands still, so there is no start to wait for.
@@ -281,20 +282,16 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
       hold = setTimeout(release, holdCeilingSeconds(outgoing) * 1000)
     }
   }
-  // The seek or restart has not reached the element yet, so `seeking` has not
-  // fired. An end from before it no longer holds.
   const jumped =
     !next.ended &&
     (moved(next.seekToken, media?.seekToken) || moved(next.restartToken, media?.restartToken))
-  // The button offers Pause again at once, since the clip plays from there.
-  if (jumped) {
-    endedWhilePaused = false
-    stoppedShort = false
-    setProgramEnded(false)
-  }
+  // `seeking` has not fired yet, and on a clip that has not loaded it never
+  // does. The button offers Pause again at once, since the clip plays from there.
+  if (jumped) goesOn()
   // The out-point moved later or went away. A player stopped at the old one
   // has more to play, so an end from there no longer holds.
   const extended = (next.outPoint ?? Infinity) > (media?.outPoint ?? Infinity)
+  const setGoing = !!media?.ended && !next.ended
   media = next
   if (extended && !atEnd(v, next)) {
     endedWhilePaused = false
@@ -310,9 +307,11 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
     }
   }
   if (next.paused || next.loop) endEnding()
-  // A looping clip never ends, so it plays on from wherever the players are.
-  if (next.loop && !stoppedShort) {
+  // A looping clip never ends, so it plays on from wherever the players are. One
+  // that stopped short stays stopped, unless Blank had paused it there.
+  if (next.loop && (!stoppedShort || setGoing)) {
     finished = false
+    stoppedShort = false
     setProgramEnded(false)
   }
   v.loop = nativeLoop(next)
