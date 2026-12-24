@@ -346,7 +346,7 @@ function refuseFiles(files: File[]) {
   })
 }
 
-/** Something from the Library let go over the schedule. A row is placed by the row it lands on. */
+/** Something let go over the schedule. A row is placed by the row it lands on, or goes last when let go under them all. */
 function addDropped(e: React.DragEvent) {
   const what = dragged(e)
   if (!what) {
@@ -356,6 +356,11 @@ function addDropped(e: React.DragEvent) {
     return refuseFiles(files)
   }
   e.preventDefault()
+  if (what.kind === "row") {
+    const { items, moveItem } = useScheduleStore.getState()
+    const last = e.currentTarget.querySelector(`[data-schedule-idx="${items.length - 1}"]`)
+    if (last && e.clientY > last.getBoundingClientRect().bottom) moveItem(what.id, items.length - 1)
+  }
   if (what.kind === "media") addMedia(what.media)
   // The library list only has a summary, so the full song is fetched.
   if (what.kind === "song") void addDroppedSong(what.hymnal, what.id)

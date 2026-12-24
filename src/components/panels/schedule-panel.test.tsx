@@ -313,8 +313,8 @@ describe("drops on the schedule panel with the file drop guard on", () => {
     act(() => root.unmount())
   })
 
-  function dropOn(el: Element, types: string[], json = "") {
-    const e = new Event("drop", { bubbles: true, cancelable: true })
+  function dropOn(el: Element, types: string[], json = "", clientY = 0) {
+    const e = new MouseEvent("drop", { bubbles: true, cancelable: true, clientY })
     const dataTransfer = {
       types,
       dropEffect: "copy",
@@ -339,6 +339,25 @@ describe("drops on the schedule panel with the file drop guard on", () => {
       expect(dropOn(list, [type]).defaultPrevented).toBe(true)
       expect(useScheduleStore.getState().items).toHaveLength(1)
     }
+  })
+
+  it("puts a row last when it is let go under them all, and nowhere else but on a row", async () => {
+    const rows = ["a", "b", "c"].map((id) => ({ ...item, id }))
+    useScheduleStore.setState({ items: rows })
+    await act(async () => root.render(<SchedulePanel />))
+    const order = () => useScheduleStore.getState().items.map((i) => i.id)
+    const list = document.querySelector('[data-slot="schedule-panel"] .overflow-y-auto')!
+    document.querySelectorAll("[data-row]").forEach((row, i) => {
+      row.getBoundingClientRect = () => new DOMRect(0, i * 54, 200, 52)
+    })
+    const row = JSON.stringify({ kind: "row", id: "a" })
+
+    dropOn(document.querySelector('[data-row="b"]')!, ["application/json"], row, 80)
+    expect(order()).toEqual(["b", "a", "c"])
+    dropOn(list, ["application/json"], row, 53)
+    expect(order()).toEqual(["b", "a", "c"])
+    dropOn(list, ["application/json"], row, 300)
+    expect(order()).toEqual(["b", "c", "a"])
   })
 
   it("says a file dropped there was not added, and where it goes", async () => {
