@@ -100,8 +100,8 @@ function shortForm(typed: string, books: Book[]): Book | undefined {
 
 /**
  * Read a typed reference. Takes ":", "." or a space between chapter and verse,
- * "verse" or "v", an en dash for a range, ignores a trailing ":" or "-" while the operator is
- * still typing, and takes either numeral style for numbered books. In a book
+ * "verse" or "v", an en dash or "to" for a range, ignores a trailing ":" or "-" while the operator
+ * is still typing, and takes either numeral style for numbered books. In a book
  * of one chapter, such as Jude, one number is a verse. Chapter 0 and verse 0
  * are no place.
  */
@@ -109,8 +109,9 @@ export function readReference(query: string, books: Book[]): ParsedReference | n
   const q = query
     .trim()
     .replace(/–/g, "-")
-    .replace(/(\p{L})\.?\s+(?:chapter|ch)\.?\s*(?=\d)/giu, "$1 ")
+    .replace(/^(.*?\p{L})\.?\s+(chapter|ch)\.?\s*(?=\d)/iu, withoutChapter)
     .replace(/(\d)\s*(?:v|ve|ver|vers|verses?|vs)\.?\s*(?=\d|$)/gi, "$1:")
+    .replace(/(\d)\s*(?:to|through)\s*(?=\d|$)/gi, "$1-")
     .replace(/[:.-]\s*$/, "")
     .replace(/(\d)\s*\.\s*(?=\d)/g, "$1:")
     .replace(/(\d)\s+(?=\d+\s*(?:-\s*\d+\s*)?$)/, "$1:")
@@ -118,10 +119,22 @@ export function readReference(query: string, books: Book[]): ParsedReference | n
   const ref =
     parseReference(q, books) ?? parseReference(swapNumeral(q), books) ?? looseReference(q, books)
   if (ref) return ref.chapter < 1 || ref.startVerse === 0 ? null : oneChapter(ref)
+  // "Jude verse 5" has no chapter to name.
+  const verse = /^(.*?\p{L})\.?\s+(?:v|ve|ver|vers|verses?|vs)\.?\s*(\d.*)$/iu.exec(q)
+  if (verse) return inOneChapter(readReference(`${verse[1]} ${verse[2]}`, books))
   // "Jude 3-5" is a range of verses.
   const range = q.includes(":") ? null : /^(.*\p{L}.*?)\s*(\d+\s*-\s*\d+)$/u.exec(q)
-  const whole = range && readReference(`${range[1]} 1:${range[2]}`, books)
-  return whole && whole.book.chapters === 1 ? whole : null
+  return range && inOneChapter(readReference(`${range[1]} 1:${range[2]}`, books))
+}
+
+/** "john chapter 3" as "john 3". The "Ch" of "II Ch 7" is Chronicles, and stays. */
+function withoutChapter(typed: string, before: string, word: string): string {
+  return word.toLowerCase() === "ch" && /^i{1,3}$/i.test(before) ? typed : `${before} `
+}
+
+/** A place read from a verse alone, if its book has the one chapter that makes that enough. */
+function inOneChapter(ref: ParsedReference | null): ParsedReference | null {
+  return ref?.book.chapters === 1 ? ref : null
 }
 
 function oneChapter(ref: ParsedReference): ParsedReference {

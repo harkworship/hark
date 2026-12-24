@@ -123,6 +123,43 @@ describe("readReference", () => {
     })
   })
 
+  it("reads a range said with to, and a verse named with no chapter in a book of one", () => {
+    for (const typed of [
+      "john 3 verses 16 to 18",
+      "john 3:16 to 18",
+      "john 3 16 through 18",
+      "john 3:16to18",
+    ])
+      expect(readReference(typed, KJV), typed).toMatchObject({
+        chapter: 3,
+        startVerse: 16,
+        endVerse: 18,
+      })
+    // Still typing.
+    expect(readReference("john 3:16 to", KJV)).toMatchObject({ startVerse: 16, endVerse: 16 })
+    for (const typed of ["jude verse 5", "jude v 5", "Jude v. 5"])
+      expect(readReference(typed, KJV), typed).toMatchObject({ chapter: 1, startVerse: 5 })
+    expect(readReference("jude verses 3 to 5", KJV)).toMatchObject({ startVerse: 3, endVerse: 5 })
+    for (const typed of ["john verse 16", "john verses 3 to 5", "john 3 to 5", "to 5"])
+      expect(readReference(typed, KJV), typed).toBeNull()
+  })
+
+  it("keeps the ch of Chronicles after I, II and III", () => {
+    const books = [
+      ...KJV,
+      book(13, "I Chronicles", "1Chr", 29),
+      book(14, "II Chronicles", "2Chr", 36),
+    ]
+    expect(readReference("II Ch 7:14", books)).toMatchObject({
+      book: { book_number: 14 },
+      chapter: 7,
+      startVerse: 14,
+    })
+    expect(readReference("i ch 16", books)).toMatchObject({ book: { book_number: 13 } })
+    expect(readReference("2 ch 7:14", books)).toMatchObject({ book: { book_number: 14 } })
+    expect(readReference("I John ch 4", books)).toMatchObject({ book: { book_number: 62 } })
+  })
+
   it("takes the short forms people type", () => {
     expect(readReference("jn 3:16", KJV)).toMatchObject({ book: { book_number: 43 } })
     expect(readReference("mt 5:3", KJV)).toMatchObject({ book: { book_number: 40 } })

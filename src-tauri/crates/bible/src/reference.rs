@@ -1,6 +1,6 @@
 //! Reading a reference someone typed, such as "john 3:16" or "1 cor 13:4-7".
 //!
-//! This is the same reading the app's Bible picker does in `src/search/reference.ts`,
+//! This is the same reading the app's Bible picker does in `src/lib/bible-reference.ts`,
 //! kept small: the phone's Search needs it on the Rust side, where the books are.
 
 use crate::models::Book;
@@ -175,10 +175,12 @@ struct Numbers<'a> {
     bare_range: bool,
 }
 
-/// "3 verse 16" and "3v16" as "3:16", and "john chapter 3" as "john 3". The start of
-/// "verse" counts too, since the operator may still be typing it.
-fn without_words(query: &str) -> String {
+/// "3 verse 16" and "3v16" as "3:16", "16 to 18" as "16-18", and "john chapter 3" as "john 3".
+/// The start of "verse" counts too, since the operator may still be typing it. The second part
+/// says whether a verse was named with no chapter, as in "jude verse 5".
+fn without_words(query: &str) -> (String, bool) {
     let mut out = String::with_capacity(query.len());
+    let mut verse_alone = false;
     let mut rest = query;
     while let Some(at) = rest.find(char::is_alphabetic) {
         out.push_str(&rest[..at]);
@@ -187,15 +189,27 @@ fn without_words(query: &str) -> String {
         let typed = &rest[at..end];
         rest = &rest[end..];
         let after_number = out.trim_end().ends_with(|c: char| c.is_ascii_digit());
-        let before_number =
-            rest.trim_start_matches(['.', ' ']).starts_with(|c: char| c.is_ascii_digit());
-        if after_number && ("verses".starts_with(&word) || word == "vs") {
+        let next = rest.trim_start_matches(['.', ' ']);
+        let before_number = next.starts_with(|c: char| c.is_ascii_digit());
+        let after_book = before_number && letters(&out) > 0;
+        let is_verse = "verses".starts_with(&word) || word == "vs";
+        if after_number && is_verse {
             out.push(':');
-        } else if !(before_number && letters(&out) > 0 && matches!(word.as_str(), "chapter" | "ch")) {
+        } else if after_number && matches!(word.as_str(), "to" | "through") && (before_number || next.is_empty()) {
+            out.push('-');
+        } else if after_book && is_verse {
+            verse_alone = true;
+        } else if !(after_book && (word == "chapter" || word == "ch" && !is_roman(&out))) {
             out.push_str(typed);
         }
     }
-    out + rest
+    (out + rest, verse_alone)
+}
+
+/// "II", as before the "Ch" of Chronicles.
+fn is_roman(typed: &str) -> bool {
+    let typed = typed.trim();
+    (1..=3).contains(&typed.len()) && typed.chars().all(|c| matches!(c, 'i' | 'I'))
 }
 
 /// The numbers at the end of the query and the book name before them. A
@@ -255,7 +269,7 @@ fn read_numbers(query: &str) -> Option<Numbers<'_>> {
 /// verse, as in `Jude 3`.
 #[must_use]
 pub fn parse_typed_reference<'a>(query: &str, books: &'a [Book]) -> Option<TypedReference<'a>> {
-    let query = without_words(query);
+    let (query, verse_alone) = without_words(query);
     let numbers = read_numbers(&query)?;
     let book = find_book(numbers.book, books)?;
     let (mut chapter, mut verses) = (numbers.chapter, numbers.verses);
@@ -263,7 +277,7 @@ pub fn parse_typed_reference<'a>(query: &str, books: &'a [Book]) -> Option<Typed
         verses = Some((chapter, chapter));
         chapter = 1;
     }
-    if numbers.bare_range && book.chapters != 1 {
+    if (numbers.bare_range || verse_alone) && book.chapters != 1 {
         return None;
     }
     if chapter < 1 || chapter > book.chapters.max(1) || verses.is_some_and(|(a, _)| a < 1) {
@@ -329,6 +343,37 @@ mod tests {
         for q in ["verse 16", "chapter 3", "3 verse 16", "john 3 vex 16", "john verse 16", "hymn 100 verse 2"] {
             assert_eq!(read(q), None, "{q}");
         }
+    }
+
+    #[test]
+    fn a_range_said_with_to_is_read_and_so_is_a_verse_of_a_book_of_one_chapter() {
+        let john = Some((43, 3, Some(16), Some(18)));
+        for q in ["john 3 verses 16 to 18", "john 3:16 to 18", "john 3 16 through 18", "john 3:16to18"] {
+            assert_eq!(read(q), john, "{q}");
+        }
+        // Still typing.
+        assert_eq!(read("john 3:16 to"), Some((43, 3, Some(16), Some(16))));
+        for q in ["jude verse 5", "jude v 5", "Jude v. 5"] {
+            assert_eq!(read(q), Some((65, 1, Some(5), Some(5))), "{q}");
+        }
+        assert_eq!(read("jude verses 3 to 5"), Some((65, 1, Some(3), Some(5))));
+        for q in ["john verse 16", "john verses 3 to 5", "john 3 to 5", "to 5"] {
+            assert_eq!(read(q), None, "{q}");
+        }
+    }
+
+    #[test]
+    fn the_ch_of_chronicles_stays_after_a_roman_numeral() {
+        let books = [
+            book(13, "I Chronicles", "1Chr", 29),
+            book(14, "II Chronicles", "2Chr", 36),
+            book(62, "I John", "1Jo", 5),
+        ];
+        let read = |q: &str| parse_typed_reference(q, &books).map(|r| (r.book.book_number, r.chapter, r.start));
+        assert_eq!(read("II Ch 7:14"), Some((14, 7, Some(14))));
+        assert_eq!(read("i ch 16"), Some((13, 16, None)));
+        assert_eq!(read("2 ch 7:14"), Some((14, 7, Some(14))));
+        assert_eq!(read("I John ch 4"), Some((62, 4, None)));
     }
 
     #[test]
