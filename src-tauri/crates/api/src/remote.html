@@ -799,11 +799,17 @@ function runFind(){
 /* What shows with an empty field: what this phone has put in Preview, then today's schedule. Nothing is kept past this visit. */
 function recents(){
   var out=[],seen={},want=F.tab==="songs"?{song:1,hymn:1}:{verse:1},sc=S.snap&&S.snap.schedule;
-  F.tapped.forEach(function(t){if(want[t.kind]&&!seen[t.title]){seen[t.title]=1;out.push(t)}});
+  /* Two hymns can share a name, so a song is the same one only when its number is too. */
+  function same(kind,title,no){return kind==="verse"?title:title+"|"+(no==null?"":no)}
+  F.tapped.forEach(function(t){
+    var no=/ (\d+)$/.exec((t.detail||"").split(" · ")[0]),k=same(t.kind,t.title,no&&no[1]);
+    if(!want[t.kind]||t.kind==="verse"&&seen[k])return;
+    seen[k]=1;out.push(t);
+  });
   (sc&&sc.items||[]).forEach(function(x){
-    var no=x.number!=null?factOf(x)+" · ":"",key=no+x.title;
-    if(!want[x.kind]||seen[x.title]||seen[key])return;
-    seen[key]=1;out.push({act:"cue_item",id:x.id,kind:x.kind,title:x.title,detail:no+"In today's schedule"});
+    var k=same(x.kind,x.title,x.number);
+    if(!want[x.kind]||seen[k])return;
+    seen[k]=1;out.push({act:"cue_item",id:x.id,kind:x.kind,title:x.title,detail:(x.number!=null?factOf(x)+" · ":"")+"In today's schedule"});
   });
   return out.slice(0,6);
 }

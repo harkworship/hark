@@ -923,6 +923,35 @@ describe("phone page: search", () => {
     expect(command(controls()[0])).toEqual({ command: "cue_item", value: "s1" })
   })
 
+  it("keeps two hymns of one name in Recent, picked here or in the schedule", async () => {
+    const other = { ...HYMN, id: "sda:109", detail: "SDA Hymnal 109 · Amazing grace, how" }
+    answers["/api/v1/search?kind=songs&q=amazing"] = () => asSearch([HYMN, other])
+    const row = (id: string, number: number) => ({
+      id,
+      kind: "hymn",
+      title: HYMN.title,
+      number,
+      state: "none",
+    })
+    const items = [row("a", 108), row("b", 109), row("c", 110)]
+    await opened({ ...OP, schedule: { items, index: 0 } })
+    await type("amazing")
+    await settle()
+    const rows = () => [...sheet()!.querySelectorAll<HTMLElement>('[data-a="hit"]')]
+    const facts = () => rows().map((r) => r.querySelector("small")!.textContent)
+    for (const pick of [0, 1]) {
+      rows()[pick].click()
+      await flush()
+      const outcomes = [{ req: reqOf(controls().at(-1)!), why: null }]
+      streams[0].write(status({ ...OP, schedule: { items, index: 0 }, outcomes }))
+      await vi.advanceTimersByTimeAsync(100)
+    }
+    sheet()!.querySelector<HTMLElement>('[data-a="fclr"]')!.click()
+
+    // Both picked, newest first, then the one of the schedule not picked yet.
+    expect(facts()).toEqual([other.detail, HYMN.detail, "Hymn 110 · In today's schedule"])
+  })
+
   it("says what to type when there is nothing recent, and closes on Escape", async () => {
     await opened({ ...OP, schedule: null })
     expect(sheet()!.textContent).toContain("Type a song title")
