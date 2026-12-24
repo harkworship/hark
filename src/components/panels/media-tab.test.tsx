@@ -25,7 +25,7 @@ import { startKeymap } from "@/engine/keymap"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useMediaStore } from "@/stores/media-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
-import { clickInto, press, tabTo } from "@/test/keys"
+import { clickInto, doubleClick, press, tabTo } from "@/test/keys"
 import type { MediaItem } from "@/types"
 import { menuItem, mountEnv, settle, type } from "./builder/test-helpers"
 import { MediaTab } from "./media-tab"
@@ -195,13 +195,13 @@ describe("removing a file", () => {
 })
 
 describe("a double-click on a media tile", () => {
-  const twice = (el: Element) =>
-    act(async () => el.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })))
+  const twice = (el: Element) => act(async () => doubleClick(el))
   const onScreen = () => useBroadcastStore.getState().program
 
   beforeEach(() => useBroadcastStore.getState().clearProgram())
   afterEach(() => {
     useBroadcastStore.getState().clearProgram()
+    useScheduleStore.setState({ items: [] })
     localStorage.clear()
   })
 
