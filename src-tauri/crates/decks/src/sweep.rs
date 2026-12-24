@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use crate::container::{fonts_dir, read_fonts_index};
-use crate::media::MEDIA_FOLDER;
+use crate::media::{INCOMING, MEDIA_FOLDER};
 use crate::refs::named_refs;
 
 /// What a sweep did.
@@ -121,9 +121,12 @@ pub fn unused_media(root: &Path, extra_dirs: &[PathBuf], shown: &[String], paths
     unused.into_iter().map(|(_, path)| path).collect()
 }
 
+/// Whether Hark named this file: one it stores, or one it was still copying in
+/// when it was closed.
 fn is_stored_name(name: &str) -> bool {
     let b = name.as_bytes();
-    b.len() > 17 && b[..16].iter().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(c)) && b[16] == b'.'
+    name.starts_with(INCOMING) && name.ends_with(".tmp")
+        || b.len() > 17 && b[..16].iter().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(c)) && b[16] == b'.'
 }
 
 /// Delete files in `deck-media/` that no JSON file names, that `shown` doesn't
@@ -215,6 +218,22 @@ mod tests {
         let swept = sweep_at(dir.path(), &[], &[], DAY, later());
         assert!(dir.path().join("deck-media").join(video).exists());
         assert_eq!(swept.removed, 2, "the two pictures nothing names now go, the video stays");
+    }
+
+    #[test]
+    fn removes_what_an_import_was_copying_when_hark_was_closed() {
+        let dir = setup();
+        let put = |name: &str| {
+            let file = dir.path().join("deck-media").join(name);
+            fs::write(&file, "half").unwrap();
+            file
+        };
+        let (copying, own) = (put("incoming.mp4.812-3.tmp"), put("incoming.mp4"));
+        sweep_media(dir.path(), &[], &[], DAY);
+        assert!(copying.exists(), "it may still be copying");
+        sweep_at(dir.path(), &[], &[], DAY, later());
+        assert!(!copying.exists());
+        assert!(own.exists(), "not a name Hark gives");
     }
 
     #[test]

@@ -85,6 +85,9 @@ pub fn put_media(root: &Path, bytes: &[u8], ext: &str) -> Result<String> {
     Ok(format!("{MEDIA_FOLDER}/{name}"))
 }
 
+/// How a file [`put_stream`] is still copying starts, before its name is known.
+pub(crate) const INCOMING: &str = "incoming.";
+
 /// What [`put_stream`] made of a file.
 pub(crate) struct Streamed {
     /// Its name in the folder, which it has even when it wasn't kept.
@@ -117,7 +120,7 @@ pub(crate) fn put_stream(
         return Err(DeckError::BadFile("a file inside it is not what it says".into()));
     }
     fs::create_dir_all(dir).map_err(|e| DeckError::io("create a folder", e))?;
-    let tmp = unique_tmp(&dir.join(format!("incoming.{ext}")));
+    let tmp = unique_tmp(&dir.join(format!("{INCOMING}{ext}")));
     let copied = (|| -> Result<(String, u64)> {
         let mut out = fs::File::create(&tmp).map_err(|e| DeckError::io("write a picture", e))?;
         let mut hasher = Sha256::new();
