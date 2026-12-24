@@ -782,6 +782,7 @@ fn a_chapter_only_talked_of_stays_put() {
         "In chapter 4, Jesus meets a woman at the well.",
         "Remember what we read in chapter 2 about the wedding at Cana?",
         "Remember chapter 2.",
+        "This is the story we read in chapter 2.",
         "We read chapter 2 last week.",
         "We will look at chapter 5 next week.",
         "If you go to chapter 4 you will see her again.",

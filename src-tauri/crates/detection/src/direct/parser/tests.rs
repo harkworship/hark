@@ -2,10 +2,11 @@ use super::address::{parse_address, Address};
 use super::after_item::{negates_after, says_no_after};
 use super::before_item::told_to_others;
 use super::clauses::clause_words;
-use super::holds::{ends_on, trails_off};
+use super::holds::{ends_on, trails_off, unfinished};
 use super::later::{defers, defers_item, opens_deferred};
 use super::numbers::{chapter_before, number_prefix};
 use super::put_offs::{puts_off, PutOff};
+use super::refusals::after_refusal;
 use super::tokens::tokenize;
 
 #[test]
@@ -207,6 +208,28 @@ fn a_fragment_ending_on_a_bare_speaker_word_trails_off() {
         "John 3:16, read it",
     ] {
         assert!(!trails_off(&tokenize(said)), "{said}");
+    }
+}
+
+#[test]
+fn a_full_stop_ends_the_clause_that_would_hold_an_item() {
+    for said in [", we", ", brethren, not", ", but"] {
+        assert!(unfinished(&tokenize(said)), "{said}");
+    }
+    for said in ["", ".", ". We", ". But"] {
+        assert!(!unfinished(&tokenize(said)), "{said}");
+    }
+}
+
+#[test]
+fn only_a_not_before_the_verse_just_read_turns_it_down() {
+    let left = |said: &str| after_refusal(&tokenize(said), false, (3, 16)).map(<[_]>::len);
+    let right_one = Some(tokenize("3:18").len());
+    assert_eq!(left("not 3:16, 3:18"), right_one);
+    assert_eq!(left("no be 3:16, na 3:18"), right_one);
+    assert_eq!(left("not 16"), Some(0));
+    for said in ["3:16, 3:18", "16", "not 3:17, 3:18", "not 4:16"] {
+        assert_eq!(left(said), None, "{said}");
     }
 }
 

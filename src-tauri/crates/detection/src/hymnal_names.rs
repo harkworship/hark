@@ -486,6 +486,23 @@ mod tests {
     }
 
     #[test]
+    fn a_book_word_spelled_two_ways_names_one_book() {
+        for (one, other) in [
+            ("Fante", "Fanti"),
+            ("Nzema", "Nzima"),
+            ("Dagbani", "Dagbane"),
+            ("Dagaare", "Dagare"),
+            ("Asante", "Ashanti"),
+            ("Akuapem", "Akwapim"),
+            ("Dangme", "Adangme"),
+            ("Ga", "Gaa"),
+        ] {
+            assert_eq!(key(&format!("{one} hymn 7.")), one.to_lowercase());
+            assert_eq!(key(&format!("{other} hymn 7.")), one.to_lowercase(), "{other}");
+        }
+    }
+
+    #[test]
     fn a_copy_a_time_or_a_person_is_no_book() {
         assert_eq!(key("Christmas hymn 122."), "");
         assert_eq!(key("Turn to number 530 in your hymnals."), "");

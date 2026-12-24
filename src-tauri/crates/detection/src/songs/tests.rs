@@ -1647,6 +1647,22 @@ fn praise_words_after_a_held_sing_cue_are_not_a_cued_title() {
 }
 
 #[test]
+fn a_title_is_expected_only_straight_after_the_room_is_called_to_worship() {
+    let title = "Power in the blood.";
+    assert_eq!(
+        spotted(&format!("Clap your hands, church. || {title}")),
+        ["card Power in the blood"]
+    );
+    assert_eq!(
+        spotted(&format!("Clap your hands, church. || Um. || {title}")),
+        ["card Power in the blood"]
+    );
+    let talk = "The ushers will bring an envelope round to every row in a moment.";
+    let after_talk = spotted(&format!("Clap your hands, church. || {talk} || {title}"));
+    assert_eq!(after_talk, Vec::<String>::new());
+}
+
+#[test]
 fn a_title_after_a_held_sing_cue_still_queues_or_cards() {
     assert_eq!(
         spotted("We'll close with || The Doxology"),
@@ -4413,6 +4429,9 @@ fn a_deferral_or_refusal_after_a_held_hymn_is_read_as_one_fragment_reads_it() {
         assert!(hymns_queued(said).is_empty(), "{said}: {:?}", spotted(said));
     }
     assert_eq!(spotted("Hymn 72, after the sermon"), ["card hymn 72"]);
+    // "Later" puts the hymn off, or opens talk of something else.
+    assert_eq!(spotted("Let's sing hymn 72, later"), ["card hymn 72"]);
+    assert_eq!(spotted("Let's sing hymn 72, later we will hear the choir"), ["hymn 72"]);
     assert_eq!(
         spotted("Hymn 72, it is not in the new hymnal"),
         ["card hymn 72"]
@@ -4610,6 +4629,9 @@ fn a_refusal_clause_never_makes_a_title() {
 #[test]
 fn a_hymn_number_after_a_turn_to_him_with_me_is_a_hymn() {
     assert_eq!(numbers("Turn with me to him 459."), [459]);
+    for books in ["hymn books", "hymnbooks", "hymnals"] {
+        assert_eq!(numbers(&format!("Take your {books} to him 54.")), [54], "{books}");
+    }
     assert_eq!(numbers("Open with me to him 100."), [100]);
     assert_eq!(numbers("Let us all turn to him 300."), [300]);
     for talk in [
