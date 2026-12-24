@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils"
 import { useAudioStore } from "@/stores/audio-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
+import { keepInSight } from "./keep-in-sight"
 import { Card, FieldLabel, Rule, SectionHead } from "./parts"
 
 export function MicrophoneSection() {
@@ -498,8 +499,9 @@ function HeardWords() {
   return (
     <>
       <p
+        ref={keepInSight}
         className={cn(
-          "min-h-12 rounded-tile bg-inset px-4 py-3 text-sm",
+          "min-h-12 scroll-mb-5 rounded-tile bg-inset px-4 py-3 text-sm",
           words ? "text-text" : "text-text-3",
         )}
       >
