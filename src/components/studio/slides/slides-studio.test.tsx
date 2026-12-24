@@ -1933,6 +1933,33 @@ describe("SlidesStudio", () => {
       expect(first.className).not.toContain("ring-chalk")
     })
 
+    it("opens on a slide just added, so Delete can't take the one picked before it", async () => {
+      const [, second] = order()
+      click(get("button", /^Slide 2,/))
+      click(get("button", "Add slide"))
+      const added = ps().activeSlideId!
+      click(get("button", "Grid view"))
+      const tile = get("option", /^Slide 3,/)
+      expect(tile.getAttribute("aria-selected")).toBe("true")
+      expect(get("option", /^Slide 2,/).getAttribute("aria-selected")).toBe("false")
+      act(() => tile.focus())
+      key(tile, "Delete")
+      await frames()
+      expect(order()).toContain(second)
+      expect(order()).not.toContain(added)
+    })
+
+    it("picks a slide added from the grid, so Back to slide opens it", () => {
+      openGrid()
+      click(get("option", /^Slide 1,/))
+      click(get("button", "Add slide"))
+      const added = order()[3]
+      expect(get("option", /^Slide 4,/).getAttribute("aria-selected")).toBe("true")
+      expect(get("option", /^Slide 1,/).getAttribute("aria-selected")).toBe("false")
+      click(get("button", "Back to slide"))
+      expect(ps().activeSlideId).toBe(added)
+    })
+
     it("keeps the active slide marked when another tile is selected", () => {
       ps().setActiveSlide(order()[1])
       click(get("button", "Grid view"))

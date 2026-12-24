@@ -51,21 +51,28 @@ export function useGridPicks(slides: Slide[], cols: number) {
     )
   }
 
-  // Reads the stores when clicked, so it stays the same and no tile redraws for it.
-  const onPick = useCallback((e: MouseEvent, id: string) => {
-    const slides = ps().draft?.slides ?? []
-    const picked = stillIn(slides, studioUi.get().slideSel)
+  const pickOne = useCallback((id: string) => {
     setFocusId(id)
-    if (e.shiftKey) {
-      setSel(rangeTo(anchor, slides, picked[0] ?? ps().activeSlideId ?? id, id))
-    } else if (e.ctrlKey || e.metaKey) {
-      setSel(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id])
-      anchor.current = id
-    } else {
-      setSel([id])
-      anchor.current = id
-    }
+    setSel([id])
+    anchor.current = id
   }, [])
+
+  // Reads the stores when clicked, so it stays the same and no tile redraws for it.
+  const onPick = useCallback(
+    (e: MouseEvent, id: string) => {
+      const slides = ps().draft?.slides ?? []
+      const picked = stillIn(slides, studioUi.get().slideSel)
+      if (!e.shiftKey && !e.ctrlKey && !e.metaKey) return pickOne(id)
+      setFocusId(id)
+      if (e.shiftKey) {
+        setSel(rangeTo(anchor, slides, picked[0] ?? ps().activeSlideId ?? id, id))
+      } else {
+        setSel(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id])
+        anchor.current = id
+      }
+    },
+    [pickOne],
+  )
 
   /** Tells a screen reader where the slides went. */
   const sayMoved = (ids: string[]) => {
@@ -147,7 +154,7 @@ export function useGridPicks(slides: Slide[], cols: number) {
     }
   }
 
-  return { current, picked, said, setSel, sayMoved, onPick, onKeyDown }
+  return { current, picked, said, setSel, sayMoved, pickOne, onPick, onKeyDown }
 }
 
 /** Dragging slides to a new place. `gap` is where they would land. */
