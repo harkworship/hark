@@ -7,7 +7,7 @@ use std::path::Path;
 use image::ImageReader;
 
 /// The most pixels a picture that comes with a deck may hold. Up to three windows draw it,
-/// at four bytes a pixel each. The `.pptx` converter stops at the same number.
+/// at four bytes a pixel each. `MAX_PIXELS` in `hark-pptx` is the same number.
 const MAX_PIXELS: u64 = 64_000_000;
 /// How far in the size can be. A JPEG may carry a preview and colour data before it.
 const MAX_HEAD: u64 = 16 * 1024 * 1024;
@@ -23,6 +23,13 @@ pub(crate) fn too_many_pixels(path: &Path) -> bool {
 fn size(head: &[u8]) -> Option<(u32, u32)> {
     if head.get(4..8) == Some(b"ftyp") {
         return avif_size(head);
+    }
+    // Any other reader of this kind goes on to the parts after the picture, which may not be in
+    // the head.
+    if head.starts_with(b"RIFF") && head.get(8..16) == Some(b"WEBPVP8X") {
+        let sizes = head.get(24..30)?;
+        let less_one = |at: usize| u32::from_le_bytes([sizes[at], sizes[at + 1], sizes[at + 2], 0]);
+        return Some((less_one(0) + 1, less_one(3) + 1));
     }
     let reader = ImageReader::new(Cursor::new(head)).with_guessed_format().ok()?;
     reader.into_dimensions().ok()
@@ -69,6 +76,11 @@ mod tests {
             ("webp", {
                 let sizes = (8_000_u32 + (7_999 << 14)).to_le_bytes();
                 join(&[b"RIFF\x14\0\0\0WEBPVP8L\x08\0\0\0\x2F", &sizes, &[0; 3]])
+            }),
+            ("webp with more in it", {
+                let sizes = [0x40, 0x1F, 0, 0x3F, 0x1F, 0];
+                // The picture after it runs on past the head.
+                join(&[b"RIFF\0\0\0\x02WEBPVP8X\x0A\0\0\0\x08\0\0\0", &sizes, b"VP8 \0\0\0\x01", &[0; 40]])
             }),
             (
                 "avif",

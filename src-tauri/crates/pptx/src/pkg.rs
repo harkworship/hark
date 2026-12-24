@@ -21,6 +21,7 @@ const RATIO_FLOOR: u64 = 64 * 1024 * 1024;
 pub(crate) const MAX_ENTRIES: usize = 50_000;
 pub(crate) const MAX_SLIDES: usize = 2_000;
 pub(crate) const MAX_ELEMENTS: usize = 5_000;
+/// `MAX_PIXELS` in `hark-decks` is the same number.
 pub(crate) const MAX_PIXELS: u64 = 64_000_000;
 /// One XML part, or one media file, bigger than this is refused.
 const MAX_ENTRY: u64 = 1024 * 1024 * 1024;
