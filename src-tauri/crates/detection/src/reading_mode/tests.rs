@@ -44,6 +44,24 @@ fn test_advance_on_next_verse_match() {
 }
 
 #[test]
+fn a_verse_named_after_a_long_pause_is_still_heard() {
+    let mut rm = ReadingMode::new();
+    assert!(rm.start(1, 44, "Acts", 15, 28, sample_verses()));
+    rm.last_match_time = Instant::now()
+        .checked_sub(std::time::Duration::from_secs(181))
+        .expect("the machine has been up for three minutes");
+
+    // Three minutes of something else pause it, and reading words no longer move it.
+    assert!(rm.check_transcript("now let me tell you about my father").is_none());
+    assert!(!rm.is_active());
+    assert!(rm.check_transcript("that ye abstain from meats offered to idols and from blood").is_none());
+
+    let advance = rm.check_transcript("verse thirty").expect("the verse named");
+    assert_eq!(advance.reference, "Acts 15:30");
+    assert!(rm.is_active());
+}
+
+#[test]
 fn an_advance_carries_the_translation_its_chapter_was_loaded_in() {
     let mut rm = ReadingMode::new();
 

@@ -347,7 +347,7 @@ impl ReadingMode {
     /// Pauses after three minutes without a match. A "verse N" command still
     /// works while paused and turns reading mode back on.
     pub fn check_transcript(&mut self, text: &str) -> Option<ReadingAdvance> {
-        if !self.active || self.verses.is_empty() {
+        if self.verses.is_empty() {
             return None;
         }
         // A new chapter is waiting for its verse, so a number said with it
@@ -365,12 +365,10 @@ impl ReadingMode {
         }
 
         // Commands like "verse three" work even while paused.
-        if !self.verses.is_empty() {
-            if let Some(advance) = self.check_verse_number_reference(text) {
-                self.active = true; // resume if paused
-                self.hear(text);
-                return Some(advance);
-            }
+        if let Some(advance) = self.check_verse_number_reference(text) {
+            self.active = true; // resume if paused
+            self.hear(text);
+            return Some(advance);
         }
 
         if !self.active {
