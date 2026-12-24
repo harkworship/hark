@@ -6,6 +6,7 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Badge } from "@/components/ui/badge"
 import { RoomOffTag } from "@/components/ui/monitor"
 import { Button } from "@/components/ui/button"
+import { OPENS_FINDER } from "@/components/search/search-box-press"
 import { afterPresses, doublePress } from "@/lib/double-click"
 import { dragged, startDrag } from "@/lib/dragged"
 import { fadeEdges } from "@/lib/fade-edges"
@@ -474,6 +475,7 @@ export function SchedulePanel() {
             >
               {/* Beside the header in a strip under 304px wide, only the plus fits. */}
               <Button
+                {...OPENS_FINDER}
                 onClick={() => search.openFinder()}
                 className="[@container_piece_(max-height:104px)_and_(max-width:304px)]:aspect-square [@container_piece_(max-height:104px)_and_(max-width:304px)]:px-0!"
               >

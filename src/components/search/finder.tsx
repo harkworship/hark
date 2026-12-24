@@ -24,6 +24,7 @@ import { SongVerses } from "./finder-song"
 import { sendLabel } from "./finder-words"
 import { focusTheField } from "./focus-field"
 import { Choice, Hints, TryAgain } from "./parts"
+import { pressSearchBox } from "./search-box-press"
 import { Loader } from "@/components/ui/loader"
 
 const SCOPES: { value: Scope; label: string }[] = [
@@ -37,6 +38,8 @@ const SCOPES: { value: Scope; label: string }[] = [
 /** Spotlight for everything the operator can put on screen. ⌘K opens it on songs. */
 export function Finder() {
   const open = useSearch((s) => s.open === "finder")
+  // A press on the Search box starts again from the list, even from a song's verses.
+  const [starts, setStarts] = useState(0)
   return (
     <Dialog open={open} onOpenChange={(o) => !o && search.close()}>
       <DialogContent
@@ -45,13 +48,14 @@ export function Finder() {
         aria-describedby={undefined}
         onOpenAutoFocus={focusTheField}
         onCloseAutoFocus={search.returnFocus}
+        onPointerDownOutside={(e) => pressSearchBox(e) && setStarts((n) => n + 1)}
         // Pinned near the top, so the box doesn't jump as results come and go.
         // It starts below the top bar, so it never cuts through the island.
         className="top-[max(9vh,5rem)] flex max-h-[min(82vh,calc(100dvh-6rem))] translate-y-0 flex-col sm:max-w-[920px]"
       >
         <DialogTitle className="sr-only">Find</DialogTitle>
         <Suspense fallback={<div className="h-40" />}>
-          <FinderBody />
+          <FinderBody key={starts} />
         </Suspense>
       </DialogContent>
     </Dialog>

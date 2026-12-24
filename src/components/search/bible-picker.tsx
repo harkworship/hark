@@ -22,6 +22,7 @@ import { Loader } from "@/components/ui/loader"
 import { onPickerKey, pickerCommit, pickerMoves } from "./picker-actions"
 import { BooksGrid, ChaptersGrid, VersesGrid } from "./picker-grids"
 import { couldntRead, pickerStatus, usePicker, type Picker } from "./picker-state"
+import { pressSearchBox } from "./search-box-press"
 
 /** Book, chapter and verses, picked from grids or typed as a reference. */
 export function BiblePicker() {
@@ -34,6 +35,7 @@ export function BiblePicker() {
         aria-describedby={undefined}
         onOpenAutoFocus={focusTheField}
         onCloseAutoFocus={search.returnFocus}
+        onPointerDownOutside={pressSearchBox}
         // Below the top bar, so it never cuts through the island.
         className="top-[max(7vh,5rem)] flex max-h-[min(86vh,calc(100dvh-6rem))] translate-y-0 flex-col sm:max-w-[1040px]"
       >
