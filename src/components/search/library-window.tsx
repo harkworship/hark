@@ -17,7 +17,7 @@ export function LibraryWindow() {
   const { open } = useLibrary()
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? library.open() : library.close())}>
-      <DialogContent className="flex h-[min(40rem,85vh)] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
+      <DialogContent flush className="flex h-[min(40rem,85vh)] flex-col sm:max-w-3xl">
         <div className="flex shrink-0 flex-col gap-1 px-6 pt-5 pb-3">
           <DialogTitle className="font-display text-xl leading-[1.1]">Library</DialogTitle>
           <DialogDescription>

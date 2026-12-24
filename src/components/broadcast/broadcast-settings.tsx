@@ -68,6 +68,7 @@ export function BroadcastSettings({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         ref={fitScale}
+        flush
         showCloseButton={false}
         onCloseAutoFocus={onCloseAutoFocus}
         onEscapeKeyDown={(e) => {
@@ -77,7 +78,7 @@ export function BroadcastSettings({
             mainSwitch.keepOn()
           }
         }}
-        className="flex h-[700px] max-h-[calc(100vh-1rem)] w-[1160px] max-w-none flex-col gap-0 overflow-hidden rounded-2xl bg-surface p-0 sm:max-w-none"
+        className="flex h-[700px] max-h-[calc(100vh-1rem)] w-[1160px] max-w-none flex-col rounded-2xl bg-surface sm:max-w-none"
       >
         <Setup initial={tab} onClose={() => onOpenChange(false)} />
       </DialogContent>

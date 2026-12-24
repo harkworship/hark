@@ -78,8 +78,7 @@ export function SettingsDialog() {
     >
       <DialogContent
         showCloseButton={false}
-        // The notices row sits under the footer. The body gives up the height.
-        noticesClassName="m-2"
+        flush
         onCloseAutoFocus={(e) => {
           if (restoreSettingsFocus()) e.preventDefault()
         }}
@@ -92,7 +91,8 @@ export function SettingsDialog() {
           e.preventDefault()
           serviceKeys.cancel(service as KeyService)
         }}
-        className="grid h-[min(680px,calc(100vh-2rem))] w-[960px] grid-rows-[auto_minmax(0,1fr)_auto_auto] gap-0 overflow-hidden bg-ink p-0 sm:max-w-[min(960px,calc(100%-2rem))] short:h-[min(680px,calc(100vh-1rem))]"
+        // The notices row sits under the footer. The body gives up the height.
+        className="grid h-[min(680px,calc(100vh-2rem))] w-[960px] grid-rows-[auto_minmax(0,1fr)_auto_auto] bg-ink sm:max-w-[min(960px,calc(100%-2rem))] short:h-[min(680px,calc(100vh-1rem))]"
       >
         <header className="flex h-16 items-center justify-between border-b border-hairline pr-3 pl-6 tight:h-14">
           <DialogTitle className="font-display text-2xl font-semibold text-text">

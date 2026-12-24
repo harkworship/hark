@@ -122,13 +122,13 @@ function item(key: string, seq: number, extra?: Partial<Heard>): Heard {
 const z = (el: Element) => Number(/(?:^|\s)z-(\d+)(?:\s|$)/.exec(el.className)?.[1])
 
 /** Open a shared dialog on the body, as the app's dialogs mount. */
-function openDialog(title = "Settings") {
+function openDialog(title = "Settings", flush = false) {
   const node = document.body.appendChild(document.createElement("div"))
   const dialog = createRoot(node)
   act(() =>
     dialog.render(
       <Dialog open>
-        <DialogContent>
+        <DialogContent flush={flush}>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{title}</DialogDescription>
         </DialogContent>
@@ -1121,6 +1121,21 @@ describe("Island", () => {
     } finally {
       dialog.close()
     }
+  })
+
+  it("runs the notices edge to edge in a dialog whose content does, with one outline", () => {
+    act(() => island.notify({ tone: "info", title: "Schedule cleared" }))
+    const slotOf = (flush: boolean) => {
+      const dialog = openDialog("Find", flush)
+      const { className } = page().querySelector('[data-slot="dialog-notices"]')!
+      dialog.close()
+      return className.split(" ")
+    }
+    expect(slotOf(false)).toEqual(expect.arrayContaining(["rounded-3xl", "border"]))
+    const flush = slotOf(true)
+    expect(flush).toEqual(expect.arrayContaining(["rounded-none", "border-0", "border-t"]))
+    expect(flush).not.toContain("rounded-3xl")
+    expect(flush).not.toContain("border")
   })
 
   it("shows the notices in the top dialog only, and dims a dialog under another", async () => {

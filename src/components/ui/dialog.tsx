@@ -47,15 +47,22 @@ function DialogOverlay({
  */
 const NOTICE_ROW = "max-h-36 shrink-0"
 
+/**
+ * In a dialog whose content runs to its edges, the row does too: one line over
+ * it, and the dialog's own outline and corners around it.
+ */
+const FLUSH_NOTICES = "rounded-none border-0 border-t border-hairline px-2"
+
 function DialogContent({
   className,
   children,
   showCloseButton = true,
-  noticesClassName,
+  flush = false,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
-  noticesClassName?: string
+  /** The content has rows of its own that run to the dialog's edges. */
+  flush?: boolean
 }) {
   return (
     <DialogPortal>
@@ -64,6 +71,7 @@ function DialogContent({
         data-slot="dialog-content"
         className={cn(
           "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-6 rounded-card bg-popup p-6 text-sm text-text ring-1 ring-card-edge duration-(--duration-fast) outline-none sm:max-w-md data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          flush && "gap-0 overflow-hidden p-0",
           className,
         )}
         {...props}
@@ -71,7 +79,7 @@ function DialogContent({
         {children}
         {/* After the content, so opening the dialog never focuses a notice's
             button, and Tab reaches it in the order it is seen. */}
-        <DialogNotices className={cn(NOTICE_ROW, noticesClassName)} />
+        <DialogNotices className={cn(NOTICE_ROW, flush && FLUSH_NOTICES)} />
         {showCloseButton && (
           <DialogPrimitive.Close data-slot="dialog-close" asChild>
             <Button variant="ghost" className="absolute top-4 right-4" size="icon-sm">

@@ -40,13 +40,14 @@ export function Finder() {
   return (
     <Dialog open={open} onOpenChange={(o) => !o && search.close()}>
       <DialogContent
+        flush
         showCloseButton={false}
         aria-describedby={undefined}
         onOpenAutoFocus={focusTheField}
         onCloseAutoFocus={search.returnFocus}
         // Pinned near the top, so the box doesn't jump as results come and go.
         // It starts below the top bar, so it never cuts through the island.
-        className="top-[max(9vh,5rem)] flex max-h-[min(82vh,calc(100dvh-6rem))] translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-[920px]"
+        className="top-[max(9vh,5rem)] flex max-h-[min(82vh,calc(100dvh-6rem))] translate-y-0 flex-col sm:max-w-[920px]"
       >
         <DialogTitle className="sr-only">Find</DialogTitle>
         <Suspense fallback={<div className="h-40" />}>

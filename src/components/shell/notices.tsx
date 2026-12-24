@@ -143,22 +143,25 @@ function NoticeLine({ notice, inDialog }: { notice: Notice; inDialog?: boolean }
 
   return (
     // The island's live lines read notices out, so this one stays quiet.
-    <div data-slot="notice" className="mx-4 flex items-start gap-3 border-t border-hairline py-3">
-      {notice.tone === "busy" ? (
-        <Loader className="mt-0.5" />
-      ) : (
-        <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", alarm && "text-warning")} />
-      )}
-      <div className="min-w-0 flex-1 select-text">
-        <p className={cn("text-sm font-semibold break-words", alarm && !plain && "text-warning")}>
-          {notice.title}
-        </p>
-        {detail && (
-          <p className="line-clamp-4 text-sm break-words text-text-2" title={detail}>
-            {detail}
-          </p>
+    <div data-slot="notice" className="mx-4 flex items-center gap-3 border-t border-hairline py-3">
+      {/* The icon goes with the title's line, and the buttons with the middle of the words. */}
+      <div className="flex min-w-0 flex-1 items-start gap-3">
+        {notice.tone === "busy" ? (
+          <Loader className="mt-0.5" />
+        ) : (
+          <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", alarm && "text-warning")} />
         )}
-        {bar !== undefined && <NoticeBar value={bar} label={notice.title} />}
+        <div className="min-w-0 flex-1 select-text">
+          <p className={cn("text-sm font-semibold break-words", alarm && !plain && "text-warning")}>
+            {notice.title}
+          </p>
+          {detail && (
+            <p className="line-clamp-4 text-sm break-words text-text-2" title={detail}>
+              {detail}
+            </p>
+          )}
+          {bar !== undefined && <NoticeBar value={bar} label={notice.title} />}
+        </div>
       </div>
       {buttons.map((action) => (
         <Button
