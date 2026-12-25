@@ -411,6 +411,35 @@ describe("schedule scroll", () => {
     }
   })
 
+  it("scrolls to the item heard though its light went out first, and again next time", async () => {
+    vi.useFakeTimers()
+    try {
+      act(() => vi.advanceTimersByTime(10_000))
+      scrolled.length = 0
+      const rowAt = (i: number) => document.querySelector(`[data-schedule-idx="${i}"]`)!
+      for (const times of [1, 2]) {
+        act(() => pointAt(rowAt(0)))
+        act(() => useScheduleStore.getState().flashItem(other.id))
+        await pass(1900)
+        expect(useScheduleStore.getState().highlightedId).toBeNull()
+        expect(scrolled).toHaveLength(times - 1)
+        // A row that was in view already isn't pointed out twice.
+        const below = { top: 0, bottom: times === 1 ? 40 : 0 } as DOMRect
+        const rect = vi.spyOn(rowAt(1), "getBoundingClientRect").mockReturnValue(below)
+        await pass(200)
+        expect(scrolled).toHaveLength(times)
+        expect(useScheduleStore.getState().highlightedId).toBe(times === 1 ? other.id : null)
+        rect.mockRestore()
+        await pass(3000)
+        expect(useScheduleStore.getState().highlightedId).toBeNull()
+        expect(scrolled).toHaveLength(times)
+      }
+      expect(scrolled[1]).toContain("Notices")
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("shows the item that went live while the piece was away", async () => {
     scrolled.length = 0
     show(false)

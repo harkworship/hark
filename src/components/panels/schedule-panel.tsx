@@ -7,11 +7,8 @@ import { Badge } from "@/components/ui/badge"
 import { RoomOffTag } from "@/components/ui/monitor"
 import { Button } from "@/components/ui/button"
 import { OPENS_FINDER } from "@/components/search/search-box-press"
-import { afterAim } from "@/lib/aim"
-import { afterPresses, doublePress, isRepeat } from "@/lib/double-click"
+import { doublePress, isRepeat } from "@/lib/double-click"
 import { dragged, startDrag } from "@/lib/dragged"
-import { fadeEdges } from "@/lib/fade-edges"
-import { scrollBehavior } from "@/lib/motion"
 import { cn, REVEAL_IN_ROW } from "@/lib/utils"
 import { notify } from "@/engine/notify"
 import {
@@ -40,6 +37,7 @@ import { clearSchedule } from "@/engine/undo-clear"
 import { useCanAddSummary, useSummaryRowMeta } from "@/hooks/use-summary-deck"
 import type { ScheduleItem, Song } from "@/types"
 import { ROW_HELP, RowList } from "./row-list"
+import { followSchedule } from "./schedule-follow"
 
 function itemLabel(item: ScheduleItem): string {
   if (item.kind === "scripture") return item.reference
@@ -59,67 +57,6 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`
 function clock(seconds: number): string {
   const s = Math.max(0, Math.round(seconds))
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`
-}
-
-type Followed = "picked" | "live" | "heard"
-
-/** The picked, live and heard items each schedule box last scrolled to. Kept while it is off the desk. */
-const seenBy = new WeakMap<HTMLElement, Partial<Record<Followed, string | null>>>()
-
-/** Scroll an item into view when it changes, once `wait` lets the rows move. */
-function follow(box: HTMLElement, what: Followed, wait: typeof afterPresses) {
-  let frame = 0
-  let callOff = () => {}
-  const drop = () => {
-    callOff()
-    cancelAnimationFrame(frame)
-  }
-  const check = (id: string | null) => {
-    // A queued scroll is dropped even when nothing differs from what was
-    // seen, since A to B and back to A before the frame must not show B.
-    drop()
-    if (seenBy.get(box)?.[what] === id) return
-    // After React has painted the row. It only counts as seen once scrolled,
-    // so a box hidden before the frame scrolls when it shows again.
-    callOff = wait(box, () => {
-      frame = requestAnimationFrame(() => {
-        const idx = useScheduleStore.getState().items.findIndex((i) => i.id === id)
-        box
-          .querySelector(`[data-schedule-idx="${idx}"]`)
-          ?.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" })
-        seenBy.set(box, { ...seenBy.get(box), [what]: id })
-      })
-    })
-  }
-  return { check, drop }
-}
-
-/**
- * Scroll the item picked, live or just heard into view when it changes.
- * A return to the desk only scrolls for a change made while away, so a list
- * the operator scrolled stays put. Stable, so it binds once per showing.
- */
-function followSchedule(box: HTMLDivElement | null) {
-  if (!box) return
-  const picked = follow(box, "picked", afterPresses)
-  const live = follow(box, "live", afterPresses)
-  // Nobody pressed for this one, so it must not move the rows under a pointer.
-  const heard = follow(box, "heard", afterAim)
-  const check = (s: ReturnType<typeof useScheduleStore.getState>) => {
-    picked.check(s.activeItemId)
-    live.check(s.liveItem?.id ?? null)
-    heard.check(s.highlightedId)
-  }
-  check(useScheduleStore.getState())
-  const off = useScheduleStore.subscribe(check)
-  const unfade = fadeEdges(box)
-  return () => {
-    off()
-    picked.drop()
-    live.drop()
-    heard.drop()
-    unfade?.()
-  }
 }
 
 /**

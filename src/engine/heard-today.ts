@@ -252,14 +252,33 @@ export async function cueHeardSong(detection: SongDetectionResult): Promise<void
   if (song && still()) scheduleActions.cueSong(song, 0, { source: "ai-direct" })
 }
 
+/** What the Heard today piece draws: its top row, when its rows last moved, and how to draw the newest. */
+interface HeardList {
+  top: string | undefined
+  movedAt: number
+  catchUp: () => void
+}
+
+let list: HeardList | null = null
+
+/** The piece says what it draws while it is on the desk. Returns how to take that back. */
+export function drawsHeard(drawn: HeardList): () => void {
+  list = drawn
+  return () => {
+    if (list === drawn) list = null
+  }
+}
+
 /**
  * Put the top row of Heard today on screen, as its Show does. Returns false,
  * and the island says why, when nothing is heard, or when that row arrived
  * too recently for the operator to have seen it, so a press as a new verse
- * comes in does not show the new one by mistake.
+ * comes in does not show the new one by mistake. The piece holds its rows
+ * still under a pointer, so a press then brings it up to date instead.
  */
 export function showTopHeard(): boolean {
-  const top = currentHeardEntries().find((e) => e.at > practiceUntil)
+  const entries = currentHeardEntries()
+  const top = entries.find((e) => e.at > practiceUntil)
   if (!top) {
     notify.info("Nothing heard yet", {
       id: "heard-top",
@@ -267,7 +286,9 @@ export function showTopHeard(): boolean {
     })
     return false
   }
-  if (pressedAt() - top.at < SETTLE_MS) {
+  const held = list !== null && list.top !== entries[0]?.key
+  if (held) list?.catchUp()
+  if (held || pressedAt() - Math.max(top.at, list?.movedAt ?? 0) < SETTLE_MS) {
     notify.info("Something new was just heard", {
       id: "heard-top",
       detail: "Check Heard today, then press again to show it.",

@@ -27,6 +27,7 @@ vi.mock("@/components/ui/menu", async (load) => {
 })
 
 import { startHeardShown } from "@/engine/heard-shown"
+import { showTopHeard } from "@/engine/heard-today"
 import { startKeymap } from "@/engine/keymap"
 import { notify } from "@/engine/notify"
 import { useBibleStore } from "@/stores/bible-store"
@@ -78,13 +79,19 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] })
   vi.setSystemTime(new Date(2026, 10, 22, 10, 42))
   invoke.mockReset()
-  invoke.mockImplementation((cmd) =>
-    Promise.resolve(
+  invoke.mockImplementation((cmd, args) => {
+    const { verse } = (args ?? {}) as { verse: number }
+    return Promise.resolve(
       cmd === "get_verse"
-        ? { ...detection("John 3:16", 16), id: 1, book_abbreviation: "Jn", text: "For God so" }
+        ? {
+            ...detection(`John 3:${verse}`, verse),
+            id: 1,
+            book_abbreviation: "Jn",
+            text: "For God",
+          }
         : null,
-    ),
-  )
+    )
+  })
   useBibleStore.setState({
     activeTranslationId: 1,
     translations: [
@@ -240,6 +247,40 @@ describe("Heard today rows", () => {
       expect(names()).toEqual(["John 3:16", "John 3:3"])
       await pass(100)
       expect(names()).toEqual(["John 3:17", "John 3:16", "John 3:3"])
+    })
+
+    it("shows no row by its key that the list holds back, and lists it for the next press", async () => {
+      act(() => pointAt(row("John 3:16")))
+      hear("John 3:17", 17)
+      await pass(1000)
+      await act(async () => void showTopHeard())
+      expect(useBroadcastStore.getState().program).toBeNull()
+      expect(names()).toEqual(["John 3:17", "John 3:16", "John 3:3"])
+
+      // Too soon to have read the row that just moved up.
+      await pass(300)
+      await act(async () => void showTopHeard())
+      expect(useBroadcastStore.getState().program).toBeNull()
+      await pass(100)
+      await act(async () => void showTopHeard())
+      expect(useBroadcastStore.getState().program?.reference).toMatch(/^John 3:17/)
+    })
+
+    it("shows the newest by its key while the list is off the desk", async () => {
+      act(() => pointAt(row("John 3:16")))
+      hear("John 3:17", 17)
+      act(() => root.render(null))
+      await pass(1000)
+      await act(async () => void showTopHeard())
+      expect(useBroadcastStore.getState().program?.reference).toMatch(/^John 3:17/)
+    })
+
+    it("lists the first one at once, with no row to press by mistake", () => {
+      const list = row("John 3:16").closest(".overflow-y-auto")!
+      act(() => useDetectionStore.getState().clearDetections())
+      act(() => pointAt(list))
+      hear("John 3:17", 17)
+      expect(names()).toEqual(["John 3:17"])
     })
 
     it("takes a row off at once when it is removed", () => {

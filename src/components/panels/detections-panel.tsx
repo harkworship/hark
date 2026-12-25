@@ -32,6 +32,7 @@ import {
   addHeardVerse,
   cueHeardSong,
   cueHeardVerse,
+  drawsHeard,
   heardEntries,
   resolveHeardSong,
   showHeardSong,
@@ -321,25 +322,30 @@ function useEntries(): HeardEntry[] {
  */
 function useSteadyRows(list: RefObject<HTMLElement | null>, entries: HeardEntry[]) {
   const order = entries.map((e) => e.key).join("\n")
-  const [drawn, setDrawn] = useState(order)
-  const movedAt = useRef(0)
+  const [drawn, setDrawn] = useState({ order, at: 0 })
+  const rows =
+    order === drawn.order
+      ? entries
+      : drawn.order.split("\n").flatMap((key) => entries.find((e) => e.key === key) ?? [])
+  // An empty list has no row to press by mistake.
+  if (order !== drawn.order && rows.length === 0) setDrawn({ order, at: drawn.at })
+  const top = rows[0]?.key
 
   useLayoutEffect(() => {
-    if (!list.current || order === drawn) return
-    return afterAim(list.current, () => {
-      movedAt.current = Date.now()
-      setDrawn(order)
-    })
-  }, [list, order, drawn])
+    const catchUp = () => setDrawn({ order, at: Date.now() })
+    const forget = drawsHeard({ top, movedAt: drawn.at, catchUp })
+    const callOff =
+      list.current && order !== drawn.order ? afterAim(list.current, catchUp) : undefined
+    return () => {
+      forget()
+      callOff?.()
+    }
+  }, [list, order, drawn, top])
 
   const tooSoon = (e: MouseEvent) => {
     // A key presses the button that has focus, wherever it moved to.
-    if (e.detail > 0 && pressedAt() - movedAt.current < SETTLE_MS) e.stopPropagation()
+    if (e.detail > 0 && pressedAt() - drawn.at < SETTLE_MS) e.stopPropagation()
   }
-  const rows =
-    order === drawn
-      ? entries
-      : drawn.split("\n").flatMap((key) => entries.find((e) => e.key === key) ?? [])
   return { rows, tooSoon }
 }
 
