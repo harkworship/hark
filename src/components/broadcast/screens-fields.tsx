@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { screenFitNote } from "@/lib/screen-geometry"
 import { useBroadcastStore } from "@/stores"
+import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { TransitionFields } from "@/components/broadcast/transition-fields"
 import { TYPE_OPTIONS, transitionLabel } from "@/lib/transition"
@@ -43,6 +44,8 @@ function lostNote(why: LostWhy, what: string) {
   return "Not found. Plug it back in, or pick another display here. Hark puts the picture back when it returns."
 }
 
+const SCREEN_NAMES = { main: "Main screen", stage: "Stage screen" } as const
+
 /** Which display a screen goes to, and what to do when it can't be found. */
 export function DisplayField({
   screen,
@@ -51,20 +54,29 @@ export function DisplayField({
   screen: "main" | "stage"
   displays: Displays
 }) {
-  const { monitors, looking, unread, lookAgain, pick } = displays
+  const { monitors, desk, looking, unread, lookAgain, pick } = displays
   const { at, missing, why = "missing" } = displays[screen]
   const fit = screen === "main" ? screenFitNote(at?.size) : null
+  const other = screen === "main" ? "stage" : "main"
+  const otherAt = displays[other].at
+  const otherOn = useOutputStore((s) => (other === "main" ? s.outputOpen : s.stageOpen))
+  const marks: Record<string, string> = {}
+  if (monitors.length > 1) {
+    if (otherAt && otherOn) marks[displayKey(otherAt)] = `${SCREEN_NAMES[other]} is here`
+    if (desk) marks[desk] = "Hark is here"
+  }
   return (
     <div className="flex flex-col gap-2">
       <FieldLabel htmlFor={`screens-display-${screen}`}>Display</FieldLabel>
       <DisplayPicker
-        screen={screen === "main" ? "Main screen" : "Stage screen"}
+        screen={SCREEN_NAMES[screen]}
         monitors={monitors}
         looking={looking}
         unread={unread}
         value={at ? displayKey(at) : ""}
         missing={missing}
         why={why}
+        marks={marks}
         onPick={(key) => pick(screen === "main" ? "live" : "stage", key)}
         onLookAgain={lookAgain}
       />
@@ -74,6 +86,12 @@ export function DisplayField({
         </p>
       )}
       {fit && <p className="text-compact text-text-2">{fit}</p>}
+      {at && displayKey(at) === desk && (
+        <p className="text-compact text-text-2">
+          Hark is on this display too. While the {screen} screen is on, it covers Hark. Esc brings
+          Hark back.
+        </p>
+      )}
       {monitors.length === 1 && (
         <div className="flex items-start gap-2 rounded-md bg-inset p-3">
           <InfoIcon className="mt-0.5 size-4 shrink-0 text-text-2" aria-hidden />

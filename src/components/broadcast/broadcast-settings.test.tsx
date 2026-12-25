@@ -39,7 +39,7 @@ import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
 import { mainSwitch } from "@/engine/main-switch"
 import { useBroadcastStore } from "@/stores"
 import { useUiStore } from "@/stores/ui-store"
-import { availableMonitors } from "@tauri-apps/api/window"
+import { availableMonitors, currentMonitor } from "@tauri-apps/api/window"
 import { BroadcastSettings } from "./broadcast-settings"
 
 declare global {
@@ -107,6 +107,52 @@ describe("the Screens dialog", () => {
     const rows = [...document.querySelectorAll('[role="option"]')].map((o) => o.textContent)
     expect(rows[0]).toContain("Display 1")
     expect(rows[1]).toContain("Display 2")
+  })
+
+  describe("with Hark's own window on the first of three displays", () => {
+    const [DESK, ROOM, STAGE] = [0, 1920, 3840].map((x, i) =>
+      display(["Laptop", "TV", "Foldback"][i]!, x),
+    )
+    beforeEach(() => {
+      monitors.list = [DESK!, ROOM!, STAGE!]
+      vi.mocked(currentMonitor).mockResolvedValue(DESK as never)
+      // Opening the window asks which screens are on.
+      vi.mocked(invoke).mockImplementation((command) =>
+        Promise.resolve(command === "stage_display_is_open" ? true : null),
+      )
+      useOutputStore.setState({
+        monitorIndex: 1,
+        monitor: ROOM,
+        stageMonitorIndex: 2,
+        stageMonitor: STAGE,
+        stageOpen: true,
+      })
+    })
+    afterEach(() => {
+      vi.mocked(currentMonitor).mockResolvedValue(null)
+      vi.mocked(invoke).mockImplementation(() => Promise.resolve(null))
+      useOutputStore.setState({ stageMonitorIndex: 0, stageMonitor: null, stageOpen: false })
+    })
+
+    it("says in the list where Hark and the other screen are", async () => {
+      await openScreens()
+      await act(async () => {
+        roomPicker().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+      })
+      const rows = [...document.querySelectorAll('[role="option"]')].map((o) => o.textContent)
+      expect(rows[0]).toContain("Hark is here")
+      expect(rows[1]).toBe("TV1920×1080 · 16:9")
+      expect(rows[2]).toContain("Stage screen is here")
+    })
+
+    it("says Esc brings Hark back once the screen covers it", async () => {
+      await openScreens()
+      expect(document.body.textContent).not.toContain("Esc brings Hark back")
+      await act(async () => useOutputStore.setState({ monitorIndex: 0, monitor: DESK }))
+      expect(document.body.textContent).toContain(
+        "Hark is on this display too. While the main screen is on, it covers Hark. Esc brings Hark back.",
+      )
+    })
   })
 
   it("lets the operator try display shapes in Guides without changing the display or Program", async () => {

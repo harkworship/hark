@@ -1,8 +1,8 @@
 import { useCallback, useRef, useState } from "react"
 import { outputs } from "@/engine"
 import { island, useIsland } from "@/engine/island"
-import { matchDisplay, pickScreen } from "@/engine/screen-watch"
-import { availableMonitors, type Monitor } from "@tauri-apps/api/window"
+import { displayKey, matchDisplay, pickScreen } from "@/engine/screen-watch"
+import { availableMonitors, currentMonitor, type Monitor } from "@tauri-apps/api/window"
 import type { Display, Screen } from "@/lib/screens"
 import { useOutputStore } from "@/stores/output-store"
 import { displayLabel, loadDisplayLabels } from "@/lib/display-labels"
@@ -13,6 +13,8 @@ import { displayLabel, loadDisplayLabels } from "@/lib/display-labels"
  */
 export function useDisplays() {
   const [monitors, setMonitors] = useState<Monitor[]>([])
+  // The display Hark's own window is on.
+  const [desk, setDesk] = useState<string | null>(null)
   // Until the first look is back, an empty list says nothing.
   const [looking, setLooking] = useState(true)
   // The last look failed, which is not the same as no display being there.
@@ -34,13 +36,19 @@ export function useDisplays() {
   const fetchMonitors = useCallback(async () => {
     const request = ++scan.current
     let list: Monitor[] | null = null
+    let here: Monitor | null = null
     try {
-      list = (await Promise.all([availableMonitors(), loadDisplayLabels()]))[0]
+      ;[list, here] = await Promise.all([
+        availableMonitors(),
+        currentMonitor().catch(() => null),
+        loadDisplayLabels(),
+      ])
     } catch (e) {
       console.error("[screens] the displays were not read", e)
     }
     if (request !== scan.current) return
     setMonitors(list ?? [])
+    setDesk(here && displayKey(here))
     setUnread(list === null)
     setLooking(false)
   }, [])
@@ -109,6 +117,7 @@ export function useDisplays() {
 
   const displays = {
     monitors,
+    desk,
     looking,
     unread,
     lookAgain,

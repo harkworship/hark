@@ -54,7 +54,8 @@ const LOOK_AGAIN = "__look-again"
  * and a "Look for screens again" row, which reads the list again and changes
  * no choice. `value` is the chosen display's key, or empty while it is lost or
  * not in the list. `missing` names a display to show as not found, or as not
- * confirmed when `why` says it may be there.
+ * confirmed when `why` says it may be there. `marks` says what else is on a
+ * display, by its key.
  */
 export function DisplayPicker({
   screen,
@@ -64,6 +65,7 @@ export function DisplayPicker({
   value,
   missing,
   why = "missing",
+  marks,
   onPick,
   onLookAgain,
 }: {
@@ -76,6 +78,7 @@ export function DisplayPicker({
   value: string
   missing: string | null
   why?: LostWhy
+  marks: Record<string, string>
   onPick: (key: string) => void
   onLookAgain: () => void
 }) {
@@ -110,7 +113,12 @@ export function DisplayPicker({
         {monitors.map((m, i) => (
           <SelectItem key={i} value={displayKey(m)} className="*:[span]:last:flex-1">
             <span className="flex w-full items-center justify-between gap-6">
-              <span title={m.name ?? undefined}>{names[i]}</span>
+              <span>
+                <span title={m.name ?? undefined}>{names[i]}</span>
+                {marks[displayKey(m)] && (
+                  <span className="ml-2 text-text-3">{marks[displayKey(m)]}</span>
+                )}
+              </span>
               <span className="text-text-3 tabular-nums">{screenSize(m.size)}</span>
             </span>
           </SelectItem>
