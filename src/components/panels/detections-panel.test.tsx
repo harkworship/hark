@@ -38,6 +38,7 @@ import { useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useSongDetectionStore } from "@/stores/song-detection-store"
 import { pass } from "@/test/clock"
+import { looseLabels } from "@/test/hidden-labels"
 import { clickInto, doubleClick, pointAt, press, tabTo } from "@/test/keys"
 import type { DetectionResult } from "@/types"
 import { DetectionsPanel } from "./detections-panel"
@@ -130,6 +131,11 @@ describe("Heard today rows", () => {
   let stopMarking: () => void
   beforeEach(() => void (stopMarking = startHeardShown()))
   afterEach(() => stopMarking())
+
+  it("keeps the round Show button's label in its row, so a long list can't make the desk taller", () => {
+    expect(row("John 3:16").querySelector("[class*=sr-only]")!.textContent).toBe("Show")
+    expect(looseLabels(host)).toEqual([])
+  })
 
   it("lists the newest first, as Just now in Glacier, and the rest by the time heard", () => {
     expect(rows().map((r) => r.getAttribute("aria-label"))).toEqual(["John 3:16", "John 3:3"])

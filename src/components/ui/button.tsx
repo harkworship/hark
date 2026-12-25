@@ -8,10 +8,12 @@ import { cn } from "@/lib/utils"
  * Mono pill and circle buttons (Figma "Pill button" 42:84, "Circle button"
  * 42:52). Glacier is the next action and Dark a quiet one. No button is red:
  * red marks what the room sees. Icon sizes make the circle buttons. The 32 px
- * sizes press over 36 px, into the empty space around them.
+ * sizes press over 36 px, into the empty space around them. Every one is
+ * positioned, so a label hidden with sr-only scrolls with its button instead of
+ * making the desk taller.
  */
 const buttonVariants = cva(
-  "group/button inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full border border-transparent text-sm font-semibold tracking-[-0.005em] whitespace-nowrap transition-colors outline-none select-none focus-visible:shadow-focus disabled:pointer-events-none disabled:opacity-40 aria-invalid:border-warning [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[18px]",
+  "group/button relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full border border-transparent text-sm font-semibold tracking-[-0.005em] whitespace-nowrap transition-colors outline-none select-none focus-visible:shadow-focus disabled:pointer-events-none disabled:opacity-40 aria-invalid:border-warning [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[18px]",
   {
     variants: {
       variant: {

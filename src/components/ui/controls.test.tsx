@@ -3,7 +3,10 @@ import { act, type ReactNode } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import { forcedColorRules } from "@/test/forced-colors"
+import { looseLabels } from "@/test/hidden-labels"
+import { Badge } from "./badge"
 import { Button } from "./button"
+import { PieceShell } from "./piece"
 import { RadioGroup, RadioGroupItem } from "./radio-group"
 import { Slider } from "./slider"
 import { Switch } from "./switch"
@@ -46,6 +49,31 @@ async function key(el: Element, k: string) {
     await new Promise((r) => setTimeout(r, 0))
   })
 }
+
+describe("hidden labels in a list", () => {
+  it("keeps a button's or a tag's with it at every size, so the list scrolls them", () => {
+    const sizes = ["default", "xs", "sm", "lg", "icon", "icon-xs", "icon-sm", "icon-lg"] as const
+    const el = render(
+      <div className="overflow-y-auto">
+        {sizes.map((size) => (
+          <Button key={size} size={size}>
+            <span className="sr-only">{size}</span>
+          </Button>
+        ))}
+        <Badge>
+          <span className="sr-only">tag</span>
+        </Badge>
+      </div>,
+    )
+    expect(looseLabels(el)).toEqual([])
+  })
+
+  it("holds anything else a list lets out inside its piece", () => {
+    const el = render(<PieceShell />)
+    expect(el.firstElementChild!.className).toMatch(/(^|\s)relative(\s|$)/)
+    expect(el.firstElementChild!.className).toContain("overflow-hidden")
+  })
+})
 
 describe("Button", () => {
   // Leading-icon padding keys off svg:first-child, which skips text nodes.

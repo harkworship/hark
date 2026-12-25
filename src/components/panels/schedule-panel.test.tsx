@@ -23,6 +23,7 @@ import { startFileDropGuard } from "@/engine/file-drop"
 import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
 import { pass } from "@/test/clock"
+import { looseLabels } from "@/test/hidden-labels"
 import { clickInto, doubleClick, pointAt, press, tabTo } from "@/test/keys"
 import { menuItem, mountEnv, settle } from "./builder/test-helpers"
 import { SchedulePanel } from "./schedule-panel"
@@ -62,6 +63,15 @@ describe("schedule row", () => {
     expect(useBroadcastStore.getState().program).toBeNull()
     await act(async () => doubleClick(row))
     expect(useBroadcastStore.getState().program).not.toBeNull()
+  })
+
+  it("keeps the On air and Next tags' hidden words in their rows, which scroll", async () => {
+    const next = { ...item, id: "i2" } as ScheduleItem
+    useScheduleStore.setState({ items: [item, next] })
+    scheduleActions.selectItem("i2")
+    await act(async () => root.render(<SchedulePanel />))
+    expect(document.querySelector('[data-slot="next-tag"]')!.className).toContain("sr-only")
+    expect(looseLabels(document.body)).toEqual([])
   })
 
   it("keeps the On air tag when the item on air is heard", async () => {

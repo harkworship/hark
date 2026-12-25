@@ -11,6 +11,7 @@ import { startKeymap } from "@/engine/keymap"
 import { sermonTimer } from "@/engine/sermon-timer"
 import { scheduleActions } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
+import { looseLabels } from "@/test/hidden-labels"
 import { TimerPiece } from "./timer-piece"
 
 const MIN = 60_000
@@ -60,6 +61,10 @@ describe("TimerPiece", () => {
     expect(part("standing").textContent).toBe("Starts when Sermon starts listening")
     expect(button("Start")).toBeDefined()
     expect(button("Reset")).toBeUndefined()
+  })
+
+  it("keeps its hidden words inside the piece when it scrolls", () => {
+    expect(looseLabels(host)).toEqual([])
   })
 
   it("ticks the readout each second without rendering React", () => {

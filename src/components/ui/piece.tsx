@@ -8,10 +8,11 @@ import { cn } from "@/lib/utils"
  * inside so it never changes the size, and the two card shadows. At strip
  * height on a desk the header sits beside the content instead of over it,
  * and a piece that is narrow as well keeps only its header, so More is still
- * there.
+ * there. It is positioned, so anything placed absolutely is cut off by the card
+ * and can never make the desk scroll.
  */
 const PIECE_SHELL =
-  "flex min-h-0 min-w-0 flex-col gap-3 overflow-hidden rounded-card bg-surface p-4 shadow-card inset-ring-1 inset-ring-card-edge piece-strip:flex-row piece-strip:gap-4 piece-strip:py-3 piece-thin:py-1.5 piece-tiny:[&:has(>[data-slot=panel-header])>:not([data-slot=panel-header])]:hidden"
+  "relative flex min-h-0 min-w-0 flex-col gap-3 overflow-hidden rounded-card bg-surface p-4 shadow-card inset-ring-1 inset-ring-card-edge piece-strip:flex-row piece-strip:gap-4 piece-strip:py-3 piece-thin:py-1.5 piece-tiny:[&:has(>[data-slot=panel-header])>:not([data-slot=panel-header])]:hidden"
 
 /**
  * For a piece whose content wants a row of its own: in a slim strip of the

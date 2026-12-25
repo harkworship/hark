@@ -164,7 +164,7 @@ const ScheduleRow = memo(function ScheduleRow({
       className={cn(
         // Figma "Schedule row": 52 tall, 6/12 padding, 12 gap, radius 14. The
         // selected and heard strokes are inset rings, so the row stays 52.
-        "group flex h-13 shrink-0 cursor-pointer items-center gap-3 rounded-md px-3 py-1.5 text-text transition-colors outline-none focus-visible:shadow-focus",
+        "group relative flex h-13 shrink-0 cursor-pointer items-center gap-3 rounded-md px-3 py-1.5 text-text transition-colors outline-none focus-visible:shadow-focus",
         isActive ? "bg-sel inset-ring-2 inset-ring-sel-edge" : "hover:bg-inset",
         // Hearing is Glacier. A heard row stays still so its text keeps full
         // contrast. Only the Glacier dot pulses.
