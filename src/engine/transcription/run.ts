@@ -2,6 +2,7 @@ import { useBibleStore, type ActiveTranslation } from "@/stores/bible-store"
 import { useAudioStore } from "@/stores/audio-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { island } from "../island"
+import { notify } from "../notify"
 import { on } from "../tauri"
 
 /** The listening session Hark is in, or was in last. */
@@ -108,6 +109,9 @@ export function endMicProblem(): void {
   island.setProblem(null)
 }
 
+/** The notice for a start that failed, taken down once a later one is listening. */
+export const START_FAILED = "start-failed"
+
 /**
  * The provider is ready, so listening began. The service clock starts here,
  * not on the start's reply, and never for Test mic. Not `transcription.ready`,
@@ -115,7 +119,9 @@ export function endMicProblem(): void {
  */
 export function providerReady(): void {
   run.readyFor = run.session
-  if (!isTest() && !isPractice()) island.startService()
+  if (isTest() || isPractice()) return
+  island.startService()
+  notify.clear(START_FAILED)
 }
 
 /**
