@@ -11,7 +11,11 @@ vi.mock("motion/react", async (importOriginal) => ({
 
 import type { BackgroundMotion } from "@/types/presentation"
 import type { TransitionSpec } from "@/types/transition"
-import { BackgroundMotionLayer, TransitionCompositor } from "./transition-compositor"
+import {
+  BackgroundMotionLayer,
+  LayeredTransition,
+  TransitionCompositor,
+} from "./transition-compositor"
 
 beforeEach(() => vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true))
 afterEach(() => {
@@ -125,4 +129,102 @@ describe("quick steps", () => {
       expect(wrong).toEqual([])
     },
   )
+})
+
+/** What is on screen: a background, and the words over it if there are any. */
+type Up = { on: string; words?: string }
+
+/** Both layers of a screen, on a clock the test moves. */
+function screen(type: TransitionSpec["type"]) {
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  const wait = async (ms: number) => {
+    for (let left = ms; left > 0; left -= DRAW)
+      await act(() => vi.advanceTimersByTimeAsync(Math.min(DRAW, left)))
+  }
+  return {
+    wait,
+    show: ({ on, words }: Up) =>
+      act(async () =>
+        root.render(
+          <LayeredTransition
+            transition={{ ...FADE, type }}
+            backgroundKey={on}
+            background={<b>{on}</b>}
+            foregroundKey={words ?? null}
+            foreground={words ? <i>{words}</i> : null}
+          />,
+        ),
+      ),
+    /** How solid the words are, or null while they aren't there at all. */
+    words: () => {
+      const i = host.querySelector("i")
+      return i && Number(i.parentElement!.style.opacity || "1")
+    },
+    background: () => host.querySelector("b")?.textContent,
+    end: async () => {
+      await act(() => root.unmount())
+      await wait(100)
+    },
+  }
+}
+
+describe("words on a screen that had none", () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    less.motion = false
+  })
+
+  it.each([
+    ["black", "gold"],
+    ["a clip", "gold"],
+    ["gold", "gold"],
+  ])("come up with the transition, after %s", async (before, on) => {
+    const room = screen("fade")
+    await room.show({ on: before })
+    await room.wait(1000)
+    await room.show({ on, words: "John 3:16" })
+    expect(room.words()).toBeNull()
+    const seen: number[] = []
+    for (let ms = 0; ms < 1200; ms += DRAW) {
+      await room.wait(DRAW)
+      const solid = room.words()
+      // The background they belong to is there first.
+      if (solid) expect(room.background()).toBe(on)
+      if (solid !== null) seen.push(solid)
+    }
+    expect(seen.filter((x) => x > 0.1 && x < 0.9).length).toBeGreaterThan(5)
+    expect(seen).toEqual([...seen].sort((a, b) => a - b))
+    expect(seen.at(-1)).toBe(1)
+    await room.end()
+  })
+
+  it("are up at once when the screen opens with them", async () => {
+    const room = screen("fade")
+    await room.show({ on: "gold", words: "John 3:16" })
+    expect(room.words()).toBe(1)
+    await room.end()
+  })
+
+  it("are up at once with no transition", async () => {
+    const room = screen("none")
+    await room.show({ on: "black" })
+    await room.show({ on: "gold", words: "John 3:16" })
+    await room.wait(3 * DRAW)
+    expect(room.words()).toBe(1)
+    await room.end()
+  })
+
+  it("leave at once, and come up again", async () => {
+    const room = screen("fade")
+    await room.show({ on: "gold", words: "John 3:16" })
+    await room.show({ on: "black" })
+    expect(room.words()).toBeNull()
+    await room.wait(100)
+    await room.show({ on: "gold", words: "John 3:16" })
+    expect(room.words() ?? 0).toBe(0)
+    await room.wait(1500)
+    expect(room.words()).toBe(1)
+    await room.end()
+  })
 })

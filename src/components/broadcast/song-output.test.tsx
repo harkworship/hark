@@ -306,6 +306,8 @@ describe("hymns on the live output", () => {
       builtin: false,
       overlays: [],
       label: null,
+      // The words come up over black, rather than after it has left.
+      transition: { type: "crossfade", durationMs: 300, easing: "linear", direction: "up" },
       layout: {
         ...BUILTIN_THEMES[0].layout,
         anchor: "top-left",

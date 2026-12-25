@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type ReactNode } from "react"
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { AnimatePresence, useReducedMotion } from "motion/react"
 import type { TargetAndTransition, Variants } from "motion/react"
 import { renderVerse } from "@/lib/verse-renderer"
@@ -88,11 +88,18 @@ export function TransitionCompositor({
 /** A layer of {@link LayeredTransition}. */
 export type Layer = "background" | "foreground"
 
+/** The key of the empty frame the words layer holds while there are no words. */
+const NO_WORDS = "no words"
+
 /**
  * Stacks a background layer and an optional foreground layer, following
  * EasyWorship's model. The foreground enters late so the background settles
  * first. Each layer has its own key, so the background doesn't flash when only
  * the text changes.
+ *
+ * Without words the foreground holds an empty frame, so the next words come in
+ * after it as they would after others. Words that go for good go at once: a new
+ * layer takes the place of theirs.
  */
 export function LayeredTransition({
   transition,
@@ -108,21 +115,25 @@ export function LayeredTransition({
   foreground?: ReactNode
 }) {
   const fgDelay = transitionDurationSeconds(transition) * FOREGROUND_DELAY_RATIO
+  const words = foreground == null ? null : (foregroundKey ?? null)
+  const [last, setLast] = useState({ empty: words === null, layer: 0 })
+  if (last.empty !== (words === null)) {
+    setLast({ empty: words === null, layer: last.layer + (words === null ? 1 : 0) })
+  }
   return (
     <>
       <TransitionCompositor contentKey={backgroundKey} transition={transition} layer="background">
         {background}
       </TransitionCompositor>
-      {foreground != null && foregroundKey != null && (
-        <TransitionCompositor
-          contentKey={foregroundKey}
-          transition={transition}
-          enterDelaySeconds={fgDelay}
-          layer="foreground"
-        >
-          {foreground}
-        </TransitionCompositor>
-      )}
+      <TransitionCompositor
+        key={last.layer}
+        contentKey={words ?? NO_WORDS}
+        transition={transition}
+        enterDelaySeconds={fgDelay}
+        layer={words === null ? undefined : "foreground"}
+      >
+        {words === null ? null : foreground}
+      </TransitionCompositor>
     </>
   )
 }

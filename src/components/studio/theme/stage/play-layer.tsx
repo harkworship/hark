@@ -7,9 +7,7 @@ import { playSpec, startPlay } from "../actions"
 
 /**
  * The Play transition run: black, then the theme coming in with the output's
- * own layers and transition. The words layer starts out empty rather than
- * absent, so it animates in after the background the way a verse does on
- * air. It sits over the slide and takes no pointer.
+ * own layers and transition. It sits over the slide and takes no pointer.
  */
 export function PlayLayer() {
   const run = useThemeUi((s) => s.play)
@@ -36,8 +34,8 @@ export function PlayLayer() {
         transition={spec}
         backgroundKey={run.on ? "play:bg" : "play:black"}
         background={frames?.background ?? <BlackFrame />}
-        foregroundKey={run.on ? "play:fg" : "play:empty"}
-        foreground={frames?.foreground ?? <span />}
+        foregroundKey="play:fg"
+        foreground={frames?.foreground}
       />
     </div>
   )
