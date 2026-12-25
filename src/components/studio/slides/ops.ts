@@ -6,6 +6,9 @@ import type { SlideElement, TextElement } from "@/types/presentation"
 import { SLIDE_H, SLIDE_W } from "@/types/presentation"
 import { align, distribute, normalizeDeg, type AlignMode } from "../geometry"
 
+/** The step between an item and the next one added beside it. */
+const GAP = 24
+
 function newId(): string {
   return crypto.randomUUID()
 }
@@ -152,6 +155,27 @@ export function cloneEls(source: SlideElement[], offset: number): SlideElement[]
     delete copy.locked
     return copy
   })
+}
+
+/**
+ * A new text box where its words don't cover others: in its own place, or else
+ * below the boxes in the way. With no room there it sits a step to the side, as a copy does.
+ */
+export function clearOfText(
+  el: TextElement,
+  there: SlideElement[],
+  size: { w: number; h: number },
+): TextElement {
+  const text = there.filter((e) => e.type === "text" && !e.hidden).sort((a, b) => a.y - b.y)
+  let y = el.y
+  for (const t of text)
+    if (t.x < el.x + el.w && t.x + t.w > el.x && t.y < y + el.h && t.y + t.h > y)
+      y = t.y + t.h + GAP
+  if (y === el.y) return el
+  if (y + el.h <= size.h) return { ...el, y }
+  let step = GAP
+  while (text.some((t) => t.x === el.x + step && t.y === el.y + step)) step += GAP
+  return { ...el, x: el.x + step, y: el.y + step }
 }
 
 export function nudgeEls(

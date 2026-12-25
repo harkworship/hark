@@ -5,6 +5,7 @@ import { SLIDE_H, SLIDE_W } from "@/types/presentation"
 import { Helper, Section } from "../../shell"
 import { SummaryRolesSection } from "../../pres-theme/summary-roles"
 import { focusCanvas } from "../actions"
+import { clearOfText } from "../ops"
 import { ELEMENTS, TEXT_STYLES, textStyleEl } from "../templates"
 import { ps } from "../toolbars/panels-behind"
 
@@ -84,7 +85,8 @@ export function TextTab() {
             const { draft, masterMode, activeSlideId, addElements } = ps()
             const size = draft?.size ?? { w: SLIDE_W, h: SLIDE_H }
             const slide = masterMode ? undefined : draft?.slides.find((x) => x.id === activeSlideId)
-            addElements([textStyleEl(t, master, size, slide)])
+            const there = [...master.elements, ...(slide?.elements ?? [])]
+            addElements([clearOfText(textStyleEl(t, master, size, slide), there, size)])
             focusCanvas()
           }}
           className="flex min-h-12 items-center rounded-md bg-control px-4 py-2 text-left text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"

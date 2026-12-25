@@ -1443,6 +1443,28 @@ describe("SlidesStudio", () => {
       expect(els()).toHaveLength(before + 1)
     })
 
+    it("puts each new text box clear of the words already there, while there is room", async () => {
+      act(() => ps().setActiveSlide(order()[1]!))
+      const box = () => els().map(({ x, y, w, h }) => ({ x, y, w, h }))
+      await add("text", "Add a heading")
+      const [heading] = box()
+      await add("text", "Add body text")
+      expect(box()[0]).toEqual(heading)
+      const body = box()[1]!
+      expect(body.y).toBeGreaterThanOrEqual(heading!.y + heading!.h)
+      expect(body.y + body.h).toBeLessThanOrEqual(1080)
+      await add("text", "Add a subheading")
+      expect(box()[2]!.y).toBeGreaterThanOrEqual(body.y + body.h)
+
+      // No room is left, so the next two step aside and hide nothing whole.
+      await add("text", "Add a heading")
+      await add("text", "Add a heading")
+      const taken = box().map((b) => `${b.x},${b.y}`)
+      expect(new Set(taken).size).toBe(5)
+      expect(box()[3]).toEqual({ ...heading, x: heading!.x + 24, y: heading!.y + 24 })
+      expect(box().slice(0, 2)).toEqual([heading, body])
+    })
+
     it("leaves the keys in a field the operator went to while a photo loaded", async () => {
       act(() => studioUi.set({ tab: "uploads", drawerOpen: true, panel: null }))
       click(get("button", "Add Photo to the slide"))
