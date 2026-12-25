@@ -1169,6 +1169,21 @@ describe("Island", () => {
     }
   })
 
+  it("puts the news of what was just done above older errors in a dialog, where the slot is short", () => {
+    act(() => {
+      island.notify({ tone: "error", title: "Could not import Hymns.txt" })
+      island.notify({ tone: "error", title: "Could not import Songs.txt" })
+      island.notify({ tone: "success", title: "Imported 12 songs" })
+    })
+    const dialog = openDialog()
+    const titles = [
+      ...page().querySelectorAll('[data-slot="dialog-notices"] [data-slot="notice"] p:first-child'),
+    ].map((p) => p.textContent)
+    dialog.close()
+    expect(titles[0]).toBe("Imported 12 songs")
+    expect(titles).toHaveLength(3)
+  })
+
   it("runs the notices edge to edge in a dialog whose content does, with one outline", () => {
     act(() => island.notify({ tone: "info", title: "Schedule cleared" }))
     const slotOf = (flush: boolean) => {

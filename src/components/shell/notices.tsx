@@ -19,16 +19,19 @@ const ERRORS_SHOWN = 3
 /**
  * Errors, then the latest short or busy notice, in full. The island shows
  * them under its status row, and every dialog shows them in its own slot.
- * `inDialog` is the copy in a dialog's slot.
+ * `inDialog` is the copy in a dialog's slot. That slot is short, so there the
+ * latest notice comes first and older errors scroll under it.
  */
 export function Notices({ inDialog = false }: { inDialog?: boolean }) {
   const errors = useIsland((s) => s.errors)
   const notice = useIsland((s) => s.notice)
   if (errors.length === 0 && !notice) return null
   const older = errors.length - ERRORS_SHOWN
+  const latest = notice && <NoticeLine key={notice.id} notice={notice} inDialog={inDialog} />
 
   return (
     <div className={cn(inDialog && "[&>*:first-child]:border-t-0")}>
+      {inDialog && latest}
       {errors.slice(0, ERRORS_SHOWN).map((n) => (
         <NoticeLine key={n.id} notice={n} inDialog={inDialog} />
       ))}
@@ -40,7 +43,7 @@ export function Notices({ inDialog = false }: { inDialog?: boolean }) {
           </Button>
         </div>
       )}
-      {notice && <NoticeLine key={notice.id} notice={notice} inDialog={inDialog} />}
+      {!inDialog && latest}
     </div>
   )
 }
