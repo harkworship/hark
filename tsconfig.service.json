@@ -1,0 +1,11 @@
+{
+  // The service check runs in Node and sends functions into Hark's pages, so it
+  // needs the browser's types too. The other scripts are better off without them.
+  "extends": "./tsconfig.node.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.service.tsbuildinfo",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"]
+  },
+  "include": ["scripts/try-service.ts", "scripts/try-service/*.ts"],
+  "exclude": []
+}

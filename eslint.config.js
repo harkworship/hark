@@ -7,6 +7,8 @@ import { defineConfig, globalIgnores } from "eslint/config"
 
 export default defineConfig([
   globalIgnores(["dist", "build", "src-tauri/target"]),
+  // A rule that's switched off where it finds nothing hides the next real fault.
+  { linterOptions: { reportUnusedDisableDirectives: "error" } },
   {
     files: ["**/*.{ts,tsx}"],
     extends: [
@@ -18,6 +20,20 @@ export default defineConfig([
     languageOptions: {
       ecmaVersion: 2020,
       globals: globals.browser,
+    },
+  },
+  {
+    files: ["**/*.test.{ts,tsx}"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            "MemberExpression[object.name=/^(it|test|describe|suite)$/][property.name=/^(skip|only|todo|fails|skipIf|runIf)$/]",
+          message:
+            "Every test runs, every time. Fix it, or delete it and say why in the pull request.",
+        },
+      ],
     },
   },
   {

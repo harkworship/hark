@@ -9,6 +9,7 @@
 - [ ] `bun run typecheck`, `bun run lint` and `bun run test` pass
 - [ ] `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` pass (if Rust changed)
 - [ ] I used the change in the running app
+- [ ] No test was skipped or deleted and no check was loosened, or I say why above
 - [ ] Checked in Light and Booth (if UI changed)
 
 Tested on:

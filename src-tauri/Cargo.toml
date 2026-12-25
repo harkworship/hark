@@ -32,6 +32,12 @@ missing_panics_doc = "allow"
 # It wants `assert_eq!(found, [] as [String; 0])` in place of
 # `assert!(found.is_empty())`, which is harder to read.
 assert_is_empty = "allow"
+# Turning a rule off needs its reason beside it.
+allow_attributes_without_reason = "warn"
+# Left in by mistake, these print into a service or stop it.
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
 
 [profile.release]
 # Strip local symbol/string tables (~17 MB on Linux/macOS) and enable thin LTO

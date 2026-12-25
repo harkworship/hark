@@ -9,8 +9,7 @@ const GRID = "rgba(128,128,128,0.35)"
 export function ChartView({ el }: { el: ChartElement }) {
   const layout = useMemo(
     () => layoutChart(el),
-    // Only what the layout reads: the box and the chart's own data.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only what the layout reads: the box and the chart's own data
     [
       el.w,
       el.h,

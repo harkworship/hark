@@ -104,7 +104,7 @@ pub fn run() {
     // WebKitGTK can't play video from asset:, so serve media on loopback.
     #[cfg(target_os = "linux")]
     let builder = builder.plugin(media_http::plugin());
-    with_state(builder)
+    let builder = with_state(builder)
         .on_menu_event(quit::on_menu_event)
         // The main window starts hidden and shows once the loader page has
         // loaded. Shown at once, WebView2 flashed its own dark surface before
@@ -126,8 +126,8 @@ pub fn run() {
             setup(app.handle());
             Ok(())
         })
-        .on_window_event(commands::live_output::on_window_event)
-        .build(context)
+        .on_window_event(commands::live_output::on_window_event);
+    build(builder, context)
         .expect("error while running tauri application")
         .run(move |_, event| {
             // The plugins heard of it first, so every file is saved (see saved_files.rs).
@@ -137,6 +137,18 @@ pub fn run() {
                 end_now();
             }
         });
+}
+
+/// Build Hark, with what its pages ask for at start in place. Its windows open once it
+/// runs, and Tauri calls `setup` only after the last of them. On Windows a page can ask
+/// while the next window is still being made.
+fn build<R: tauri::Runtime>(
+    builder: tauri::Builder<R>,
+    context: tauri::Context<R>,
+) -> tauri::Result<tauri::App<R>> {
+    let app = builder.build(context)?;
+    ready_for_the_pages(app.handle());
+    Ok(app)
 }
 
 /// End the process where it stands. A plain exit first takes down what C++ keeps for its
@@ -296,7 +308,7 @@ fn commands_for_the_windows<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R
     ])
 }
 
-/// Everything that has to be ready before the windows paint.
+/// What needs the windows, or can wait for them.
 fn setup(app: &tauri::AppHandle) {
     commands::window_mode::paint_main_window(app);
     if let Some(main) = app.get_webview_window("main") {
@@ -307,7 +319,10 @@ fn setup(app: &tauri::AppHandle) {
         });
     }
     memstats::spawn();
+    meaning_model::load(app);
+}
 
+fn ready_for_the_pages<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     let cloud_dir = match app.path().app_local_data_dir() {
         Ok(dir) => dir.join("cloud"),
         Err(e) => {
@@ -327,7 +342,6 @@ fn setup(app: &tauri::AppHandle) {
     }
 
     library::load(app);
-    meaning_model::load(app);
 }
 
 /// Show the main window if it is still hidden. Called once the loader page

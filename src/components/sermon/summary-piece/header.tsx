@@ -132,7 +132,7 @@ function UpdatedText({ at, heard }: { at: number; heard: string }) {
     tick()
     const timer = setInterval(tick, 5_000)
     return () => clearInterval(timer)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the words read only these two
   }, [at, heard])
   return <span ref={el}>{text(Date.now())}</span>
 }

@@ -65,7 +65,8 @@ fn pct(samples: &[f64], p: f64) -> f64 {
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        clippy::cast_precision_loss
+        clippy::cast_precision_loss,
+        reason = "a place in a short list of timings"
     )]
     let i = ((p / 100.0 * s.len() as f64).ceil() as usize).max(1) - 1;
     s[i]

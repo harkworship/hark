@@ -1,5 +1,8 @@
 # Runs on every pull request, on main, and before a release is built. A run on
 # main also leaves a warm build cache, which pull requests start from.
+#
+# "Safe to merge" at the end passes only when everything else here has. Nothing
+# here needs a secret, so it runs in full on a pull request from anybody's fork.
 name: Checks
 on:
   pull_request:
@@ -22,6 +25,49 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
+  changes:
+    name: What it changes
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      dependencies: ${{ steps.look.outputs.dependencies }}
+    steps:
+      # The commit it would merge as, and main, which is that commit's first parent.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Look for changed packages
+        id: look
+        run: |
+          changed="$(git diff --name-only HEAD^1 HEAD -- bun.lock package.json 'relay/bun.lock' \
+            'relay/package.json' '*Cargo.lock' '*Cargo.toml' src-tauri/deny.toml 'scripts/*-licenses.ts' \
+            .github/workflows/dependencies.yml .github/actions)"
+          echo "$changed"
+          echo "dependencies=$([ -n "$changed" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      # A pull request runs its own copy of the checks, so it can weaken them and
+      # still pass. This can't stop that. It marks each file for whoever reviews it.
+      - name: Point out changed checks and deleted tests
+        run: |
+          mark() {
+            while IFS= read -r file; do
+              if [ -n "$file" ]; then echo "::warning file=$file::$1"; fi
+            done
+          }
+          git diff --name-only HEAD^1 HEAD -- .github/workflows .github/actions 'scripts/ci-*' \
+            'scripts/try-service*' scripts/bundle-limits.ts src/test eslint.config.js vite.config.ts \
+            'tsconfig*.json' package.json src-tauri/Cargo.toml src-tauri/deny.toml |
+            mark "This is part of the checks. Read it closely, because a weaker check still passes."
+          git diff --name-only --diff-filter=D HEAD^1 HEAD -- '*.test.ts' '*.test.tsx' '*tests.rs' '*/tests/*' |
+            mark "This deletes tests. The pull request has to say why."
+
+  dependencies:
+    name: Dependencies
+    needs: changes
+    if: needs.changes.outputs.dependencies == 'true'
+    uses: ./.github/workflows/dependencies.yml
+
   frontend:
     name: Frontend
     runs-on: ubuntu-24.04
@@ -164,3 +210,95 @@ jobs:
       - name: Check it compiles
         working-directory: src-tauri
         run: cargo check --locked --workspace
+
+  # The only check that runs Hark itself. The others pass with a black screen.
+  service:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Real service (Linux)
+            os: ubuntu-24.04
+          - name: Real service (Windows)
+            os: windows-2022
+          # macOS lets nothing outside look into Hark's windows, so there it only starts.
+          - name: Real start (macOS)
+            os: macos-15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/javascript
+      - uses: ./.github/actions/rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install native build dependencies
+        if: runner.os == 'Linux'
+        run: bash scripts/ci-linux-packages.sh xvfb
+      - name: Point bindgen at LLVM and make the folders ort-sys copies into
+        if: runner.os == 'Windows'
+        run: |
+          echo "LIBCLANG_PATH=C:\\Program Files\\LLVM\\bin" >> "$GITHUB_ENV"
+          mkdir -p src-tauri/target/debug/{examples,deps,build/examples,build/deps}
+      - run: bun install --frozen-lockfile
+      - name: Fetch the Bible database, verse model and vectors
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/fetch-bundle-inputs.sh
+          mv data/hark-starter.db data/hark.db
+      - run: bunx vite build
+      # The feature puts the page inside the program, as an installer does.
+      - name: Build Hark
+        working-directory: src-tauri
+        run: cargo build --locked --features tauri/custom-protocol
+      - name: Run a service on it
+        run: bun run scripts/try-service.ts src-tauri/target/debug/Hark evidence
+      - name: Keep Hark's log and pictures of its windows
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: evidence-${{ runner.os }}
+          path: evidence
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The one name `main` has to ask for. GitHub counts a check that was skipped or
+  # never ran as passed, so this always runs and looks at how each one ended.
+  safe:
+    name: Safe to merge
+    if: always()
+    needs:
+      - changes
+      - dependencies
+      - frontend
+      - relay
+      - rust-lint
+      - rust-test
+      - oldest-rust
+      - service
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every check has to have passed
+        env:
+          CHECKS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.value.result): \(.key)"' <<< "$CHECKS"
+          # The first two have nothing to look at unless this is a pull request that changes a package.
+          bad="$(jq -r '[to_entries[]
+            | select(.value.result != "success")
+            | select((.value.result == "skipped" and (.key == "changes" or .key == "dependencies")) | not)
+            | .key] | join(", ")' <<< "$CHECKS")"
+          if [ -n "$bad" ]; then
+            echo "::error::Not safe to merge yet. These didn't pass: $bad"
+            exit 1
+          fi

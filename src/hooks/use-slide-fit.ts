@@ -16,8 +16,7 @@ export function useSlideFit(): SlideFit {
   const fonts = useSyncExternalStore(onFontsLoaded, fontGeneration)
   return useMemo(
     () => ({ screen, large, size: wordSize / 100 }),
-    // A new font gives a new fit, so lists built from it split again.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new font gives a new fit, so lists built from it split again
     [screen, large, wordSize, fonts],
   )
 }

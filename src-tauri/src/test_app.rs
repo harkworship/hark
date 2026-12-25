@@ -171,9 +171,12 @@ pub fn send(
 }
 
 mod tests {
+    use std::sync::Mutex;
+
     use serde_json::json;
 
     use super::*;
+    use crate::state::{lock_or_recover, AppState};
 
     /// What the page is told when its window has no permission for a command.
     fn refused(window: &WebviewWindow<MockRuntime>, command: &str) -> bool {
@@ -215,5 +218,18 @@ mod tests {
             assert!(!refused(&main, command), "{command}");
         }
         assert_eq!(ask(&main, "delete_hymnal", json!({})).unwrap(), THROUGH);
+    }
+
+    #[test]
+    fn the_library_and_the_cloud_are_there_before_any_window() {
+        let folder = Folder::new();
+        let hark = crate::with_state(mock_builder());
+        let app = crate::build(hark, context(folder.to_str().unwrap())).unwrap();
+
+        assert!(app.try_state::<crate::commands::cloud::CloudState>().is_some());
+        let state = app.state::<Mutex<AppState>>();
+        let state = lock_or_recover(&state);
+        // Opened or found missing, as this checkout may not hold one.
+        assert!(state.bible_db.is_some() || state.library_fault.is_some());
     }
 }
