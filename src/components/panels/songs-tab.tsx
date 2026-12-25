@@ -161,7 +161,7 @@ function HymnalSelect() {
       <SelectTrigger
         {...hymnalPick.trigger}
         size="sm"
-        className={cn(TALL_HIT, "h-7 w-[130px] shrink-0 text-xs")}
+        className={cn(TALL_HIT, "h-7 max-w-[220px] min-w-[130px] shrink-0 text-xs")}
       >
         <SelectValue />
       </SelectTrigger>
