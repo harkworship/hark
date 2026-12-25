@@ -51,29 +51,33 @@ const mediaProps = ({ media, acts, isLive, roomOff, tabStop }: ItemProps) => ({
   "data-live": (isLive && !roomOff) || undefined,
 })
 
-/** Image or muted video thumbnail. Videos get a film badge. */
+/** What is wrong with a file that won't show. */
+const troubleWith = (media: MediaItem, broken: Broken) =>
+  broken === "missing"
+    ? "File missing"
+    : media.kind === "image"
+      ? "Can't show this picture"
+      : "Can't play this file"
+
+/** Image or muted video thumbnail. Videos get a film badge. `small` leaves the words to the row. */
 function MediaThumb({
   media,
   broken,
   onBroken,
+  small,
   className,
 }: {
   media: MediaItem
   broken?: Broken
   onBroken?: () => void
+  small?: boolean
   className?: string
 }) {
   if (broken) {
     return (
       <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-control/40 text-center">
         <AlertTriangleIcon className="size-4 text-warning" />
-        <span className="px-1 text-2xs text-text-3">
-          {broken === "missing"
-            ? "File missing"
-            : media.kind === "image"
-              ? "Can't show this picture"
-              : "Can't play this file"}
-        </span>
+        {!small && <span className="px-1 text-2xs text-text-3">{troubleWith(media, broken)}</span>}
       </div>
     )
   }
@@ -268,7 +272,7 @@ export const MediaRow = memo(function MediaRow({ big, ...props }: ItemProps & { 
           big ? "h-14 w-24" : "h-9 w-16",
         )}
       >
-        <MediaThumb media={media} broken={broken} onBroken={() => acts.fail(media)} />
+        <MediaThumb media={media} broken={broken} onBroken={() => acts.fail(media)} small />
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
         <CardName
@@ -278,7 +282,11 @@ export const MediaRow = memo(function MediaRow({ big, ...props }: ItemProps & { 
           onDone={acts.endEdit}
           className="truncate text-xs text-text"
         />
-        <span className="text-2xs tracking-wider text-text-3 uppercase">{media.kind}</span>
+        {broken ? (
+          <span className="truncate text-2xs text-text-3">{troubleWith(media, broken)}</span>
+        ) : (
+          <span className="text-2xs tracking-wider text-text-3 uppercase">{media.kind}</span>
+        )}
       </div>
       {isLive && <LiveMark roomOff={roomOff} className="size-1.5" />}
       <div className={cn(ROOM_IN_ROW, REVEAL_IN_ROW)}>

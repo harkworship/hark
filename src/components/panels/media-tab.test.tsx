@@ -84,6 +84,8 @@ async function failThumbnail(fileThere: boolean) {
 }
 
 describe("a media tile that won't show", () => {
+  afterEach(() => localStorage.clear())
+
   it("says the file is missing when it is gone", async () => {
     await failThumbnail(false)
     expect(host.textContent).toContain("File missing")
@@ -95,6 +97,15 @@ describe("a media tile that won't show", () => {
     await failThumbnail(true)
     expect(host.textContent).toContain("Can't show this picture")
     expect(host.textContent).not.toContain("play")
+  })
+
+  it.each(["tiles", "list"])("says so beside the name in the %s view", async (view) => {
+    localStorage.setItem("hark.mediaView", view)
+    await failThumbnail(true)
+    const row = host.querySelector("[data-row]")!
+    // The thumbnail is too small for the words.
+    expect(row.firstElementChild?.textContent).toBe("")
+    expect(row.textContent).toContain("Can't play this file")
   })
 
   it("says it can't play a file that is there", async () => {
