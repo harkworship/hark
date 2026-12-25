@@ -322,6 +322,12 @@ fn show_fullscreen_window<R: Runtime>(
     if !shown {
         return Ok(hidden(target));
     }
+    // GTK on X11 opens a window that was moved the last time it was up where it
+    // likes, whatever it was told while hidden. So say it again. Wayland drops it.
+    #[cfg(target_os = "linux")]
+    if let Some(m) = &monitor {
+        let _ = win.set_position(*m.position());
+    }
     *lock_or_recover(&guard(label).shown_on) = target.clone().map(|display| Shown {
         display,
         chosen,
