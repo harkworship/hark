@@ -17,6 +17,7 @@ import {
   resetSermonState,
   resumeWindowNow,
   sermon,
+  showSummaryProblem,
   startSermonLoop,
   useResumeWindow,
   WRITE_GIVE_UP_MS,
@@ -495,6 +496,18 @@ describe("asking to sign in", () => {
     island.clearNotice(notice()!.id)
     await vi.advanceTimersByTimeAsync(3 * MIN)
     expect(notice()?.title).not.toBe("Sign in for a sermon summary")
+  })
+
+  it("goes by itself, since the desk is dim while it is up, and the mark still offers Sign in", async () => {
+    manyWords()
+    await vi.advanceTimersByTimeAsync(70 * SEC)
+    expect(notice()?.title).toBe("Sign in for a sermon summary")
+    await vi.advanceTimersByTimeAsync(21 * SEC)
+    expect(notice()?.title).not.toBe("Sign in for a sermon summary")
+    showSummaryProblem("signedOut")
+    expect(island.get().errors).toMatchObject([
+      { title: "Signed out of Hark Cloud", action: { label: "Sign in" } },
+    ])
   })
 
   it("Timer only turns summaries off for good", async () => {

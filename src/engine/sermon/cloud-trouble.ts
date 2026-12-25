@@ -91,7 +91,8 @@ export function askToSignIn() {
       "Summaries need a free Hark Cloud account. The timer runs either way. Timer only won't ask again.",
     alt: { label: "Timer only", run: () => useSettingsStore.getState().setSummariesEnabled(false) },
     action: { label: "Sign in", primary: true, run: () => void signIn() },
-    ms: 0,
+    // The desk is dim while this is up. The Signed out mark stays and still offers Sign in.
+    ms: OFFER_MS,
   })
 }
 
