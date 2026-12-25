@@ -415,7 +415,7 @@ export function ManageHymnalsDialog({
     >
       <DialogContent
         ref={loadOnOpen}
-        className="flex max-h-[80vh] max-w-lg flex-col gap-4 overflow-hidden"
+        className="flex max-h-[80vh] flex-col gap-4 overflow-hidden sm:max-w-lg"
         // Esc first backs out of a name being typed, then closes.
         onEscapeKeyDown={(e) => {
           if (renaming === null && !pending) return
