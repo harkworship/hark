@@ -1,5 +1,6 @@
 /** PowerPoint decks shown as pictures: rendering one again after a save, and taking one away. */
 import { convertFileSrc, invoke } from "@tauri-apps/api/core"
+import { outputSlides } from "@/lib/flatten-slide"
 import { NO_BLACK_SNAPSHOT, useBroadcastStore } from "@/stores/broadcast-store"
 import { saveLibraryNow, savedSlidePaths, usePresentationStore } from "@/stores/presentation-store"
 import { saveScheduleNow, useScheduleStore, writtenScheduleItems } from "@/stores/schedule-store"
@@ -70,10 +71,27 @@ function ofDeck(slide: Slide | null, deckId: string): slide is Slide {
   return slide !== null && slide.id.startsWith(`${deckId}-`)
 }
 
-/** Whether the room shows a slide of this deck, or Blank holds one to bring back. */
-function roomShowsDeck(deckId: string): boolean {
+/**
+ * Give the room the new picture of the slide it shows, and Blank the new one of
+ * the slide it holds, so lifting it brings that one back. A blank screen stays
+ * blank. A slide taken out of the file stays up as it was: the one now in its
+ * place is another slide, and nobody showed that one. Returns what to tell the
+ * operator about the room, if anything.
+ */
+function updateRoom(deck: Presentation): string | undefined {
   const b = useBroadcastStore.getState()
-  return ofDeck(b.programSlide, deckId) || ofDeck(b.preBlackSlide, deckId)
+  const shown = b.programSlide ?? b.preBlackSlide
+  if (!ofDeck(shown, deck.id)) return undefined
+  const slide = outputSlides(deck.slides, deck.master, deck.size).find((s) => s.id === shown.id)
+  if (!slide)
+    return "The slide you had up isn't in the file any more. It stays until the next Show."
+  if (b.programSlide === null) {
+    useBroadcastStore.setState({ preBlackSlide: slide })
+    return undefined
+  }
+  const { program, programMedia, programKind, programSource, programBuildStep } = b
+  b.setProgram(program, programMedia, slide, programKind, programSource, programBuildStep)
+  return "The room sees the new version."
 }
 
 /**
@@ -194,8 +212,8 @@ const renderAgain = new Set<string>()
  * file. Calls that come during one render share the one after it. Each render
  * writes to a new folder and keeps the folders the deck still uses, so a
  * failed render leaves the deck, its schedule copies and every monitor on
- * the last good render. A good one changes what the operator sees and never
- * what the room does: PowerPoint saving a file is not a Show.
+ * the last good render. A good one reaches the room straight away when the
+ * room shows one of its slides: whoever saves the file is mending that slide.
  */
 export function refreshRenderedDeck(id: string): Promise<void> {
   const running = rendering.get(id)
@@ -256,17 +274,13 @@ async function rerenderDeck(id: string): Promise<void> {
     source: renderedSource(r, now),
     updatedAt: now,
   }
-  // `startDeckFollow` moves the schedule, the strip and Preview to the new
-  // slides. The room keeps the picture it has until the next Show.
-  const roomHas = roomShowsDeck(id)
+  // `startDeckFollow` moves the schedule, the strip, Preview and the red mark
+  // to the new slides. The room goes last, so it keeps that mark.
   usePresentationStore.getState().upsert(updated)
+  const detail = updateRoom(updated)
 
   // Save the new paths now, so the files on disk name this render at once.
   void saveLibraryNow()
   void saveScheduleNow()
-  notify.success("Slides updated from PowerPoint", {
-    detail: roomHas
-      ? "The room still sees the slide as it was. Click a slide under On screen to show the new ones."
-      : undefined,
-  })
+  notify.success("Slides updated from PowerPoint", { detail })
 }
