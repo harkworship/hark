@@ -5,8 +5,8 @@ use super::cue_scan::Named;
 use super::cueless::leads_in;
 use super::number_fixes::retracts;
 use super::numbers::{
-    hymn_number_at, hymn_number_from, hymn_value, is_grouped_number, later_numbers, number_follows,
-    read_pending_number, with_and_tens,
+    hymn_number_at, hymn_number_from, hymn_value, is_grouped_number, later_numbers, number_after_call,
+    number_follows, read_pending_number, with_and_tens,
 };
 use super::pending::PendingKind;
 use super::take_backs::{call_to_sing, hedge_follows};
@@ -196,10 +196,11 @@ pub(super) fn hymn_word(
         }
     } else if let Some((number, page)) =
         number_before_hymn_books(before, tail, book).or_else(|| {
-            Some((
-                number_after_frame(tail, text, called).filter(|_| !homophone)?,
-                false,
-            ))
+            let number = number_after_frame(tail, text, called).or_else(|| {
+                let opened = (book || books) && opens_the_books(before);
+                number_after_books(tail, text).filter(|_| opened)
+            });
+            Some((number.filter(|_| !homophone)?, false))
         })
     {
         // "Hymn 12 on page 250 in your hymnals" already has its number.
@@ -491,6 +492,26 @@ fn number_after_frame(tail: &[Token], text: &str, called: bool) -> Option<i32> {
         .flatten()
 }
 
+/// "Take your hymnals and turn to number 245" or "Hymnals please, number 330": the books are
+/// opened, and the number is called after a few words that only open them. A bare "number 1" may
+/// be the first point of a list, and "go to number 12 Church Street" an address.
+fn number_after_books(tail: &[Token], text: &str) -> Option<i32> {
+    const OPENING: &[&str] = &[
+        "book", "books", "and", "then", "please", "kindly", "now", "let", "us", "let's", "let’s",
+        "turn", "open", "go", "find", "it", "them", "with", "me", "to", "number", "no",
+    ];
+    let at = tail.iter().position(Token::is_number)?;
+    let said = |words: &[&str]| tail[..at].iter().any(|token| token.is_any(words));
+    let opening = tail[..at]
+        .iter()
+        .all(|token| matches!(token.kind, Kind::Comma | Kind::Stop) || token.is_any(OPENING));
+    let numbered = tail[..at].last()?.is_any(&["number", "no"]) && !said(&["go"]);
+    let called = || number_after_cue(&tail[at..], text, false, true).filter(|_| numbered);
+    opening
+        .then(|| number_after_call(tail, text).or_else(called))?
+        .filter(|&number| number >= 10 || said(&["to", "find"]))
+}
+
 /// Whether a hymn word after `before` is talk, as in "that old hymn". "Take a hymnal" asks for
 /// one, so it still waits for the number.
 fn hymn_is_talked_of(before: &str) -> bool {
@@ -502,7 +523,7 @@ fn hymn_is_talked_of(before: &str) -> bool {
 }
 
 /// Whether the hymn books said after `before` are being opened, so a number is coming: "Take
-/// your hymn books" or "Hymnals, please". "Put away your hymn books" and "thank you for
+/// your hymn books" or "Your hymnals, please". "Put away your hymn books" and "thank you for
 /// holding your hymnals" call for none.
 fn opens_the_books(before: &str) -> bool {
     const OPENS: &[&str] = &[
@@ -511,7 +532,7 @@ fn opens_the_books(before: &str) -> bool {
     ];
     let said = last_sentence(before);
     let mut words = last_words(said, 6)
-        .filter(|word| !word.is_empty())
+        .filter(|word| !word.is_empty() && !word.eq_ignore_ascii_case("your"))
         .peekable();
     words.peek().is_none() || words.any(|word| is_any(word, OPENS))
 }

@@ -1558,6 +1558,39 @@ fn a_hymn_number_with_the_hymn_word_after_it_or_among_verses_is_a_call() {
 }
 
 #[test]
+fn a_number_called_later_in_the_sentence_that_opens_the_hymn_books_is_a_hymn() {
+    for (call, number) in [
+        ("Take your hymnals and turn to number 245.", 245),
+        ("Take your hymnals and turn to number two forty five.", 245),
+        ("Take your hymnals and turn to 245.", 245),
+        ("Take your hymn books and open to number 330.", 330),
+        ("Take your hymnal and open it to number 12.", 12),
+        ("Take your hymnals and find number 12.", 12),
+        ("Take your Bibles and hymnals and turn to number 86.", 86),
+        ("Hymnals please, number 330.", 330),
+        ("Your hymnals please, number 45.", 45),
+        ("Take your hymnals and turn to number 86, verses 1 and 4.", 86),
+        ("Take your hymnals and turn to number 86 and let us stand.", 86),
+    ] {
+        assert_eq!(numbers(call), [number], "{call}");
+    }
+    for talk in [
+        "Hymnals are on the table at number 20.",
+        "Please return your hymnals and go to room number 12.",
+        "Put away your hymnals and turn to number 3.",
+        "Hymnals please, two per bench.",
+        "Take your hymnals and turn to point number 3.",
+        "Take your hymnals and we will sing 2 songs.",
+        "Take your hymnals and turn to Numbers 6, verse 24.",
+        "Take your hymnals and turn to 2 Corinthians 5.",
+        "Take your hymnals, and number 1, greet your neighbour.",
+        "Use your hymnals, please, and go to number 7 Osu Road.",
+    ] {
+        assert_eq!(numbers(talk), Vec::<i32>::new(), "{talk}");
+    }
+}
+
+#[test]
 fn a_count_in_the_next_fragment_does_not_grow_a_held_hymn_number() {
     for (first, second) in [
         ("Let us sing hymn 4", "twenty of us came forward"),

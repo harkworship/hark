@@ -285,7 +285,7 @@ impl DirectDetector {
             }
             return false;
         }
-        if mention.is_talk(self.is_sung(&mention, now)) {
+        if mention.is_talk(self.song_talk_before(mention.words_before.len(), now)) {
             return false;
         }
         let Some((address, doubt)) = mention.address() else {
@@ -343,8 +343,28 @@ impl DirectDetector {
         else {
             return false;
         };
+        if self.numbers_something_else(line, &found) {
+            return false;
+        }
         let cue = scripture_cue(&line.text[..found.start]);
         self.named_reference(line, &found, line.text.len(), cue, results)
+    }
+
+    /// Whether `found` is only the word "number", as in "Take your hymnals and turn to number 245".
+    /// Said of a hymn, or before a number Numbers has no chapter for, it is not the book.
+    fn numbers_something_else(&self, line: Line<'_>, found: &BookMatch) -> bool {
+        const CHAPTERS: i32 = 36;
+        let Line { text, tokens, now } = line;
+        let at = tokens.partition_point(|token| token.start < found.start);
+        let called_a_book = matches!(&tokens[..at], [.., book, of]
+            if book.is_word("book") && of.is_word("of"));
+        if !text[found.start..found.end].eq_ignore_ascii_case("number") || called_a_book {
+            return false;
+        }
+        let too_high = tokens
+            .get(at + 1)
+            .is_some_and(|token| matches!(token.kind, Kind::Number(said) if said > CHAPTERS));
+        too_high || self.song_talk_before(at, now)
     }
 
     /// Whether the book was called for by name, with its chapter still to come.
@@ -355,12 +375,10 @@ impl DirectDetector {
     }
 
     /// Whether song talk came just before the name, in this fragment or the last few.
-    fn is_sung(&self, mention: &Mention<'_>, now: Instant) -> bool {
+    fn song_talk_before(&self, name: usize, now: Instant) -> bool {
         self.song_talk_at
             .is_some_and(|at| now.duration_since(at) < ORDINAL_TIMEOUT)
-            || self
-                .first_song_talk
-                .is_some_and(|first| first < mention.words_before.len())
+            || self.first_song_talk.is_some_and(|first| first < name)
     }
 
     /// Whether a word or a man's name with nothing calling for it says too little to read.

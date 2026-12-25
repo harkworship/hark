@@ -1517,6 +1517,29 @@ fn numbers_as_a_count_is_not_the_book() {
 }
 
 #[test]
+fn number_is_not_the_book_when_a_hymn_is_called_or_no_chapter_is_that_high() {
+    for call in [
+        &["Take your hymnals and turn to number 245."][..],
+        &["Take your hymn books and open to number 330."],
+        &["Take your hymnals and find number 12."],
+        &["Take your hymnals.", "Turn to number 12."],
+        &["Turn with me to number 245."],
+        &["Turn with me to number two hundred and forty five."],
+    ] {
+        assert!(refs(call).iter().all(Vec::is_empty), "{call:?}");
+    }
+    for (call, verse) in [
+        ("Turn with me to number 6:24.", "Numbers 6:24"),
+        ("Turn with me to number 6, verse 24.", "Numbers 6:24"),
+        ("Turn to the book of number 6 verse 24.", "Numbers 6:24"),
+        ("Take your hymnals and turn to Numbers 6, verse 24.", "Numbers 6:24"),
+        ("Turn with me to number 34.", "Numbers 34:1"),
+    ] {
+        assert_eq!(refs(&[call])[0], [verse], "{call}");
+    }
+}
+
+#[test]
 fn a_name_then_a_comma_and_a_time_is_a_card() {
     for talk in [
         "John, 7:30 works for me",

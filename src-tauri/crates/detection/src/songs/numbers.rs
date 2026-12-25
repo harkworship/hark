@@ -224,7 +224,7 @@ pub(super) fn number_after_call(tokens: &[Token<'_>], text: &str) -> Option<i32>
 /// 45", "okay, number 45". Any other word says what is numbered: "point number 1".
 const NUMBER_LEADS: &[&str] = &[
     "to", "at", "sing", "singing", "is", "be", "hymn", "song", "please", "now", "so", "okay", "ok",
-    "and", "then", "with", "go", "turn",
+    "and", "then", "with", "go", "turn", "find",
 ];
 
 /// "hymn 300 and twenty" is 320 said in two steps, so 300 alone is no hymn. `number` is the
