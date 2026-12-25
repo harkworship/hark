@@ -66,6 +66,24 @@ describe("SlideView with version 3 elements", () => {
     expect(table.querySelectorAll("[data-text-flow]").length).toBe(11)
   })
 
+  it("draws a cell's side borders on their own sides, centred on the edge", () => {
+    const slide = structuredClone(FIXTURE_DECK.slides[2]!)
+    const table = slide.elements.find((e) => e.type === "table")!
+    const line = { color: "#888888", width: 4 }
+    table.cells[0]![0]!.borders = { l: line, r: line }
+    const el = draw(slide)
+    const edge = (side: string) => el.querySelector<HTMLElement>(`[data-edge="${side}"]`)!.style
+    expect([edge("l").left, edge("l").right]).toEqual(["-2px", ""])
+    expect([edge("r").left, edge("r").right]).toEqual(["", "-2px"])
+  })
+
+  it("lets upright words run the whole height of their box", () => {
+    const el = draw(FIXTURE_DECK.slides[0]!)
+    const flow = [...el.querySelectorAll<HTMLElement>("[data-text-flow]")]
+    const upright = flow.filter((n) => n.textContent === "Vertical")
+    expect(upright.map((n) => n.style.inlineSize)).toEqual(["100%"])
+  })
+
   it("skips the cell a span covers", () => {
     const el = draw(FIXTURE_DECK.slides[2])
     expect(el.textContent).toContain("Header spanning two")
@@ -354,6 +372,24 @@ describe("how a slide's elements come in", () => {
     await until(() => expect(shown(el)).toEqual([1, 1]))
     await clicks(slide, 1)
     await until(() => expect(shown(el)).toEqual([1, 0]))
+  })
+
+  it("flies an element in from just past the edge it comes from", () => {
+    const [box] = boxes({ type: "fly", trigger: "click", order: 1 }).elements
+    const at = (["up", "down", "left", "right"] as const).map((direction, i) => ({
+      ...{ ...box, id: direction, x: 300, y: 200, w: 100, h: 50 },
+      animation: { ...box.animation, direction, order: i + 1 },
+    }))
+    const slide = { ...FIXTURE_DECK.slides[0], elements: at }
+    const el = draw(slide, { animateBuilds: true, buildStep: 0 })
+    expect(
+      [...el.querySelectorAll<HTMLElement>("[data-slide-layer] > *")].map((n) => n.style.transform),
+    ).toEqual([
+      "translateY(880px)",
+      "translateY(-250px)",
+      "translateX(1620px)",
+      "translateX(-400px)",
+    ])
   })
 
   it("has every part there at once on a slide that comes up already built", () => {
