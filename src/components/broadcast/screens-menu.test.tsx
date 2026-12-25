@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(() => Promise.resolve(null)),
@@ -97,6 +97,24 @@ const press = async (el: Element, key: string) =>
   act(async () => void el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })))
 
 describe("the Screens menu", () => {
+  it("names a Windows display as the operator knows it, not by its slot", async () => {
+    const display = {
+      name: "\\\\.\\DISPLAY2",
+      position: { x: 0, y: 0 },
+      size: { width: 1920, height: 1080 },
+    }
+    useOutputStore.setState((s) => ({
+      outputOpen: true,
+      shownOn: { ...s.shownOn, live: display },
+    }))
+    onTestFinished(() =>
+      useOutputStore.setState((s) => ({ shownOn: { ...s.shownOn, live: null } })),
+    )
+    await openMenu()
+    const [main] = [...menu().querySelectorAll("li")].map((li) => li.textContent)
+    expect(main).toContain("On · Display 2")
+  })
+
   it("lists each screen with its status and counts what is on", async () => {
     useOutputStore.setState({ outputOpen: true })
     await openMenu()

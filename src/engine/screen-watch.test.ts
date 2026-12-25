@@ -403,6 +403,22 @@ describe("screen watch", () => {
     expect(useOutputStore.getState().monitorIndex).toBe(0)
   })
 
+  it("moves an open screen when another display is set for it elsewhere, and only an open one", async () => {
+    useOutputStore.setState({ monitorIndex: 0 })
+    useOutputStore.setState({ stageMonitorIndex: 1 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(show).not.toHaveBeenCalled()
+
+    useOutputStore.setState({ stageOpen: true })
+    await openScreen()
+    useOutputStore.setState({ monitorIndex: 1 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(show.mock.calls.map(([screen]) => screen)).toEqual(["live"])
+    useOutputStore.setState({ stageMonitorIndex: 0 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(show.mock.calls.map(([screen]) => screen)).toEqual(["live", "stage"])
+  })
+
   it("clears when the operator closes the lost screen or chooses another", async () => {
     await openScreen()
     monitors.list = [LAPTOP]
@@ -739,6 +755,9 @@ describe("picking a display in Screens", () => {
     useOutputStore.setState({ monitorIndex: 0 })
     expect(await pickScreen("live", displayKey(PROJECTOR))).toBe(false)
     expect(useOutputStore.getState().monitorIndex).toBe(0)
+    expect(error).toHaveBeenCalledWith("The displays changed", {
+      detail: "Two displays match that choice. Pick again from the updated list.",
+    })
   })
 
   it("says so when the window lands somewhere other than the picked display", async () => {

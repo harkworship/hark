@@ -294,6 +294,14 @@ describe("Stage's display before one is picked", () => {
     expect(stageAsk()).toMatchObject({ monitorIndex: 0, display: null })
   })
 
+  it("is the operator's own once every other one is unplugged", async () => {
+    backend.list = [LAPTOP, PROJECTOR, SIDE]
+    const app = await start()
+    backend.list = [LAPTOP]
+    await app.outputs.toggle("stage")
+    expect(stageAsk()).toMatchObject({ monitorIndex: 0, display: null })
+  })
+
   it("leaves a display the operator picked alone", async () => {
     disk.set("stageMonitorIndex", 0)
     disk.set("stageMonitor", { ...LAPTOP, nameUnique: true })

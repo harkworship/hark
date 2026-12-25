@@ -5040,3 +5040,67 @@ fn the_choir_will_sing_waits_for_a_title_in_any_case() {
         Vec::<String>::new()
     );
 }
+
+/// Each new piece of a call gives the speaker the full wait again, counted from that piece.
+#[test]
+fn a_call_that_keeps_coming_in_pieces_is_waited_for_from_its_last_piece() {
+    // "Hymn", then "number", then the number itself 28 seconds after the first word.
+    let got = run(&[("let us sing hymn", 0), ("number", 14), ("forty five", 28)]);
+    assert_eq!(said_numbers(&got[2]), [45], "{got:?}");
+    // "Four" came late and could still grow.
+    let got = run(&[
+        ("let us sing hymn", 0),
+        ("four", 14),
+        ("hundred and six", 22),
+    ]);
+    assert_eq!(said_numbers(&got[2]), [406], "{got:?}");
+    // A title taken back, then the right one after a pause.
+    let got = run(&[
+        ("Let us sing Amazing Grace,", 0),
+        ("my bad", 8),
+        ("Blessed Assurance", 24),
+    ]);
+    assert_eq!(named(&got[2]), ["Blessed Assurance"], "{got:?}");
+}
+
+fn said_numbers(found: &[SongQuery]) -> Vec<i32> {
+    kinds(found).into_iter().map(|(number, _)| number).collect()
+}
+
+fn named(found: &[SongQuery]) -> Vec<&str> {
+    found
+        .iter()
+        .filter_map(|query| match query {
+            SongQuery::Title(title) => Some(title.text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// "Children of the Heavenly King, let's stand" names a hymn or the people spoken to, so only a
+/// title the songbook has word for word may take it. A title said to nobody needs no such care.
+#[test]
+fn a_head_that_may_be_the_room_only_counts_as_a_whole_title() {
+    for (said, whole) in [
+        ("Children of the Heavenly King, let us sing.", true),
+        ("Rock of Ages, let us sing.", false),
+    ] {
+        let found = whole_titles(&[said]);
+        assert_eq!(
+            found.iter().map(|title| title.2).collect::<Vec<_>>(),
+            [whole],
+            "{said}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn a_title_that_comes_long_after_its_call_is_only_a_card() {
+    for (at, cued) in [(4, true), (14, false)] {
+        let got = run(&[("Let us sing", 0), ("Amazing Grace, church.", at)]);
+        let SongQuery::Title(title) = &got[1][0] else {
+            panic!("{got:?}");
+        };
+        assert_eq!((&*title.text, title.cued), ("Amazing Grace", cued), "{at}");
+    }
+}
