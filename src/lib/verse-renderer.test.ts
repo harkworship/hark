@@ -4,7 +4,12 @@ import { adaptThemeToScreen } from "./screen-geometry"
 import { BUILTIN_THEMES } from "./builtin-themes"
 import { SONG_MIN_PT, songBoxes, songDesignOf } from "./song-style"
 import { makeEffect } from "./text-effects"
-import { combineColumnHeights, computeVerseLayoutMetrics, renderVerse } from "./verse-renderer"
+import {
+  combineColumnHeights,
+  computeVerseLayoutMetrics,
+  renderVerse,
+  wrapText,
+} from "./verse-renderer"
 
 // `combineColumnHeights` is the canvas-free part of verse-height measurement.
 // It takes the measured primary block and an optional bilingual secondary
@@ -619,6 +624,13 @@ describe("where words and lines land", () => {
       const sung = hymn("verse", "Amazing Grace", 633, `${text}\nIs here`)
       expect(lonely(sung), text).toEqual([])
     }
+  })
+
+  it("leaves a long last word alone when the one before it wouldn't fit beside it", () => {
+    const wrap = (text: string) =>
+      wrapText({} as CanvasRenderingContext2D, text, 14, (t) => t.length)
+    expect(wrap("he said to all men")).toEqual(["he said to", "all men"])
+    expect(wrap("he is called Mesopotamia")).toEqual(["he is called", "Mesopotamia"])
   })
 
   it("centres a hymn's number and title as one block on its title slide", () => {
