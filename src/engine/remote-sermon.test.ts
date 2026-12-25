@@ -1,6 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
+import { useCloudStore } from "@/stores/cloud-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useSettingsStore } from "@/stores/settings-store"
+import { island } from "./island"
 import { ENDED_BANNER_MS, sermonBlock, watchSermon, type SermonFacts } from "./remote-sermon"
 import { sermonTimer } from "./sermon-timer"
 
@@ -186,5 +188,28 @@ describe("telling the phones about Sermon", () => {
     expect(push).not.toHaveBeenCalled()
     useSettingsStore.setState({ summaryFolder: "/sermons" })
     expect(push).toHaveBeenCalledTimes(1)
+  })
+
+  it("sends a sign-out and a lost connection, which change the phone's banner", () => {
+    const cloud = useCloudStore.getState()
+    onTestFinished(() => useCloudStore.setState(cloud, true))
+    useCloudStore.setState({ phase: "signedIn", offline: false })
+    stop = watchSermon(push)
+    useCloudStore.setState({ offline: true })
+    expect(push).toHaveBeenCalledTimes(1)
+    useCloudStore.setState({ phase: "signedOut", offline: false })
+    expect(push).toHaveBeenCalledTimes(2)
+  })
+
+  it("sends a notice in the island while it watches, and none once stopped", () => {
+    onTestFinished(() => island.reset())
+    stop = watchSermon(push)
+    island.notify({ tone: "error", title: "The mic was unplugged" })
+    expect(push).toHaveBeenCalled()
+
+    stop()
+    push.mockClear()
+    island.notify({ tone: "error", title: "The microphone is busy" })
+    expect(push).not.toHaveBeenCalled()
   })
 })

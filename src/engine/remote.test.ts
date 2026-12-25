@@ -1719,6 +1719,21 @@ describe("remote v2", () => {
     expect(snapshot().live).toMatchObject({ kind: "slide", text: "Welcome" })
   })
 
+  it("names the picture or video on screen, with no words of its own", () => {
+    const s0 = useScheduleStore.getState()
+    const b0 = useBroadcastStore.getState()
+    onTestFinished(() => {
+      useScheduleStore.setState(s0, true)
+      useBroadcastStore.setState(b0, true)
+    })
+    useBroadcastStore.setState({ programSlide: null })
+    useScheduleStore.setState({ items: [], activeItemId: null, cuedItem: null, liveItem: null })
+    const media = { id: "m1", kind: "image", name: "Harvest poster", src: "p.png" } as MediaItem
+    useScheduleStore.getState().addMedia(media)
+    scheduleActions.takeItem(useScheduleStore.getState().items[0].id)
+    expect(snapshot().live).toMatchObject({ kind: "media", title: "Harvest poster", text: null })
+  })
+
   it("only shows what the phone saw: a stale or missing preview revision is refused", async () => {
     const { send } = await running()
     useBroadcastStore.setState({ program: null, preview: verse("John 3:17") })
