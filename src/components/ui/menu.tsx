@@ -21,7 +21,7 @@ export type MenuSpec = (MenuEntry | "separator")[]
 type MenuNs = typeof ContextMenu | typeof DropdownMenu
 
 const ITEM =
-  "flex h-9 cursor-default items-center gap-3 rounded-sm px-3 text-[14px] text-text outline-none select-none data-[disabled]:opacity-40 data-[highlighted]:bg-control-hover"
+  "flex h-9 cursor-default items-center gap-3 rounded-sm px-3 text-[14px] text-text outline-none select-none data-disabled:opacity-40 data-highlighted:bg-sel data-highlighted:text-sel-text data-highlighted:**:text-sel-text"
 const CONTENT =
   "z-[60] min-w-[248px] overflow-y-auto overscroll-contain rounded-lg border border-hairline bg-control p-1.5 text-text shadow-lifted"
 const DROPDOWN_CONTENT = `${CONTENT} max-h-(--radix-dropdown-menu-content-available-height)`

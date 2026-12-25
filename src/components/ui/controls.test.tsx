@@ -6,6 +6,12 @@ import { forcedColorRules } from "@/test/forced-colors"
 import { looseLabels } from "@/test/hidden-labels"
 import { Badge } from "./badge"
 import { Button } from "./button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "./dropdown-menu"
 import { PieceShell } from "./piece"
 import { RadioGroup, RadioGroupItem } from "./radio-group"
 import { Slider } from "./slider"
@@ -160,6 +166,33 @@ describe("Button", () => {
   })
 })
 
+describe("the press area of the small controls", () => {
+  it("is at least 36 px high on a switch, a slider and a menu's row", () => {
+    render(
+      <>
+        <Switch aria-label="Loop" />
+        <Slider value={[1]} />
+        <DropdownMenu open>
+          <DropdownMenuTrigger>More</DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuItem>Rename</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </>,
+    )
+    const classes = (selector: string) => document.querySelector(selector)!.className.split(" ")
+    // 32 px drawn and 2 px more on each side.
+    expect(classes('[role="switch"]')).toEqual(
+      expect.arrayContaining(["relative", "h-8", "after:absolute", "after:-inset-0.5"]),
+    )
+    // 20 px drawn and 8 px more above and below.
+    expect(classes('[data-slot="slider"]')).toEqual(
+      expect.arrayContaining(["relative", "h-5", "before:absolute", "before:-inset-y-2"]),
+    )
+    expect(classes('[role="menuitem"]')).toContain("min-h-9")
+  })
+})
+
 describe("Switch", () => {
   it("turns on and off when clicked and reports each change", () => {
     const change = vi.fn()
@@ -254,7 +287,7 @@ describe("Slider", () => {
     const el = render(<Slider aria-label="Volume" defaultValue={[50]} />)
     const thumb = el.querySelector('[role="slider"]') as HTMLElement
     expect(thumb.className).toContain("size-5")
-    expect(thumb.className).toContain("after:-inset-1")
+    expect(thumb.className).toContain("after:-inset-2")
   })
 })
 

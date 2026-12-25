@@ -98,8 +98,9 @@ export function Choice<T extends string | number>({
             data-value={o.value}
             onMouseDown={keepFocus ? (e) => e.preventDefault() : undefined}
             onClick={() => onChange(o.value)}
+            // Pressed over 36 px, in the empty space above and below it.
             className={cn(
-              "h-8 rounded-full px-3.5 text-compact font-semibold transition-colors outline-none focus-visible:shadow-focus",
+              "relative h-8 rounded-full px-3.5 text-compact font-semibold transition-colors outline-none after:absolute after:inset-x-0 after:-inset-y-0.5 focus-visible:shadow-focus",
               on ? "bg-sel text-sel-text" : "bg-control text-text-2 hover:text-text",
             )}
           >
