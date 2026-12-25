@@ -457,7 +457,8 @@ export function DetectionsPanel() {
           onWheel={wheel}
           onClickCapture={tooSoon}
           onDoubleClickCapture={tooSoon}
-          className="min-h-0 flex-1 fade-edges overflow-y-auto piece-strip:overflow-x-auto piece-strip:overflow-y-hidden piece-strip:[--fade:0px]"
+          // The margin and padding leave room for the ring around a focused card.
+          className="-m-1 min-h-0 flex-1 scroll-px-1 fade-edges overflow-y-auto p-1 piece-strip:overflow-x-auto piece-strip:overflow-y-hidden piece-strip:[--fade:0px]"
         >
           <div className="flex min-h-full flex-col gap-2 piece-strip:flex-row">
             {entries.length === 0 && (

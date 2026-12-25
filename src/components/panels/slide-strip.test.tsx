@@ -806,6 +806,13 @@ describe("slide strip scroll", () => {
 
   const list = () => document.querySelector<HTMLElement>('[data-slot="slide-list"]')!
 
+  it("leaves room round the rows for the focus ring, which the list would cut", async () => {
+    // jsdom draws nothing, so this checks the classes. The ring is 4px outside the row.
+    await act(async () => root.render(<SlideStrip />))
+    expect(list().querySelector("button")!.classList).toContain("focus-visible:shadow-focus")
+    expect([...list().classList]).toEqual(expect.arrayContaining(["-m-1", "p-1"]))
+  })
+
   it("keeps the outlined row in view, with one row above it", async () => {
     await act(async () => root.render(<SlideStrip />))
     expect(list().scrollTop).toBe(0)

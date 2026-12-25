@@ -212,7 +212,9 @@ function PartList({ side, view, roomOff }: { side: Side; view: SideView; roomOff
         data-slot="slide-list"
         data-side={side}
         aria-label={side === "preview" ? "Parts in Preview" : "Parts on screen"}
-        className="flex min-h-0 shrink fade-edges flex-col overflow-y-auto [--fade-top:0px] piece-row:max-h-7.5"
+        // The margin and padding leave room for the ring around a focused row. In
+        // one row they stay off the top and bottom, where the next row would show.
+        className="-m-1 flex min-h-0 shrink fade-edges flex-col overflow-y-auto p-1 [--fade-top:0px] piece-row:my-0 piece-row:max-h-7.5 piece-row:py-0"
       >
         {parts.map((part, i) => (
           <PartRow

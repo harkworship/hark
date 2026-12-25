@@ -361,6 +361,14 @@ describe("Heard today rows", () => {
     expect(added[0]).toMatchObject({ source: "ai-direct", confidence: 0.92 })
   })
 
+  it("leaves room round the cards for the focus ring, which the list would cut", () => {
+    // jsdom draws nothing, so this checks the classes. The ring is 4px outside the card.
+    const card = rows()[0]
+    expect(card.classList).toContain("focus-visible:shadow-focus")
+    const list = card.closest(".overflow-y-auto")!
+    expect([...list.classList]).toEqual(expect.arrayContaining(["p-1", "-m-1", "scroll-px-1"]))
+  })
+
   it("says how many rows are below the list and scrolls to them with See all", async () => {
     const list = host
       .querySelector<HTMLElement>('[data-slot="heard-row"]')!
