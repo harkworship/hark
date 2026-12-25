@@ -739,6 +739,9 @@ describe("picking a display in Screens", () => {
     useOutputStore.setState({ monitorIndex: 0 })
     expect(await pickScreen("live", displayKey(PROJECTOR))).toBe(false)
     expect(useOutputStore.getState().monitorIndex).toBe(0)
+    expect(error).toHaveBeenCalledWith("The displays changed", {
+      detail: "Two displays match that choice. Pick again from the updated list.",
+    })
   })
 
   it("says so when the window lands somewhere other than the picked display", async () => {

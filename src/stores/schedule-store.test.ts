@@ -536,6 +536,19 @@ describe("schedule live flow", () => {
       expect(snapshot().live?.text).toBe("twi c")
     })
 
+    it("follows a part in the second language alone to the slide that starts with it", () => {
+      useSettingsStore.setState({ wordSize: 200 })
+      useBroadcastStore.setState({
+        themes: [{ ...plain, song: { ...plain.song, linesPerSlide: 2 } }],
+      })
+      scheduleActions.cueSong(short, 2, { displayMode: "both", sibling: twi })
+      scheduleActions.commitLive()
+      expect(snapshot().live?.text).toBe("twi c")
+      // Two lines a slide: Twi c and d are the second of three slides now.
+      useSettingsStore.setState({ wordSize: 100 })
+      expect(useScheduleStore.getState().liveSlideIndex).toBe(1)
+    })
+
     it("goes on from the top of a fixed-size hymn the square screen cuts off", () => {
       useBroadcastStore.setState({
         themes: [{ ...plain, song: { ...plain.song, autoFit: false } }],

@@ -535,6 +535,17 @@ describe("program video", () => {
       expect(advance).toHaveBeenCalledTimes(1)
     })
 
+    it("still ends when Mute is pressed while it waits for the output's end", () => {
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
+      outputStarted()
+      el().dispatchEvent(new Event("ended"))
+      useBroadcastStore.getState().setProgramMedia({ mute: true })
+      expect(advance).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(10_000)
+      expect(advance).toHaveBeenCalledTimes(1)
+    })
+
     it("stops waiting for the output's end after a seek back", () => {
       const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
       useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))

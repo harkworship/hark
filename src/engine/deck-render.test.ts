@@ -487,6 +487,17 @@ describe("programHasSlide", () => {
     expect(programHasSlide(useBroadcastStore.getState(), slidesForItem(liveItem!)[0])).toBe(true)
     expect(programHasSlide(useBroadcastStore.getState(), slidesForItem(newer)[0])).toBe(false)
   })
+
+  it("says no with nothing on screen, and to a slide that isn't there", () => {
+    const deck = seedDeck()
+    scheduleActions.cuePresentation(deck, 0)
+    scheduleActions.commitLive()
+    const [first] = slidesForItem(useScheduleStore.getState().liveItem!)
+    const onScreen = useBroadcastStore.getState()
+    expect(programHasSlide({ ...onScreen, program: null }, first)).toBe(false)
+    expect(programHasSlide(onScreen, first)).toBe(true)
+    expect(programHasSlide(onScreen, undefined)).toBe(false)
+  })
 })
 
 // The real deck folder layout: `<root>/<id>/r<millis>/slideNNN.png`, or the

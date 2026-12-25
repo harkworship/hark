@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type {
   MediaItem,
+  Presentation,
   PresentationScheduleItem,
   Slide,
   Song,
@@ -98,6 +99,15 @@ describe("Page Down and Page Up in the schedule", () => {
       return picked()
     })
     expect(rows).toEqual([0, 1, 2, 2, 1, 0, 0])
+  })
+
+  it("puts the only row in Preview when there is just one", () => {
+    useScheduleStore.setState({ items: schedule().items.slice(0, 1) })
+    scheduleActions.nextItem()
+    expect(words("preview")).toBe("hymn 1 verse 1")
+    scheduleActions.clearCue()
+    scheduleActions.prevItem()
+    expect(words("preview")).toBe("hymn 1 verse 1")
   })
 
   it("only change Preview", () => {
@@ -363,6 +373,18 @@ describe("removing the row that is on screen", () => {
       }),
     )
     said.mockRestore()
+  })
+})
+
+describe("a picture or deck added by hand", () => {
+  it("isn't marked as added by Hark", () => {
+    schedule().addMedia({ id: "p1", kind: "image", name: "p1" } as MediaItem)
+    schedule().addPresentation({
+      id: "d1",
+      title: "Notices",
+      slides: [] as Slide[],
+    } as Presentation)
+    expect(schedule().items.map((i) => i.source)).toEqual(["manual", "manual"])
   })
 })
 
