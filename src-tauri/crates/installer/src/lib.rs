@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde::Serialize;
-use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
@@ -264,6 +264,7 @@ fn terms(app: &AppHandle) -> Option<std::path::PathBuf> {
 /// the same in a disk image, an `AppImage` and an installed copy.
 fn hark_is_open() -> bool {
     let Ok(this) = std::env::current_exe() else { return false };
+    let own = Pid::from_u32(std::process::id());
     let mut system = System::new();
     system.refresh_processes_specifics(
         ProcessesToUpdate::All,
@@ -271,9 +272,37 @@ fn hark_is_open() -> bool {
         ProcessRefreshKind::nothing().with_exe(UpdateKind::Always),
     );
     let open = system.processes().values().any(|process| {
-        process.pid().as_u32() != std::process::id()
+        // A program this one is starting has this one's name until it has loaded.
+        process.pid() != own
+            && process.parent() != Some(own)
             && process.thread_kind().is_none()
             && process.exe().and_then(|exe| exe.file_name()) == this.file_name()
     });
     open
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::process::CommandExt;
+    use std::process::Command;
+    use std::thread;
+
+    #[test]
+    fn a_program_this_one_is_starting_is_not_another_hark() {
+        let starting = thread::spawn(|| {
+            let mut program = Command::new("true");
+            // SAFETY: sleep is safe to call between fork and exec.
+            unsafe {
+                program.pre_exec(|| {
+                    libc::sleep(1);
+                    Ok(())
+                });
+            }
+            program.status()
+        });
+        while !starting.is_finished() {
+            assert!(!super::hark_is_open());
+        }
+        starting.join().unwrap().unwrap();
+    }
 }
