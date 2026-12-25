@@ -107,6 +107,13 @@ describe("heardEntries", () => {
     ])
   })
 
+  it("doesn't take a verse for a guess when its meaning was a sure match", () => {
+    // The detector never gives a sure match less than 0.8.
+    const sure = guess("Hebrews 4:16", 0.8)
+    const entries = heardEntries([sure], { "Hebrews 4:16": 1_800 }, [song(14)], { "sda:14": 1_000 })
+    expect(entries.map((e) => e.key)).toEqual(["v:Hebrews 4:16", "s:sda:14"])
+  })
+
   it("keeps two guesses under the sure one newest first, over what came before it", () => {
     const at = { "Hebrews 4:16": 9_000, "John 15:14": 3_000, "Romans 8:28": 500 }
     expect(order(at, 1_000, "Hebrews 4:16", "John 15:14")).toEqual([
