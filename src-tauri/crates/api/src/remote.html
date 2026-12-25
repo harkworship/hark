@@ -623,7 +623,9 @@ function segs(it){
   if(n>12)return'<div class="seg" aria-hidden="true"><i style="flex:none;width:'+(100*(i+1)/n)+'%;background:#fff"></i><i></i></div>';
   var h='<div class="seg" aria-hidden="true">';for(var k=0;k<n;k++)h+='<i'+(k===i?' class="on"':"")+'></i>';return h+"</div>";
 }
-function slideOf(it){return it&&it.slide_count?"Slide "+((it.slide_index||0)+1)+" of "+it.slide_count:""}
+/* Hark counts a hymn's verses and a passage's pages the same way as slides. */
+function partName(it){return it.kind==="slide"?"Slide":"Part"}
+function slideOf(it){return it&&it.slide_count?partName(it)+" "+((it.slide_index||0)+1)+" of "+it.slide_count:""}
 function btn(cls,act,id,label,dis,icon,cmd,val){
   var b=cmd?isBusy(cmd,val):0;
   return '<button class="btn '+cls+(b?" busy":"")+'" data-a="'+act+'"'+(id!=null?' data-id="'+esc(id)+'"':"")+((dis||!S.ok)?" disabled":"")+(b?' aria-busy="true"':"")+'>'+(icon?ic(icon):"")+esc(label)+'</button>';
@@ -644,7 +646,7 @@ function preacherView(){
     '<section class="card grow"><div class="hd">On screen</div><p class="empty">Nothing on screen.</p></section>';
   b+=heardCard(false);
   b+=nx?'<section class="card next small" aria-label="Up next"><div class="hd">Up next</div><h3>'+esc(nx.title)+'</h3>'+(nx.text?'<p class="tx">'+esc(nx.text)+'</p>':"")+'</section>':
-    live?'<section class="card next small"><div class="hd">Up next</div><p class="empty">'+(live.slide_count?"This is the last slide of this item.":"Nothing more in this item.")+'</p></section>':"";
+    live?'<section class="card next small"><div class="hd">Up next</div><p class="empty">'+(live.slide_count?"This is the last "+partName(live).toLowerCase()+" of this item.":"Nothing more in this item.")+'</p></section>':"";
   var foot=(bl?'<p class="hint">Next and Previous wait until the booth shows the screen again.</p>':"")+
    (s.policy&&s.policy.preacher_blank?'<div style="padding-top:8px">'+blankBtn(bl)+'</div>':"")+
    '<div class="nav">'+btn("out p","prev",null,"Previous",bl,"l","prev")+btn("go n","next",null,"Next",bl,"r","next")+'</div>';

@@ -479,9 +479,25 @@ describe("phone page: commands", () => {
     expect(text()).not.toMatch(/up next|nothing after/i)
   })
 
+  it("counts slides in a presentation, and parts in a hymn or a passage", async () => {
+    const at = { slide_index: 2, slide_count: 4 }
+    await ready({ ...SNAP, live: { ...SNAP.live, kind: "slide", ...at } })
+    expect(text()).toContain("Slide 3 of 4")
+    for (const kind of ["hymn", "song", "verse"]) {
+      streams[0].write(status({ ...SNAP, live: { ...SNAP.live, kind, ...at } }))
+      await flush()
+      expect(text()).toContain("Part 3 of 4")
+      expect(text()).not.toContain("Slide")
+    }
+  })
+
   it("speaks of a last slide only when the item on screen has slides", async () => {
-    await ready({ ...SNAP, next: null, live: { ...SNAP.live, slide_index: 7, slide_count: 8 } })
+    const last = { slide_index: 7, slide_count: 8 }
+    await ready({ ...SNAP, next: null, live: { ...SNAP.live, kind: "slide", ...last } })
     expect(text()).toContain("This is the last slide of this item.")
+    streams[0].write(status({ ...SNAP, next: null, live: { ...SNAP.live, kind: "hymn", ...last } }))
+    await flush()
+    expect(text()).toContain("This is the last part of this item.")
     streams[0].write(status({ ...SNAP, next: null, live: { ...SNAP.live, kind: "countdown" } }))
     await flush()
     expect(text()).toContain("Nothing more in this item.")
