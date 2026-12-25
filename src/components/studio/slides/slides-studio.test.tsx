@@ -2641,6 +2641,22 @@ describe("SlidesStudio", () => {
       expect(onThumb()).toBe(ids[1])
     })
 
+    it("takes the keys along to the slide Undo brings back", async () => {
+      const ids = order()
+      click(get("button", /^Slide 2,/))
+      act(() => get("button", /^Slide 2,/).focus())
+      key(document.activeElement!, "Delete")
+      await frames()
+      expect(onThumb()).toBe(ids[2])
+      key(document.activeElement!, "z", { ctrlKey: true })
+      await frames()
+      expect(ps().activeSlideId).toBe(ids[1])
+      expect(onThumb()).toBe(ids[1])
+      // So Delete takes the slide on the canvas again, not the one after it.
+      key(document.activeElement!, "Delete")
+      expect(order()).toEqual([ids[0], ids[2]])
+    })
+
     it("deletes the slide with the keys on Delete, and goes to the one in its place", async () => {
       const ids = order()
       click(get("button", /^Slide 2,/))

@@ -349,7 +349,15 @@ export function PageStrip() {
 
   const count = slides?.length
   useLayoutEffect(() => {
-    if (scroller.current) bringIn(scroller.current, masterMode ? null : activeSlideId)
+    const list = scroller.current
+    if (!list) return
+    const current = masterMode ? null : activeSlideId
+    bringIn(list, current)
+    // Undo can bring back another slide than the one with the keys, and Delete
+    // must take the one on the canvas.
+    if (current && list.contains(document.activeElement?.closest("[data-strip-button]") ?? null)) {
+      list.querySelector<HTMLElement>(`[data-strip-button="${current}"]`)?.focus()
+    }
   }, [activeSlideId, masterMode, count, size])
 
   if (!slides || !master) return null
