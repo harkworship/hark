@@ -5,6 +5,7 @@ import { scheduleActions, songSlides } from "@/stores/schedule-store"
 import type { HymnalInfo, Song, SongSummary } from "@/types"
 import { useSettingsStore } from "@/stores/settings-store"
 import { primaryOfFamily, visibleHymnals } from "@/lib/hymnal-visibility"
+import { nearestSongs } from "./rows"
 
 const SEARCH_LIMIT = 50
 // "All" mode merges every hymnal, about 900 songs plus imports. Load them all
@@ -83,11 +84,10 @@ async function search(query: string) {
   const hymnal = useSongStore.getState().selectedHymnal
   try {
     const rows = q
-      ? await invoke<SongSummary[]>("search_songs", {
-          query: q,
-          hymnal,
-          limit: SEARCH_LIMIT,
-        })
+      ? nearestSongs(
+          await invoke<SongSummary[]>("search_songs", { query: q, hymnal, limit: SEARCH_LIMIT }),
+          q,
+        )
       : await invoke<SongSummary[]>("list_songs", { hymnal, limit: BROWSE_LIMIT })
     if (ticket === asked) useSongStore.getState().setResults(rows, query)
   } catch (e) {

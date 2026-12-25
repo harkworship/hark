@@ -181,6 +181,29 @@ describe("searching for a song", () => {
     }
   })
 
+  it("puts the song of that name first, then those that start with the words", async () => {
+    const named = (id: number, title: string, number: number | null = id) =>
+      ({ id, number, title }) as SongSummary
+    mockInvoke.mockResolvedValue([
+      named(1, "The Lord Has Blessed Us"),
+      named(2, "Blessed Assurance"),
+      named(3, "Oh, How Blessed"),
+      named(4, "Blessed"),
+    ])
+    await songActions.search(" blessed ")
+    expect(found()).toEqual([4, 2, 1, 3])
+
+    mockInvoke.mockResolvedValue([named(5, "Ten Thousand", 110), named(6, "Any", 10)])
+    await songActions.search("10")
+    expect(found()).toEqual([6, 5])
+  })
+
+  it("keeps a hymnal in its own order while it is only looked through", async () => {
+    mockInvoke.mockResolvedValue([hit(3), hit(1), hit(2)])
+    await songActions.search("")
+    expect(found()).toEqual([3, 1, 2])
+  })
+
   it("empties the field when it browses again", async () => {
     mockInvoke.mockResolvedValue([])
     await songActions.search("grace")

@@ -1,5 +1,5 @@
 import type { ParsedReference } from "@/lib/reference-parser"
-import type { Book, MediaItem, Presentation, SongHit, Verse } from "@/types"
+import type { Book, MediaItem, Presentation, SongHit, SongSummary, Verse } from "@/types"
 import { bookLabel, readReference } from "@/lib/bible-reference"
 import type { Scope } from "./store"
 
@@ -57,8 +57,17 @@ function named<T>(list: T[], name: (t: T) => string, q: string, cap: number): T[
   return nearest(found, (t) => distance(name(t), q)).slice(0, cap)
 }
 
+function songDistance(song: SongSummary, q: string): number {
+  return String(song.number) === q ? 0 : distance(song.title, q)
+}
+
+/** The songs found for the words, with that number or name first, then names that start with them. */
+export function nearestSongs(songs: SongSummary[], q: string): SongSummary[] {
+  return nearest(songs, (s) => songDistance(s, q))
+}
+
 function rowDistance(row: Row, q: string): number {
-  if (row.kind === "song") return String(row.hit.number) === q ? 0 : distance(row.hit.title, q)
+  if (row.kind === "song") return songDistance(row.hit, q)
   if (row.kind === "media") return distance(row.item.name, q)
   return row.kind === "deck" ? distance(row.deck.title, q) : 2
 }
