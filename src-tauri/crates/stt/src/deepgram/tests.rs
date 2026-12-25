@@ -125,6 +125,24 @@ fn held_speech_stays_inside_its_bound() {
 }
 
 #[test]
+fn speech_let_go_at_the_bound_never_hides_speech_still_to_send() {
+    let mut held = Held::new();
+    for _ in 0..HELD_FRAMES {
+        held.push(frame(0.1));
+    }
+    held.restart();
+    held.take_unsent(100);
+    for _ in 0..10 {
+        held.push(frame(0.1));
+    }
+    // The ten oldest had been sent, so ten more are waiting now.
+    assert_eq!((held.sent, held.unsent()), (90, HELD_FRAMES - 90));
+    // 2 s covers the hundred frames that were sent, and none after them.
+    held.finalized(2.0);
+    assert_eq!((held.len(), held.sent), (HELD_FRAMES - 90, 0));
+}
+
+#[test]
 fn a_final_frees_only_the_speech_it_covers() {
     let mut held = Held::new();
     for _ in 0..100 {

@@ -461,6 +461,21 @@ fn a_backlog_the_worker_has_decoded_no_longer_counts() {
 }
 
 #[test]
+fn falling_behind_is_told_once_and_not_for_every_chunk_skipped() {
+    let work = Arc::new(WorkQueue::default());
+    let (events, mut heard) = mpsc::channel(8);
+    let ready = AtomicBool::new(true);
+    let mut queue = DecodeQueue::new(work.clone(), &events, &ready);
+    for start in 0..6 {
+        queue.push(&[0.1], start * 100, false);
+    }
+    assert!(matches!(heard.try_recv(), Ok(TranscriptEvent::Missed(_))));
+    assert!(heard.try_recv().is_err(), "one notice for four chunks skipped");
+    drop(queue);
+    assert_eq!(queued_starts(&work), [400, 500]);
+}
+
+#[test]
 fn a_notice_that_did_not_fit_the_channel_is_sent_again() {
     let work = Arc::new(WorkQueue::default());
     let (events, mut heard) = mpsc::channel(1);

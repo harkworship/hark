@@ -3263,6 +3263,14 @@ fn a_title_held_behind_an_aside_is_released_when_nothing_follows() {
 }
 
 #[test]
+fn a_title_refused_after_an_aside_is_only_a_card() {
+    for said in ["not today", "We won't sing it today", "we won't sing it today"] {
+        let got = cued(&["Let us sing Amazing Grace, um,", said]);
+        assert_eq!(got.last(), Some(&("Amazing Grace".to_string(), false)), "{said}: {got:?}");
+    }
+}
+
+#[test]
 fn a_second_hymn_with_its_own_word_after_an_aside_replaces_the_first() {
     for aside in ["let me check", "hold on a second", "no wait"] {
         let text = format!("hymn 120, {aside}, hymn 121");

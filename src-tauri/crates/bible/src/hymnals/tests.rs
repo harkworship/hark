@@ -357,6 +357,24 @@ fn a_language_put_back_takes_its_place_in_the_book_again() {
 }
 
 #[test]
+fn a_book_in_four_languages_keeps_the_order_asked_for() {
+    let (db, _b, _u) = fixture();
+    let songs = sample_songs();
+    let meta = NewHymnal { family: Some("pcg".into()), ..sample_meta("Presbyterian Hymnal") };
+    for slug in ["pcg-ga", "pcg", "pcg-ewe", "pcg-twi"] {
+        db.create_user_hymnal(slug, &meta, &songs).unwrap();
+    }
+    let asked = ["pcg", "pcg-twi", "pcg-ga", "pcg-ewe"];
+
+    db.order_user_hymnals(&asked).unwrap();
+
+    let listed = db.list_hymnals().unwrap();
+    let slugs: Vec<_> = listed.iter().filter(|h| !h.builtin).map(|h| h.slug.as_str()).collect();
+    assert_eq!(slugs, asked);
+    drop(db);
+}
+
+#[test]
 fn a_book_whose_second_language_fails_leaves_nothing() {
     let (db, _b, _u) = fixture();
     db.create_user_hymnal("pcg-twi", &sample_meta("Already here"), &sample_songs())
