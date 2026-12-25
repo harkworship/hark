@@ -26,6 +26,12 @@ const STEPS: Record<Side, { back: ActionId; on: ActionId; move: (d: number) => v
   screen: { back: "livePrev", on: "liveNext", move: scheduleActions.liveAdvance },
 }
 
+/**
+ * "Romans 8" is short and says which passage is up, so the words beside it are
+ * cut first. A song's long title shares the room with them.
+ */
+const beside = (title: string) => (/ \d+$/.test(title) ? "shrink-[9999]" : "")
+
 /** One half of the bar: its header, then its list or its media bar. */
 export function Half({
   side,
@@ -88,7 +94,10 @@ export function Half({
         </h3>
         <span
           data-slot="slide-place"
-          className="min-w-0 truncate text-sm leading-[1.3] text-text-3 tabular-nums @max-[352px]/half:hidden piece-row:@max-[640px]/half:hidden"
+          className={cn(
+            "min-w-0 truncate text-sm leading-[1.3] text-text-3 tabular-nums @max-[352px]/half:hidden piece-row:@max-[640px]/half:hidden",
+            beside(view.title),
+          )}
         >
           {place}
         </span>
@@ -99,7 +108,10 @@ export function Half({
         {status && (
           <span
             data-slot="slide-status"
-            className="min-w-0 truncate text-sm leading-[1.3] text-text-3 @max-[544px]/half:hidden"
+            className={cn(
+              "min-w-0 truncate text-sm leading-[1.3] text-text-3 @max-[544px]/half:hidden",
+              beside(view.title),
+            )}
           >
             {status}
           </span>
