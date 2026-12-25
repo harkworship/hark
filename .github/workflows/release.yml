@@ -330,7 +330,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           bundle="$PWD/src-tauri/target/release/bundle"
-          xvfb-run --auto-servernum bash scripts/ci-start-installed.sh "$bundle"/appimage/*.AppImage
+          # Opened without this, a new AppImage shows its installer window first.
+          xvfb-run --auto-servernum bash scripts/ci-start-installed.sh "$bundle"/appimage/*.AppImage --open-in-place
           sudo apt-get install -y --no-install-recommends "$bundle"/deb/*.deb
           xvfb-run --auto-servernum bash scripts/ci-start-installed.sh /usr/bin/Hark
 
