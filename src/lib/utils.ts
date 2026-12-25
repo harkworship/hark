@@ -19,6 +19,14 @@ export const REVEAL_IN_ROW =
   "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
 
 /**
+ * For the box around buttons that wait like that: they take no room until they
+ * show, so a long name beside them can be read. A click on the row leaves it as
+ * it is, the keyboard on the row or on a button opens it.
+ */
+export const ROOM_IN_ROW =
+  "flex w-0 shrink-0 items-center gap-0.5 overflow-hidden group-hover:w-auto group-hover:overflow-visible group-focus-visible:w-auto group-focus-visible:overflow-visible focus-within:w-auto focus-within:overflow-visible"
+
+/**
  * Lets a 24 px button be pressed over 36 px of height without looking any
  * bigger, or over 34 px when it has a border. The extra is empty space around
  * it, so use it where the nearest other control is at least 6 px above and

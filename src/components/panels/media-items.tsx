@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { ROOM_OFF_WHY, RoomOffTag } from "@/components/ui/monitor"
 import { CardName } from "@/components/ui/rename-field"
 import { VideoThumb } from "@/components/ui/video-thumb"
-import { cn, REVEAL_IN_ROW } from "@/lib/utils"
+import { cn, REVEAL_IN_ROW, ROOM_IN_ROW } from "@/lib/utils"
 import type { MediaItem } from "@/types"
 import { rowButtonProps, rowProps } from "./library-rows"
 
@@ -233,15 +233,14 @@ export const MediaTile = memo(function MediaTile({
             onDone={acts.endEdit}
             className="flex-1 truncate text-2xs text-white/90"
           />
-          <ActionButtons
-            media={media}
-            acts={acts}
-            tabStop={tabStop}
-            className={cn(
-              "text-white/80 after:-inset-y-1 hover:bg-white/20 hover:text-white",
-              REVEAL_IN_ROW,
-            )}
-          />
+          <div className={cn(ROOM_IN_ROW, "gap-1", REVEAL_IN_ROW)}>
+            <ActionButtons
+              media={media}
+              acts={acts}
+              tabStop={tabStop}
+              className="text-white/80 after:-inset-y-1 hover:bg-white/20 hover:text-white"
+            />
+          </div>
         </div>
       )}
     </div>
@@ -282,7 +281,7 @@ export const MediaRow = memo(function MediaRow({ big, ...props }: ItemProps & { 
         <span className="text-2xs tracking-wider text-text-3 uppercase">{media.kind}</span>
       </div>
       {isLive && <LiveMark roomOff={roomOff} className="size-1.5" />}
-      <div className={cn("flex shrink-0 items-center gap-0.5", REVEAL_IN_ROW)}>
+      <div className={cn(ROOM_IN_ROW, REVEAL_IN_ROW)}>
         <ActionButtons
           media={media}
           acts={acts}

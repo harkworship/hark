@@ -4,7 +4,7 @@ import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { Button } from "@/components/ui/button"
 import { CardName } from "@/components/ui/rename-field"
 import { flattenForDisplay } from "@/lib/flatten-slide"
-import { cn, REVEAL_IN_ROW, SKIP_OUT_OF_VIEW } from "@/lib/utils"
+import { cn, REVEAL_IN_ROW, ROOM_IN_ROW, SKIP_OUT_OF_VIEW } from "@/lib/utils"
 import type { Presentation } from "@/types"
 import { deckActions, REMOVE, type DeckActs } from "./deck-actions"
 import { rowButtonProps, rowProps } from "./library-rows"
@@ -127,7 +127,9 @@ export const DeckCard = memo(function DeckCard({
                 selected ? "text-sel-text" : "text-text",
               ),
             )}
-            <DeckButtons {...props} />
+            <div className={cn(ROOM_IN_ROW, "gap-1")}>
+              <DeckButtons {...props} />
+            </div>
           </div>
           <span className={cn("truncate text-2xs", selected ? "text-sel-muted" : "text-text-3")}>
             {meta(deck)}
@@ -172,7 +174,7 @@ export const DeckRow = memo(function DeckRow({ big, ...props }: DeckProps & { bi
           {meta(deck)}
         </span>
       </div>
-      <div className="flex shrink-0 items-center gap-0.5">
+      <div className={ROOM_IN_ROW}>
         <DeckButtons {...props} />
       </div>
     </div>
