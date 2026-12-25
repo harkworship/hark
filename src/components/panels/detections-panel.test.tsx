@@ -385,7 +385,7 @@ describe("Heard today rows", () => {
     }
     await act(async () => list.dispatchEvent(new Event("scroll")))
     const footer = host.querySelector('[data-part="footer"]')!
-    expect(footer.textContent).toContain("1 earlier · scroll for more")
+    expect(footer.textContent).toBe("1 earlierSee all")
     const seeAll = [...footer.querySelectorAll("button")].find((b) => b.textContent === "See all")!
     act(() => seeAll.click())
     expect(seen).toEqual([second])

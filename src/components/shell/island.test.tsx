@@ -626,6 +626,11 @@ describe("Island", () => {
     expect(text()).toContain("Maybe · 1 of 2")
   })
 
+  it("says a lone unsure one was heard just now", () => {
+    act(() => void island.hear(item("Amazing Grace", 1, { kind: "song", maybe: true })))
+    expect(card()!.textContent).toContain("Maybe · heard just now")
+  })
+
   it("keeps a pager button at its end focusable, so Enter on it can't fall through to Take", () => {
     act(() => {
       island.hear(item("John 3:16", 1))

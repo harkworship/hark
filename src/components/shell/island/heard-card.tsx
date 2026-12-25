@@ -53,8 +53,10 @@ export function HeardCard({ below }: { below: boolean }) {
                 <ChevronRightIcon />
               </Button>
             </>
+          ) : item.maybe ? (
+            "Maybe · heard just now"
           ) : (
-            `${word} just now`
+            "Heard just now"
           )}
         </div>
         <p className="line-clamp-2 font-display text-[28px] leading-tight font-semibold break-words">

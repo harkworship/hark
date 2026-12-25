@@ -485,7 +485,7 @@ export function DetectionsPanel() {
             className="flex h-10 shrink-0 items-center gap-2 pl-3 piece-strip:hidden"
           >
             <span className="min-w-0 flex-1 truncate text-sm leading-[1.4] tracking-[-0.005em] text-text-2">
-              {below} earlier · scroll for more
+              {below} earlier
             </span>
             <Button variant="secondary" onClick={seeMore} title="Scroll to the earlier ones">
               See all
