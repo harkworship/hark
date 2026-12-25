@@ -6,6 +6,7 @@ import { useBroadcastStore, isOnAir, isHeld, feedCarries } from "@/stores/broadc
 import { useScheduleStore } from "@/stores/schedule-store"
 import { useOutputStore, roomShowsRetained } from "@/stores/output-store"
 import { useNdiFeeds } from "@/stores/ndi-store"
+import { useUiStore } from "@/stores/ui-store"
 import { useSummaryDeck, summaryPillFor } from "@/engine/summary-deck"
 
 /** What a schedule item is called on the air pill. */
@@ -175,11 +176,12 @@ function AirPill() {
       ? "Main is off, and the NDI feed carries only verses and song words, so the room sees nothing. Turn Main on in Set up screens."
       : "Main and its NDI feed are off, so the room sees nothing. Turn Main on in Set up screens."
     return (
-      <span
-        role="group"
+      <button
+        type="button"
         aria-label={`Room screen off. ${what ? `${what} is taken. ` : ""}${why}`}
         title={why}
-        className="flex h-9 min-w-0 items-center gap-2 rounded-full border-2 border-warning px-3.5 text-sm font-semibold whitespace-nowrap group-data-[snug]/row:px-2.5"
+        onClick={() => useUiStore.getState().openScreens("main")}
+        className="flex h-9 min-w-0 cursor-pointer items-center gap-2 rounded-full border-2 border-warning px-3.5 text-sm font-semibold whitespace-nowrap outline-none group-data-[snug]/row:px-2.5 focus-visible:shadow-focus"
       >
         <span
           aria-hidden
@@ -188,7 +190,7 @@ function AirPill() {
         <span className="hidden group-data-[brief]/row:inline">Screen off</span>
         <span className="group-data-[brief]/row:hidden">Room screen off</span>
         {what && <AirName name={what} className="font-medium text-text-2" />}
-      </span>
+      </button>
     )
   }
   return (

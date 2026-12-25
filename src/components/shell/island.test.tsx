@@ -474,6 +474,17 @@ describe("Island", () => {
     act(() => useOutputStore.setState({ outputOpen: false }))
   })
 
+  it("opens Set up screens on Main from the mark that says the room screen is off", () => {
+    act(() => useBroadcastStore.setState({ program: verse("John 3:16") }))
+    const mark = [...document.querySelectorAll("button")].find((b) =>
+      b.getAttribute("aria-label")?.startsWith("Room screen off"),
+    )!
+    expect(mark.getAttribute("aria-label")).toContain("Turn Main on in Set up screens")
+    act(() => mark.click())
+    expect(useUiStore.getState().screens).toBe("main")
+    act(() => useUiStore.getState().closeScreens())
+  })
+
   it("says the room still shows its frame after a reload, not off air", async () => {
     // This window reloaded while the room screen stayed up with a verse.
     vi.mocked(invoke).mockImplementation((cmd: string) =>
