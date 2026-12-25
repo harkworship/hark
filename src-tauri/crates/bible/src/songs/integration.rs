@@ -634,7 +634,10 @@ fn search_finds_a_number_typed_the_way_it_is_said() {
     assert_eq!(song[0], "Song 1 for the Children");
     assert_eq!(song[1..], titles("1", None));
     assert_eq!(titles("hymn", None), ["Hymn of Joy"]);
-    // Any other word is a word to look for.
+    let capped = db.search_songs("song 1", None, 1).unwrap();
+    assert_eq!(capped.len(), 1);
+    // Any other word is a word to look for, and so is one after the number.
+    assert_eq!(titles("song 1 la", None), ["Song 1 for the Children"]);
     assert_eq!(titles("grace 2", None), Vec::<String>::new());
     drop(db);
 }
