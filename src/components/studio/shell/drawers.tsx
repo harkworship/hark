@@ -86,7 +86,8 @@ export function Section({
   className?: string
 }) {
   return (
-    <section className={cn("mt-5 first:mt-1", className)}>
+    // Room above the first one for its button's press area, which the scroller would cut.
+    <section className={cn("mt-5 first:mt-1.5", className)}>
       <div className="mb-2.5 flex items-center justify-between">
         <h3 className="text-[14px] font-semibold text-text">{title}</h3>
         {action}

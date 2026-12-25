@@ -22,7 +22,8 @@ export const REVEAL_IN_ROW =
  * Lets a 24 px button be pressed over 36 px of height without looking any
  * bigger, or over 34 px when it has a border. The extra is empty space around
  * it, so use it where the nearest other control is at least 6 px above and
- * below and 2 px to each side.
+ * below and 2 px to each side. The small sizes of Button have such an area of
+ * their own. On `icon-xs` this keeps it off the buttons on either side.
  */
 export const TALL_HIT = "relative after:absolute after:-inset-x-0.5 after:-inset-y-1.5"
 

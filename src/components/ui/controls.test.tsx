@@ -16,6 +16,12 @@ declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
 }
 
+const source = import.meta.glob<string>("/src/components/**/!(*.test).tsx", {
+  query: "?raw",
+  import: "default",
+  eager: true,
+})
+
 let root: Root | null = null
 let host: HTMLElement | null = null
 
@@ -117,6 +123,40 @@ describe("Button", () => {
     const cls = el.querySelector("button")!.className
     expect(cls).toContain("border-control-line")
     expect(cls).not.toContain("border-ghost")
+  })
+
+  it.each([
+    ["xs", 24, "after:-inset-y-[7px]"],
+    ["icon-xs", 24, "after:-inset-[7px]"],
+    ["sm", 32, "after:-inset-y-[3px]"],
+    ["icon-sm", 32, "after:-inset-[3px]"],
+  ] as const)("presses the %s size over 36 px of height", (size, drawn, area) => {
+    const el = render(<Button size={size}>Add</Button>)
+    const cls = el.querySelector("button")!.className.split(" ")
+    expect(cls).toEqual(expect.arrayContaining(["relative", "after:absolute", area]))
+    // The area starts inside the 1 px border on each side.
+    const px = Number(area.match(/(\d+)px/)![1])
+    expect(drawn - 2 + 2 * px).toBe(36)
+    expect(cls).toContain(`${size.startsWith("icon") ? "size" : "h"}-${drawn / 4}`)
+  })
+
+  it("is never cut back to its drawn size where a small one is used", () => {
+    const cut = Object.entries(source).flatMap(([path, text]) =>
+      text
+        .split(/<Button\b/)
+        .slice(1)
+        .map((after) => after.split("</Button>")[0]!)
+        .filter((button) => /size="(icon-)?xs"/.test(button))
+        // Clipping is fine on one that takes no room, as long as it stops once the button shows.
+        .filter(
+          (button) =>
+            /[\s"](static|after:(hidden|static))[\s"]/.test(button) ||
+            (/[\s"]overflow-(hidden|clip)[\s"]/.test(button) &&
+              !/group-hover:overflow-visible.*focus-visible:overflow-visible/.test(button)),
+        )
+        .map((button) => `${path}: ${button.trim()}`),
+    )
+    expect(cut).toEqual([])
   })
 })
 

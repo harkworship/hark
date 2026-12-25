@@ -254,12 +254,13 @@ const ScheduleRow = memo(function ScheduleRow({
             </Badge>
           )
         )}
-        {/* Takes no room until the pointer is in the row or Tab gets to it. */}
+        {/* Takes no room until the pointer is in the row or Tab gets to it. Only
+            then does the space around it press it too. */}
         <Button
           variant="ghost"
           size="icon-xs"
           className={cn(
-            "w-0 shrink-0 overflow-hidden group-hover:ml-1 group-hover:w-6 focus-visible:ml-1 focus-visible:w-6",
+            "w-0 shrink-0 overflow-hidden group-hover:ml-1 group-hover:w-6 group-hover:overflow-visible focus-visible:ml-1 focus-visible:w-6 focus-visible:overflow-visible",
             REVEAL_IN_ROW,
             isActive && "text-sel-text hover:bg-sel-text/10 active:bg-sel-text/15",
           )}
