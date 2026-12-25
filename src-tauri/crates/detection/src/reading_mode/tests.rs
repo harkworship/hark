@@ -1592,6 +1592,70 @@ fn reading_john_3() -> ReadingMode {
     rm
 }
 
+/// The chapter and verse `said` moves a reading of John 3 to.
+fn john_3_moved_to(said: &str) -> Option<(i32, Option<i32>)> {
+    let mut rm = reading_john_3();
+    rm.check_chapter_command(said).map(|change| (change.new_chapter, change.start_verse))
+}
+
+#[test]
+fn a_chapter_of_another_book_never_moves_the_reading() {
+    for said in [
+        "Kings chapter 18 verse 21.",
+        "Corinthians, chapter 13, verse 4.",
+        "The letter to the Corinthians, chapter 13 verse 4.",
+        "In the book of Samuel, chapter 7, verse 14.",
+        "Peter chapter 5 verse 7.",
+        "The third book of Kings chapter 2 verse 3.",
+        "Chapter 18 of Kings, verse 21.",
+        "Chapter thirteen of the first letter to the Corinthians, verse 4.",
+        "Romans chapter 8 verse 28.",
+        "First Corinthians 13.",
+        "Paul says it in Romans 8.",
+    ] {
+        let mut rm = reading_john_3();
+        assert_eq!(rm.check_chapter_command(said), None, "{said}");
+        assert_eq!(rm.check_transcript(said), None, "{said}");
+        assert_eq!(rm.check_transcript("Verse 5."), None, "{said} then verse 5");
+    }
+}
+
+#[test]
+fn a_chapter_beside_no_other_book_is_the_open_ones() {
+    for said in [
+        "Chapter 5 verse 24.",
+        "In this book, chapter 5 verse 24.",
+        "John chapter 5 verse 24.",
+        "In his book chapter 5 verse 24.",
+        "Kings and priests. Chapter 5 verse 24.",
+        "One of the kings, chapter 5 verse 24.",
+        "We read Kings last week. Chapter 5 verse 24.",
+    ] {
+        assert_eq!(john_3_moved_to(said), Some((5, Some(24))), "{said}");
+    }
+    let verses = (1..=36).map(|verse| (verse, format!("Words of verse {verse}."))).collect();
+    let mut rm = ReadingMode::new();
+    assert!(rm.start(1, 46, "1 Corinthians", 3, 1, verses));
+    let change = rm.check_chapter_command("Corinthians chapter 5 verse 24.");
+    assert_eq!(change.map(|change| change.new_chapter), Some(5));
+}
+
+#[test]
+fn a_waiting_chapter_gives_way_to_another_book() {
+    for said in ["Romans 8.", "Romans, chapter 8.", "First Kings 18.", "Corinthians 13."] {
+        let mut rm = reading_john_3();
+        assert_eq!(rm.check_chapter_command("Next chapter."), None);
+        assert_eq!(rm.check_chapter_command(said), None, "{said}");
+        assert_eq!(rm.chapter_to_come(), None, "{said}");
+    }
+    for said in ["Romans says the same.", "Romans 8 says the same."] {
+        let mut rm = reading_john_3();
+        assert_eq!(rm.check_chapter_command("Next chapter."), None);
+        let change = rm.check_chapter_command(said);
+        assert_eq!(change.map(|change| change.new_chapter), Some(4), "{said}");
+    }
+}
+
 #[test]
 fn a_verse_named_after_a_verse_with_no_number_is_followed() {
     for (said, verse) in [

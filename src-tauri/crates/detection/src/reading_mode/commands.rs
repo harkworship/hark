@@ -1,6 +1,7 @@
 //! What the preacher says to move the reading: "verse five", "next chapter", "let's go to
 //! chapter 4".
 
+use super::other_book::names_another_book;
 use super::said_verse::named_verse;
 use super::{BareNumberContext, ChapterChange, ReadingAdvance, ReadingMode, STALE_FRAGMENTS};
 use crate::direct::parser::number_prefix;
@@ -18,6 +19,10 @@ impl ReadingMode {
     /// A chapter without a verse waits for the next fragment, which often
     /// names the verse, so verse 1 doesn't flash up first. Empty text leaves
     /// it waiting.
+    ///
+    /// A chapter of another book leaves this one: "Corinthians chapter 13" is
+    /// no chapter of John, no waiting chapter opens on it, and "verse 4" after
+    /// it is not this chapter's.
     pub fn check_chapter_command(&mut self, text: &str) -> Option<ChapterChange> {
         let lower = text.to_lowercase();
         let trimmed = lower.trim();
@@ -26,7 +31,13 @@ impl ReadingMode {
         }
 
         let held = self.pending_chapter.take();
-        match self.parse_chapter_command(trimmed, held) {
+        let called = self.parse_chapter_command(trimmed, held);
+        if names_another_book(text, self.book_number) {
+            log::info!("[READING] Left for a chapter of another book");
+            self.miss(true);
+            return None;
+        }
+        match called {
             Some(change) if change.start_verse.is_none() => {
                 self.pending_chapter = Some(change.new_chapter);
                 None

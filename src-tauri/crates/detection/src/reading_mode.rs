@@ -1,4 +1,5 @@
 mod commands;
+mod other_book;
 mod said_verse;
 mod song_calls;
 mod stems;
