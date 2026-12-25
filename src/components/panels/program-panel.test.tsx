@@ -394,6 +394,22 @@ describe("On screen piece", () => {
     expect(fills()).toEqual(["bg-control"])
   })
 
+  it("takes On air off the words on a small monitor, and keeps Room screen off there", async () => {
+    // jsdom has no layout, so this checks the classes. The ring still says it is on air.
+    useOutputStore.setState({ outputOpen: true })
+    scheduleActions.cueVerse(VERSE, "John 3:16")
+    scheduleActions.commitLive()
+    await act(async () => root.render(<ProgramPanel />))
+    const tag = () => document.querySelector('[data-slot="monitor"] [data-slot="monitor-tag"]')!
+    expect(tag().textContent).toBe("On air")
+    expect(tag().classList).toContain("@max-[280px]/room:sr-only")
+
+    // Something is wrong, so this one stays.
+    await act(async () => useOutputStore.setState({ outputOpen: false }))
+    expect(tag().textContent).toBe("Room screen off")
+    expect(tag().className).not.toContain("sr-only")
+  })
+
   it("keeps a slide that wipes or pushes in under the tag and the ring", async () => {
     // Those transitions lift their layer. jsdom draws nothing, so this checks
     // that the picture keeps its layers to itself.

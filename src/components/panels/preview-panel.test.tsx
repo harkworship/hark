@@ -163,6 +163,15 @@ describe("Preview piece", () => {
     expect(video.currentTime).toBe(12)
   })
 
+  it("takes Next off the words on a small monitor", async () => {
+    // jsdom has no layout, so this checks the class.
+    scheduleActions.cueVerse(verse(16), "John 3:16")
+    await act(async () => root.render(<PreviewPanel />))
+    const tag = document.querySelector('[data-slot="monitor-tag"]')!
+    expect(tag.textContent).toBe("Next")
+    expect(tag.classList).toContain("@max-[280px]/room:sr-only")
+  })
+
   it("shows no tag while Preview is empty", async () => {
     await act(async () => root.render(<PreviewPanel />))
     expect(document.querySelector('[data-slot="monitor-tag"]')).toBeNull()

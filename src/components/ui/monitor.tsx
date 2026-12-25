@@ -97,9 +97,19 @@ export function Monitor({
   )
 }
 
+/**
+ * On a small monitor, as in a window 1024 wide, the tag would cover the first
+ * words of the slide. The ring and the piece's title say the same there.
+ */
+const OFF_THE_WORDS = "@max-[280px]/room:sr-only"
+
 /** The "Next" tag on Preview (Tag Dark). */
 export function NextTag() {
-  return <Badge data-slot="monitor-tag">Next</Badge>
+  return (
+    <Badge data-slot="monitor-tag" className={OFF_THE_WORDS}>
+      Next
+    </Badge>
+  )
 }
 
 /** Why a mark for something on screen is amber and not red. */
@@ -121,7 +131,7 @@ export function RoomOffTag({ brief, className }: { brief?: boolean; className?: 
 /** The "On air" tag on On screen (Tag Live). */
 export function OnAirTag() {
   return (
-    <Badge data-slot="monitor-tag" variant="live">
+    <Badge data-slot="monitor-tag" variant="live" className={OFF_THE_WORDS}>
       On air
     </Badge>
   )
