@@ -12,24 +12,24 @@ export type Mode = "light" | "booth"
 const KEY = "hark.mode"
 const listeners = new Set<() => void>()
 
-function read(): Mode | null {
+function read(): Mode {
   try {
-    const kept = localStorage.getItem(KEY)
-    return kept === "booth" || kept === "light" ? kept : null
+    return localStorage.getItem(KEY) === "booth" ? "booth" : "light"
   } catch {
-    return null
+    return "light"
   }
 }
 
-const kept = read()
-let mode: Mode = kept ?? "light"
-/** Whether the mode is the operator's own, not just the one Hark starts in. */
-let picked = kept !== null
+let mode: Mode = read()
+/** Whether the operator has picked a mode since Hark started. */
+let picked = false
 
 function paint() {
   document.documentElement.dataset.mode = mode
-  // Rust can't read this page's storage, so it keeps a copy to colour the
-  // window before it first paints on the next start. It writes only on change.
+}
+
+/** Rust colours the window from its copy before the page first paints. */
+function leaveCopy() {
   invoke("remember_window_mode", { booth: mode === "booth" }).catch((e: unknown) => {
     console.warn("[mode] the window colour for the next start was not saved", e)
   })
@@ -37,15 +37,14 @@ function paint() {
 
 /** Call once at startup, in case the boot script could not run. */
 export function applyMode() {
-  if (picked) {
-    paint()
-    return
-  }
-  // A power cut can lose what the page kept a moment ago, but not Rust's copy.
-  document.documentElement.dataset.mode = mode
-  invoke<boolean>("was_booth").then(
+  paint()
+  // A power cut can lose what the page kept a moment ago, or leave an older
+  // mode there. Rust writes its copy at once, so that one has the last word.
+  invoke<boolean | null>("was_booth").then(
     (booth) => {
-      if (booth && !picked) setMode("booth")
+      if (picked) return
+      if (booth === null) leaveCopy()
+      else setMode(booth ? "booth" : "light")
     },
     (e: unknown) => console.warn("[mode] the mode Hark was left in could not be read", e),
   )
@@ -65,6 +64,7 @@ export function setMode(next: Mode) {
     // Storage can be unavailable; the mode still applies for this session.
   }
   paint()
+  leaveCopy()
   for (const fn of listeners) fn()
 }
 
