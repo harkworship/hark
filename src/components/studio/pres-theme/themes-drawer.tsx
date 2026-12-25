@@ -94,7 +94,9 @@ function Tile({
             </span>
           )}
         </span>
-        <span className="mt-0.5 block truncate pr-14 text-compact leading-7 text-text-2">{theme.name}</span>
+        <span className="mt-0.5 block truncate pr-14 text-compact leading-7 text-text-2">
+          {theme.name}
+        </span>
       </button>
       <div className="absolute right-0 bottom-0 flex gap-0.5">
         <button
