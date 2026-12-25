@@ -419,7 +419,8 @@ const DOT: Record<"live" | "on" | "off" | "warn", string> = {
 
 /**
  * The dot beside a status: red is on air, white is on, grey is off, amber is
- * wrong. On a selected card, which is white, "on" takes the card's text colour.
+ * wrong. On a selected card, which is white, "on" takes the card's text colour,
+ * and a dark ring keeps the others, amber most of all, plain to see.
  */
 export function StatusDot({
   dot,
@@ -433,6 +434,7 @@ export function StatusDot({
       aria-hidden
       className={cn(
         "size-2 shrink-0 rounded-full",
+        selected && "ring-1 ring-sel-text",
         selected && dot === "on" ? "bg-sel-text" : DOT[dot],
       )}
     />
