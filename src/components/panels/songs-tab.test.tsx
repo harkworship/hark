@@ -338,6 +338,51 @@ describe("songs tab", () => {
     }
   })
 
+  it("says which hymnal it looked in, and looks in all of them when asked", async () => {
+    const info = { language: "en", family: null, builtin: true, songCount: 2, sortOrder: 0 }
+    useSongStore.setState({
+      selectedSong: null,
+      selectedHymnal: "folder",
+      hymnals: [
+        { ...info, slug: "sda", name: "SDA Hymnal" },
+        { ...info, slug: "folder", name: "Hymn Folder" },
+      ],
+    })
+    await act(async () => root.render(<SongsTab />))
+    await act(() => songActions.search("amazing grace"))
+    const empty = document.querySelector('[data-slot="empty-state"]')!
+    expect(empty.textContent).toContain(
+      "This looked in Hymn Folder only. Check the spelling, or look in All.",
+    )
+    const buttons = [...empty.querySelectorAll("button")]
+    expect(buttons.map((b) => [b.textContent, b.dataset.variant])).toEqual([
+      ["Look in All", "default"],
+      ["Clear search", "secondary"],
+    ])
+
+    found.rows = [
+      { id: 8, number: 8, title: "Found Hymn", collection: "SDA Hymnal", hymnalSlug: "sda" },
+    ]
+    try {
+      await act(async () => buttons[0].click())
+      expect(useSongStore.getState().selectedHymnal).toBeNull()
+      expect(document.body.textContent).toContain("Found Hymn")
+      expect(document.querySelector("input")!.value).toBe("amazing grace")
+      expect(document.activeElement).toBe(document.querySelector("input"))
+    } finally {
+      found.rows = []
+    }
+  })
+
+  it("offers no wider look when the hymnal picked is the only one on", async () => {
+    await act(() => songActions.loadHymnals())
+    useSongStore.setState({ selectedSong: null, selectedHymnal: "sda" })
+    await act(async () => root.render(<SongsTab />))
+    await act(() => songActions.search("amazing grace"))
+    expect(document.body.textContent).toContain("Check the spelling or try another search.")
+    expect(document.body.textContent).not.toContain("Look in All")
+  })
+
   it("empties the field when something else asks for the whole list", async () => {
     vi.useFakeTimers()
     try {

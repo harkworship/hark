@@ -69,6 +69,11 @@ export function SongsTab() {
               if (searchField.current) keepFocus(searchField.current)
               void songActions.search("")
             }}
+            onLookInAll={() => {
+              if (searchField.current) keepFocus(searchField.current)
+              useSongStore.getState().setSelectedHymnal(null)
+              void songActions.refresh()
+            }}
             onImport={() => setManageOpen(true)}
             onRetry={() => {
               // This button goes too, once the songs are back.
@@ -407,10 +412,12 @@ function addToSchedule(song: Song, again: boolean) {
 /** What the search found, or why there is nothing to show. */
 function SongList({
   onClear,
+  onLookInAll,
   onImport,
   onRetry,
 }: {
   onClear: () => void
+  onLookInAll: () => void
   onImport: () => void
   onRetry: () => void
 }) {
@@ -438,7 +445,12 @@ function SongList({
   }
   if (results.length === 0) {
     return browsed ? (
-      <NoSongs words={answered.trim()} onClear={onClear} onImport={onImport} />
+      <NoSongs
+        words={answered.trim()}
+        onClear={onClear}
+        onLookInAll={onLookInAll}
+        onImport={onImport}
+      />
     ) : null
   }
   // With all hymnals selected, show which hymnal each result is from.
@@ -465,20 +477,37 @@ const SongRows = memo(function SongRows({
 function NoSongs({
   words,
   onClear,
+  onLookInAll,
   onImport,
 }: {
   words: string
   onClear: () => void
+  onLookInAll: () => void
   onImport: () => void
 }) {
+  const hymnals = useSongStore((s) => s.hymnals)
+  const hymnalsOff = useSettingsStore((s) => s.hymnalsOff)
+  const selectedHymnal = useSongStore((s) => s.selectedHymnal)
+  const choices = visibleHymnals(hymnals, hymnalsOff)
+  // The one hymnal it looked in, while there are others to look in.
+  const only = choices.length > 1 && choices.find((h) => h.slug === selectedHymnal)
   return words ? (
     <EmptyState
       object="found"
       title={`Nothing found for “${words}”`}
-      detail="Check the spelling or try another search."
+      detail={
+        only
+          ? `This looked in ${only.name} only. Check the spelling, or look in All.`
+          : "Check the spelling or try another search."
+      }
       className="h-full"
     >
-      <Button onClick={onClear}>Clear search</Button>
+      <div className="flex flex-wrap justify-center gap-2">
+        {only && <Button onClick={onLookInAll}>Look in All</Button>}
+        <Button variant={only ? "secondary" : "default"} onClick={onClear}>
+          Clear search
+        </Button>
+      </div>
     </EmptyState>
   ) : (
     // Songs come from hymnals. Hark has no way to write a song by hand yet.
