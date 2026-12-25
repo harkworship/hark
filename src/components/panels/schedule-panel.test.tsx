@@ -522,6 +522,14 @@ describe("drops on the schedule panel with the file drop guard on", () => {
     expect(useScheduleStore.getState().items).toMatchObject([{ presentationId: "harvest" }])
   })
 
+  it("keeps a scroll bar drawn over the list off each row's ×", async () => {
+    useScheduleStore.setState({ items: [item] })
+    await act(async () => root.render(<SchedulePanel />))
+    const list = document.querySelector("[data-row]")!.closest(".overflow-y-auto")!
+    // jsdom draws nothing, so this checks the classes: room beside the rows, taken from the card's edge.
+    expect([...list.classList]).toEqual(expect.arrayContaining(["pr-3", "-mr-3"]))
+  })
+
   it("puts a row last when it is let go under them all, and leaves it in the gap beside it", async () => {
     const rows = ["a", "b", "c"].map((id) => ({ ...item, id }))
     useScheduleStore.setState({ items: rows })

@@ -367,6 +367,8 @@ describe("Heard today rows", () => {
     expect(card.classList).toContain("focus-visible:shadow-focus")
     const list = card.closest(".overflow-y-auto")!
     expect([...list.classList]).toEqual(expect.arrayContaining(["p-1", "-m-1", "scroll-px-1"]))
+    // And on the right for a scroll bar drawn over the list, clear of Show.
+    expect([...list.classList]).toEqual(expect.arrayContaining(["pr-3", "-mr-3"]))
   })
 
   it("says how many rows are below the list and scrolls to them with See all", async () => {

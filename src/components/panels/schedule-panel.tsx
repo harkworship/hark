@@ -361,8 +361,9 @@ export function SchedulePanel() {
       {/* A tiny band still has room under the header for a row or Add item. */}
       <div
         ref={followSchedule}
-        // The margin and padding leave room for the ring around a focused row.
-        className="-m-1 min-h-0 flex-1 fade-edges overflow-y-auto p-1 piece-band:piece-tiny:block!"
+        // The margin and padding leave room for the ring around a focused row, and
+        // on the right for the scroll bar, which would cover the row's ×.
+        className="-m-1 -mr-3 min-h-0 flex-1 fade-edges overflow-y-auto p-1 pr-3 piece-band:piece-tiny:block!"
         {...drop.handlers}
       >
         {items.length === 0 ? (
