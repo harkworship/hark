@@ -122,9 +122,36 @@ fn said_on(rest: &[Token<'_>]) -> Option<usize> {
         && !another
         && !counted
         && !between.iter().any(other)
+        && !by_heart(between)
         && !(0..end).any(|word| song_word(rest, word))
         && !points_back(&spoken(between), &spoken(&said[1..]), true))
     .then_some(at)
+}
+
+/// "Mark 5. His sister knows verse 3", "John, 9, has verse 1": a child's age, and the verse
+/// somebody has by heart.
+fn by_heart(between: &[Token<'_>]) -> bool {
+    const THEY: &[&str] = &["he", "she", "his", "her", "they", "their"];
+    const LEARNED: &[&str] = &[
+        "know",
+        "knows",
+        "say",
+        "said",
+        "recite",
+        "recited",
+        "learned",
+        "learnt",
+        "memorised",
+        "memorized",
+    ];
+    match between {
+        [age, has] if pause(age) => has.is_any(&["has", "had"]),
+        [first, .., verb] => {
+            verb.is_any(LEARNED)
+                && (first.is_word("will") || between.iter().any(|word| word.is_any(THEY)))
+        }
+        _ => false,
+    }
 }
 
 /// "Psalm 23, verse two of the song": the verse is the song's. "Song" may have been cut off here,

@@ -4996,6 +4996,12 @@ fn a_verse_called_after_a_few_words_goes_with_its_chapter() {
             "John 3:16",
         ),
         ("Romans 8 says in verse 28 that all things work.", "Romans 8:28"),
+        ("Turn to John 3. Who knows verse 16?", "John 3:16"),
+        ("John 3. Everybody knows verse 16.", "John 3:16"),
+        ("Turn to John 3. Who has verse 16?", "John 3:16"),
+        ("Psalm 23. Let us say verse 1 together.", "Psalms 23:1"),
+        ("John 4. He knows all about her, verse 29.", "John 4:29"),
+        ("Romans 8. He says in verse 28 that all things work.", "Romans 8:28"),
         (
             "Turn to Matthew 6, do not worry about tomorrow, verse 34.",
             "Matthew 6:34",
@@ -5017,6 +5023,18 @@ fn a_verse_called_after_a_few_words_goes_with_its_chapter() {
         "John 3 men read verse 16.",
     ] {
         assert!(best(&[said]) < 0.8, "{said}");
+    }
+    // A child and their age, with a verse somebody has by heart.
+    for said in [
+        "Mark 5. His sister knows verse 3.",
+        "Mary, 6, and John, 9. They know verse 1 by heart.",
+        "Mark 5. He has memorised verse 3.",
+        "Mark 5. Her brother recited verse 3 to us.",
+        "Joel, 2. He can already say verse 1.",
+        "John, 9, has verse 1 and Mark, 8, has verse 2.",
+        "Mark 8 will say verse 2.",
+    ] {
+        assert!(refs(&[said]).concat().is_empty(), "{said}");
     }
 }
 
