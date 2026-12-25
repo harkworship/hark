@@ -100,8 +100,6 @@ const TEXT: [string, string][] = [
   ["color-on-action", "color-action-hover"],
   ["color-on-action", "color-action-pressed"],
   ["color-on-live", "color-live"],
-  ["color-on-live", "color-live-hover"],
-  ["color-on-live", "color-live-pressed"],
   ["color-live", "mono-surface-card"],
   ["color-hear", "mono-surface-card"],
   ["color-warning", "mono-surface-card"],

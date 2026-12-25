@@ -440,8 +440,6 @@
   --color-sel-muted: var(--mono-selection-text-muted);
   --color-scroll-thumb: var(--mono-scroll-thumb);
   --color-live: #ff3b30;
-  --color-live-hover: #ff6259;
-  --color-live-pressed: #e8392f;
   /* Ink, not white: white on live red is only 3.5:1. */
   --color-on-live: #0b0b0b;
   --color-action: #38d6ff;
