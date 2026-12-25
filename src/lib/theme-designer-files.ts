@@ -8,8 +8,12 @@ import type { ImportedMediaFile } from "@/types"
 
 const VIDEO_EXTS = ["mp4", "webm", "mov", "mkv", "m4v"]
 
-/** Run a pick, and say what went wrong instead of leaving the button silent. */
+/**
+ * Run a pick, and say what went wrong instead of leaving the button silent.
+ * Trying again takes the last pick's notice away.
+ */
 async function orSay(what: string, pick: () => Promise<string | null>): Promise<string | null> {
+  notify.clear("background-pick")
   try {
     return await pick()
   } catch (err) {

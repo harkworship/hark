@@ -75,6 +75,19 @@ describe("importing media", () => {
     expect(error()!.detail).toContain("No space left on device")
   })
 
+  it("takes an old notice away once another import starts", async () => {
+    unreadable.add("b.png")
+    await act(() => media.importPaths(["/usb/b.png"]))
+    expect(error()).not.toBeNull()
+    await act(() => media.importPaths(["/usb/a.png"]))
+    expect(error()).toBeNull()
+
+    await act(() => media.importDroppedFiles([new File(["x"], "notes.txt")]))
+    expect(error()).toMatchObject({ title: "Hark can't use notes.txt" })
+    await act(() => media.importPaths(["/usb/c.png"]))
+    expect(error()).toBeNull()
+  })
+
   it("counts them when there are many", async () => {
     for (const n of ["a.png", "b.png", "c.png"]) unreadable.add(n)
     await act(() => media.importPaths(["/usb/a.png", "/usb/b.png", "/usb/c.png"]))

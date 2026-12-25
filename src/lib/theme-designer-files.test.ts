@@ -72,6 +72,15 @@ describe("picking a background from disk", () => {
     })
   })
 
+  it("takes the last pick's notice away once another file is picked", async () => {
+    damaged = true
+    await pickThemeBackgroundImage()
+    expect(error()).not.toBeNull()
+    damaged = false
+    expect(await pickThemeBackgroundImage()).not.toBeNull()
+    expect(error()).toBeNull()
+  })
+
   it("says a video couldn't be copied", async () => {
     invoke.mockRejectedValue("No space left on device")
     expect(await pickThemeBackgroundVideo()).toBeNull()

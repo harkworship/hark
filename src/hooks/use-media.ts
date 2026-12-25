@@ -63,6 +63,12 @@ function slowImport() {
   }
 }
 
+/** What the last import couldn't take is old news once another one starts. */
+function forgetLast() {
+  notify.clear("media-kind")
+  notify.clear("media-import")
+}
+
 /** Name the dropped files the library can't use, and say which kinds it can. */
 function refuse(files: File[]) {
   const one = files.length === 1
@@ -113,6 +119,7 @@ export function useMedia() {
   /** Copy the given file paths into the library (ignores non-media files). */
   const importPaths = useCallback(async (paths: string[]) => {
     const media = paths.filter(isMediaPath)
+    if (media.length > 0) forgetLast()
     await addEach(
       media,
       (path) => path.split(/[\\/]/).pop() ?? path,
@@ -135,6 +142,7 @@ export function useMedia() {
   const importDroppedFiles = useCallback(async (files: File[]) => {
     const media = files.filter((f) => isMediaPath(f.name))
     const other = files.filter((f) => !isMediaPath(f.name))
+    forgetLast()
     if (other.length > 0) refuse(other)
     if (media.length === 0) return
 

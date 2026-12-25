@@ -9,7 +9,7 @@ import type { MediaItem } from "@/types"
 import { Helper } from "../../shell"
 import { focusCanvas } from "../actions"
 import { ps } from "../toolbars/panels-behind"
-import { readPhoto, sayUnreadable } from "./read-photo"
+import { forgetUnreadable, readPhoto, sayUnreadable } from "./read-photo"
 
 async function addMedia(m: MediaItem) {
   if (m.kind === "video") {
@@ -40,13 +40,18 @@ export function MediaGrid({
 }) {
   // A video's still shows whether its file can be read, so a press needs no second look.
   const unreadable = useRef(new Set<string>())
+  const pick = (m: MediaItem) => {
+    if (unreadable.current.has(m.id)) return sayUnreadable(m)
+    forgetUnreadable()
+    onPick(m)
+  }
   return (
     <div className="grid grid-cols-2 gap-2">
       {items.map((m) => (
         <button
           key={m.id}
           type="button"
-          onClick={() => (unreadable.current.has(m.id) ? sayUnreadable(m) : onPick(m))}
+          onClick={() => pick(m)}
           aria-label={label(m)}
           className={cn(
             "relative aspect-video overflow-hidden rounded-sm bg-ink outline-none focus-visible:shadow-focus",

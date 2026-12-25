@@ -4749,6 +4749,21 @@ describe("SlidesStudio", () => {
     // Photos load their size before they are added. Each load waits here
     // until the test finishes it.
     const loads: (() => void)[] = []
+    /** Photos in the library, named as given. */
+    const photos = (...names: string[]) =>
+      names.map(
+        (name) =>
+          ({
+            id: name,
+            kind: "image",
+            src: `${name.toLowerCase()}.png`,
+            path: `/media/${name.toLowerCase()}.png`,
+            name,
+            fit: "cover",
+            loop: false,
+            mute: false,
+          }) as never,
+      )
     /** The photo's file is damaged, so its loads fail. */
     let damaged = false
     const RealImage = globalThis.Image
@@ -4764,20 +4779,7 @@ describe("SlidesStudio", () => {
           loads.push(() => (damaged ? this.onerror : this.onload)?.())
         }
       } as unknown as typeof Image
-      useMediaStore.setState({
-        items: [
-          {
-            id: "m1",
-            kind: "image",
-            src: "photo.png",
-            path: "/media/photo.png",
-            name: "Photo",
-            fit: "cover",
-            loop: false,
-            mute: false,
-          } as never,
-        ],
-      })
+      useMediaStore.setState({ items: photos("Photo", "Other") })
       act(() => studioUi.openTab("uploads"))
     })
     afterEach(() => {
@@ -4828,6 +4830,17 @@ describe("SlidesStudio", () => {
       })
     })
 
+    it("takes the last photo's notice away once another goes in", async () => {
+      damaged = true
+      click(get("button", "Add Photo to the slide"))
+      await act(async () => loads.splice(0).forEach((done) => done()))
+      expect(island.get().errors).toHaveLength(1)
+      damaged = false
+      click(get("button", "Add Other to the slide"))
+      await act(async () => loads.splice(0).forEach((done) => done()))
+      expect(island.get().errors).toEqual([])
+    })
+
     describe("as the background", () => {
       const background = (id: string) => ps().draft!.slides.find((x) => x.id === id)!.background
       beforeEach(() => act(() => studioUi.openTab("background")))
@@ -4842,6 +4855,37 @@ describe("SlidesStudio", () => {
         expect(background(first)).toMatchObject({ type: "image", image: { src: "photo.png" } })
         expect(background(second)).toBe(plain)
         expect(ps().past).toHaveLength(1)
+      })
+
+      it.each([
+        ["in the order they were picked", [0, 1]],
+        ["the other way round", [1, 0]],
+      ])("keeps the last of two quick picks when they load %s", async (_how, turns) => {
+        const [first] = order()
+        click(get("button", "Use Photo as the background"))
+        click(get("button", "Use Other as the background"))
+        for (const at of turns) await act(async () => loads[at]!())
+        expect(background(first)).toMatchObject({ type: "image", image: { src: "other.png" } })
+      })
+
+      it("keeps the first of two quick picks when the second can't be read", async () => {
+        const [first] = order()
+        click(get("button", "Use Photo as the background"))
+        click(get("button", "Use Other as the background"))
+        await act(async () => loads[0]!())
+        damaged = true
+        await act(async () => loads[1]!())
+        expect(background(first)).toMatchObject({ type: "image", image: { src: "photo.png" } })
+      })
+
+      it("gives way to a colour picked after an older photo came up", async () => {
+        const [first] = order()
+        click(get("button", "Use Photo as the background"))
+        click(get("button", "Use Other as the background"))
+        await act(async () => loads[0]!())
+        click(get("button", "Gradient 1"))
+        await act(async () => loads[1]!())
+        expect(background(first).type).toBe("gradient")
       })
 
       it("gives way to a colour picked while it loaded", async () => {
