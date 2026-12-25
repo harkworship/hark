@@ -1583,3 +1583,24 @@ fn a_verse_past_a_hundred_is_followed_when_said_in_words() {
         assert_eq!(advance, Some(105), "{said}");
     }
 }
+
+/// A reading of John 3, with 36 verses.
+fn reading_john_3() -> ReadingMode {
+    let mut rm = ReadingMode::new();
+    let verses = (1..=36).map(|verse| (verse, format!("Words of verse {verse}."))).collect();
+    assert!(rm.start(1, 43, "John", 3, 16, verses));
+    rm
+}
+
+#[test]
+fn a_verse_named_after_a_verse_with_no_number_is_followed() {
+    for (said, verse) in [
+        ("The next verse, verse seventeen, says it again.", 17),
+        ("Look at this verse, verse 18.", 18),
+        ("In that verse, verse 21, we see truth.", 21),
+    ] {
+        let mut rm = reading_john_3();
+        let advance = rm.check_transcript(said).map(|advance| advance.verse);
+        assert_eq!(advance, Some(verse), "{said}");
+    }
+}

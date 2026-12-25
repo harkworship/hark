@@ -3,8 +3,8 @@
 use crate::direct::parser::{consume_number_at, tokenize, verse_prefix, Kind, Token};
 
 /// The first verse named in `text`, which is lowercase, with the words before "verse" and those
-/// after its number. "Verse" with no number after it names none, and a number that counts
-/// something ("read this verse one more time") is passed over.
+/// after its number. A "verse" with no number after it is passed over ("the next verse, verse
+/// 17"), and so is a number that counts something ("read this verse one more time").
 pub(super) fn named_verse(text: &str) -> Option<(&str, i32, &str)> {
     for (at, word) in text.match_indices("verse") {
         let (before, after) = (&text[..at], &text[at + word.len()..]);
@@ -12,14 +12,10 @@ pub(super) fn named_verse(text: &str) -> Option<(&str, i32, &str)> {
         if before.ends_with(char::is_alphanumeric) {
             continue;
         }
-        let several = after.starts_with("s ");
         let Some((number, rest)) =
             after.trim_start_matches('s').strip_prefix(' ').and_then(verse_prefix)
         else {
-            if several {
-                continue;
-            }
-            return None;
+            continue;
         };
         if !only_counts(before, number, &tokenize(rest)) {
             return (1..=176).contains(&number).then_some((before, number, rest));
