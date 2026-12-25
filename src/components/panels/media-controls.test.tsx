@@ -173,6 +173,8 @@ describe("media controls scrubber", () => {
       expect(el.style.left).toBe("20%")
 
       fire(el, "pointerdown", 20)
+      // Held, so the drag goes on when the pointer slips off the thin handle.
+      expect(el.setPointerCapture).toHaveBeenCalledOnce()
       fire(el, "pointermove", 30)
       expect(el.style.left).toBe("30%")
       expect(onPatch).not.toHaveBeenCalled()

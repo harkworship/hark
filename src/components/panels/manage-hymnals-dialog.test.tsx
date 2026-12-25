@@ -452,6 +452,41 @@ describe("turning hymnals off and on", () => {
     expect(invoke).not.toHaveBeenCalledWith("delete_hymnal", expect.anything())
   })
 
+  it("imports under the name typed on Enter, and waits for a name when there is none", async () => {
+    const button = (label: string) =>
+      [...document.querySelectorAll("button")].find((b) => b.textContent?.includes(label))!
+    const imports = () => invoke.mock.calls.filter(([cmd]) => cmd === "import_openlyrics")
+    await act(async () => button("OpenLyrics").click())
+    await settle()
+    const field = document.activeElement as HTMLInputElement
+    const name = async (value: string) => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+      await act(async () => {
+        set.call(field, value)
+        field.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      return { enter: () => act(async () => void field.dispatchEvent(enter)) }
+    }
+    const confirm = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent === "Import",
+    )!
+
+    const blank = await name("  ")
+    expect(confirm.disabled).toBe(true)
+    await blank.enter()
+    expect(imports()).toEqual([])
+
+    const typed = await name(" Youth hymns ")
+    expect(confirm.disabled).toBe(false)
+    await typed.enter()
+    await settle()
+    expect(imports()).toEqual([
+      ["import_openlyrics", expect.objectContaining({ name: "Youth hymns" })],
+    ])
+    expect(document.body.textContent).not.toContain("Hymnal name")
+  })
+
   it("Esc leaves the name asked for before an import and keeps the dialog open", async () => {
     const zip = [...document.querySelectorAll("button")].find((b) =>
       b.textContent?.includes("OpenLyrics"),

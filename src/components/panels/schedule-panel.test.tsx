@@ -426,6 +426,23 @@ describe("schedule scroll", () => {
     }
   })
 
+  it("scrolls only to the last of two items heard while the pointer was on the rows", async () => {
+    vi.useFakeTimers()
+    try {
+      act(() => vi.advanceTimersByTime(10_000))
+      scrolled.length = 0
+      const row = document.querySelector<HTMLElement>('[data-schedule-idx="0"]')!
+      act(() => pointAt(row))
+      act(() => useScheduleStore.setState({ highlightedId: item.id }))
+      act(() => useScheduleStore.setState({ highlightedId: other.id }))
+      act(() => void row.closest(".overflow-y-auto")!.dispatchEvent(new Event("pointerleave")))
+      await pass(100)
+      expect(scrolled).toEqual([expect.stringContaining("Notices")])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("scrolls to the item heard though its light went out first, and again next time", async () => {
     vi.useFakeTimers()
     try {

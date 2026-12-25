@@ -265,6 +265,14 @@ describe("the views of the media library", () => {
   })
 })
 
+it("lists the file added last first, whatever order they came in", async () => {
+  const added = [2, 3, 1].map((n) => ({ ...clip, id: `f${n}`, name: `File ${n}`, addedAt: n }))
+  useMediaStore.setState({ items: added })
+  await act(async () => root.render(<MediaTab />))
+  const shown = [...host.querySelectorAll<HTMLElement>("[data-row]")].map((r) => r.dataset.row)
+  expect(shown).toEqual(["f3", "f2", "f1"])
+})
+
 describe("the media library from the keyboard", () => {
   let stopKeys: () => void
   const drawn = new Set<string>()

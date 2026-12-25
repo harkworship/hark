@@ -56,19 +56,24 @@ describe("frame controls", () => {
     })
     const pad = host.querySelector<HTMLElement>('[role="group"]')!
     expect(host.querySelector('[data-slot="frame-window"]')).not.toBeNull()
-    const press = (key: string) =>
-      act(() => void pad.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })))
+    /** Press a key, and say whether the page still gets it, to scroll by. */
+    const press = (key: string) => {
+      const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })
+      act(() => void pad.dispatchEvent(e))
+      return !e.defaultPrevented
+    }
     for (const [key, to] of [
       ["ArrowLeft", { x: 0.45, y: 0.5 }],
       ["ArrowRight", { x: 0.55, y: 0.5 }],
       ["ArrowUp", { x: 0.5, y: 0.45 }],
       ["ArrowDown", { x: 0.5, y: 0.55 }],
     ] as const) {
-      press(key)
+      expect(press(key), key).toBe(false)
       expect(apply, key).toHaveBeenLastCalledWith({
         frame: expect.objectContaining({ ...to, zoom: 2 }),
       })
     }
+    expect(press("PageDown")).toBe(true)
     press("0")
     expect(apply).toHaveBeenLastCalledWith({ frame: expect.objectContaining({ zoom: 1, x: 0.5 }) })
   })

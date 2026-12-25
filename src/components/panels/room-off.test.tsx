@@ -163,6 +163,20 @@ describe("what is on screen while no screen is on", () => {
     expect(host.textContent).not.toMatch(/screen off/i)
   })
 
+  it("keeps red off the Preview half of Slides while the other half is on air", async () => {
+    useOutputStore.setState({ outputOpen: true })
+    useScheduleStore.getState().addSong(SONG)
+    const { id } = useScheduleStore.getState().items[0]
+    act(() => {
+      scheduleActions.takeItem(id)
+      scheduleActions.selectItem(id, 0)
+    })
+    await act(async () => root.render(<SlideStrip />))
+    const [preview, screen] = host.querySelectorAll('[data-slot="slide-half"]')
+    expect(preview!.outerHTML).not.toMatch(RED)
+    expect(screen!.querySelector("[data-dot]")!.outerHTML).toMatch(RED)
+  })
+
   it("counts the NDI feed, which carries words and not pictures", async () => {
     useNdiFeeds.setState((s) => ({ audience: { ...s.audience, on: true } }))
     act(takeScheduledSong)
