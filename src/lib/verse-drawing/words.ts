@@ -28,6 +28,7 @@ export function wrapText(
 
   for (const paragraph of text.split("\n")) {
     const words = paragraph.split(" ")
+    const first = lines.length
     let currentLine = ""
 
     for (const word of words) {
@@ -38,6 +39,18 @@ export function wrapText(
         currentLine = word
       } else {
         currentLine = testLine
+      }
+    }
+
+    // One word alone on the last line reads as a mistake from the pews. The
+    // word before it comes down too. The number of lines stays the same.
+    if (lines.length > first && !currentLine.includes(" ")) {
+      const above = lines[lines.length - 1]!
+      const cut = above.lastIndexOf(" ")
+      const pair = `${above.slice(cut + 1)} ${currentLine}`
+      if (above.slice(0, cut).includes(" ") && width(pair) <= maxWidth) {
+        lines[lines.length - 1] = above.slice(0, cut)
+        currentLine = pair
       }
     }
 

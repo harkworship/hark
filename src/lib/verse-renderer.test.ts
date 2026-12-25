@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { ThemeOverlay } from "@/types/broadcast"
+import type { ThemeOverlay, VerseRenderData } from "@/types/broadcast"
 import { adaptThemeToScreen } from "./screen-geometry"
 import { BUILTIN_THEMES } from "./builtin-themes"
 import { SONG_MIN_PT, songDesignOf } from "./song-style"
@@ -555,10 +555,32 @@ describe("where words and lines land", () => {
     expect(at(1)).toEqual({ lines: all, reference: true })
   })
 
-  const hymn = (kind: string, title: string, number: number | null = 633) => ({
+  const hymn = (
+    kind: string,
+    title: string,
+    number: number | null = 633,
+    text = "Amazing grace how sweet the sound",
+  ) => ({
     reference: "Hymn 633",
-    segments: [{ text: kind === "title" ? "" : "Amazing grace how sweet the sound" }],
+    segments: [{ text: kind === "title" ? "" : text }],
     song: { kind, label: "Verse 1", title, number },
+  })
+
+  it("never leaves the last word of a verse or a hymn line alone under the rest", () => {
+    const lonely = (verse: VerseRenderData) => {
+      const { ctx, words } = sheet()
+      renderVerse(ctx, themed("center"), verse)
+      const lines = words.filter((w) => verse.segments[0].text.includes(w.text))
+      return lines.filter((w, i) => i > 0 && !w.text.includes(" ")).map((w) => w.text)
+    }
+    // One word more each time, so some lengths leave exactly one over.
+    const words = `${long} that whosoever believeth in him should not perish`.split(" ")
+    for (let n = 2; n <= words.length; n++) {
+      const text = words.slice(0, n).join(" ")
+      expect(lonely({ ...passage, segments: [{ text }] }), text).toEqual([])
+      const sung = hymn("verse", "Amazing Grace", 633, `${text}\nIs here`)
+      expect(lonely(sung), text).toEqual([])
+    }
   })
 
   it("centres a hymn's number and title as one block on its title slide", () => {
