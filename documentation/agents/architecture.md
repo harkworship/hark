@@ -14,6 +14,7 @@ The Rust side is a Tauri app (`src-tauri/src`) over a workspace of crates:
 - `api` runs the OSC and HTTP servers and the phone page.
 - `notes` holds sermon notes.
 - `claude` (`hark-claude`) asks the model for a Hark Builder plan and reads dropped notes files. A release build bakes in the key from the `HARK_CLAUDE_KEY` environment variable. Without it the Builder says this copy was built without it.
+- `installer` is the window that installs Hark when it's opened from its disk image on a Mac or a downloaded AppImage on Linux. It runs before anything else in Hark starts, and its page is `install.html`. Windows shows the same scenes from `src-tauri/windows/`.
 
 `src-tauri/src/commands/` has one module per area, called from the frontend with `invoke`. Rust pushes state to the frontend with events (`src-tauri/src/events.rs`).
 

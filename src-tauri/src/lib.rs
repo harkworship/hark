@@ -26,6 +26,12 @@ fn route_bible_switch<R: tauri::Runtime>(
 #[expect(clippy::too_many_lines, reason = "app setup is inherently complex")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = || tauri::generate_context!();
+    // Opened from the download, Hark installs itself and nothing below loads.
+    #[cfg(unix)]
+    if let Some(setup) = hark_installer::opened_to_install() {
+        return setup.run(context());
+    }
     // Before anything else, while no other thread can read the environment.
     #[cfg(target_os = "linux")]
     media_http::tune_download_buffer();
@@ -386,7 +392,7 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(commands::live_output::on_window_event)
-        .run(tauri::generate_context!())
+        .run(context())
         .expect("error while running tauri application");
 }
 

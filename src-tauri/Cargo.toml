@@ -11,6 +11,7 @@ members = [
     "crates/claude",
     "crates/decks",
     "crates/pptx",
+    "crates/installer",
 ]
 resolver = "2"
 
@@ -124,6 +125,8 @@ windows = { version = "0.61", features = [
 ] }
 
 [target.'cfg(unix)'.dependencies]
+# The installer window. Windows has windows/installer.nsi.
+hark-installer = { path = "crates/installer" }
 # getifaddrs, for the remote address when there is no default route.
 libc = "0.2"
 

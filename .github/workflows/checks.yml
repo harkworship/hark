@@ -40,4 +40,4 @@ jobs:
       - run: mkdir -p build
       - name: Test
         working-directory: src-tauri
-        run: cargo test --locked -p hark -p hark-bible -p hark-broadcast -p hark-detection --lib --tests
+        run: cargo test --locked -p hark -p hark-bible -p hark-broadcast -p hark-detection -p hark-installer --lib --tests

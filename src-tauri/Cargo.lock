@@ -1977,6 +1977,7 @@ dependencies = [
  "hark-claude",
  "hark-decks",
  "hark-detection",
+ "hark-installer",
  "hark-notes",
  "hark-pptx",
  "hark-stt",
@@ -2104,6 +2105,21 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.18",
  "tokenizers",
+]
+
+[[package]]
+name = "hark-installer"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "objc2",
+ "semver",
+ "serde",
+ "sysinfo",
+ "tauri",
+ "tempfile",
+ "thiserror 2.0.18",
+ "webkit2gtk",
 ]
 
 [[package]]
