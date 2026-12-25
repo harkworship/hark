@@ -8,11 +8,12 @@ import { Button } from "@/components/ui/button"
 import { MOD } from "@/lib/keys"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { Slide } from "@/types/presentation"
-import { HintRow } from "../shell"
+import { HintRow, StudioContextMenu } from "../shell"
 import { openSlide, refocusIfLost } from "./actions"
 import { GridTile } from "./grid-tile"
 import { GridToolbar } from "./grid-toolbar"
 import { ZoomControl } from "./page-strip"
+import { useSlidesMenu } from "./slides-menu"
 import { useGridDrag, useGridPicks } from "./use-grid"
 
 const ps = () => usePresentationStore.getState()
@@ -39,6 +40,7 @@ export function SlideGrid() {
   const cols = COLUMNS[zoomAt]!
   const picks = useGridPicks(slides, cols)
   const { drag, gap, handlers } = useGridDrag(slides, picks)
+  const { menu, aim } = useSlidesMenu(true)
   if (!master) return null
   const { current, picked, said, setSel, focus, pickOne, onPick, onKeyDown } = picks
 
@@ -58,31 +60,34 @@ export function SlideGrid() {
         )}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-1 pb-4">
-        <ul
-          role="listbox"
-          aria-multiselectable
-          aria-label={`Slides. Arrows move between them, ${MOD.trim()} and arrows move the slide.`}
-          onKeyDown={onKeyDown}
-          className="grid gap-x-[30px] gap-y-5"
-          style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
-          {...handlers}
-        >
-          {slides.map((s, i) => (
-            <GridTile
-              key={s.id}
-              slide={s}
-              index={i}
-              master={master}
-              size={size}
-              picked={picked.length > 0 ? picked.includes(s.id) : s.id === current}
-              active={s.id === activeSlideId}
-              tabbable={s.id === current}
-              dragging={!!drag?.includes(s.id)}
-              gap={gapBeside(gap, i, cols, slides.length)}
-              onPick={onPick}
-            />
-          ))}
-        </ul>
+        <StudioContextMenu {...menu}>
+          <ul
+            role="listbox"
+            aria-multiselectable
+            aria-label={`Slides. Arrows move between them, ${MOD.trim()} and arrows move the slide.`}
+            onKeyDown={onKeyDown}
+            className="grid gap-x-[30px] gap-y-5"
+            style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
+            {...handlers}
+            {...aim}
+          >
+            {slides.map((s, i) => (
+              <GridTile
+                key={s.id}
+                slide={s}
+                index={i}
+                master={master}
+                size={size}
+                picked={picked.length > 0 ? picked.includes(s.id) : s.id === current}
+                active={s.id === activeSlideId}
+                tabbable={s.id === current}
+                dragging={!!drag?.includes(s.id)}
+                gap={gapBeside(gap, i, cols, slides.length)}
+                onPick={onPick}
+              />
+            ))}
+          </ul>
+        </StudioContextMenu>
         <button
           type="button"
           onClick={() => {

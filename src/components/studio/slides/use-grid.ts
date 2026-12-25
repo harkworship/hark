@@ -7,12 +7,11 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from "react"
-import { notify } from "@/engine/notify"
 import { startMove } from "@/lib/dragged"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { Slide } from "@/types/presentation"
 import { gridCommand } from "../keys"
-import { openSlide } from "./actions"
+import { deleteSlides, openSlide } from "./actions"
 import { dropIndex, gapAt, rangeIds, shiftIndex } from "./slide-order"
 import { studioUi, useStudioUi } from "./studio-ui"
 
@@ -124,11 +123,7 @@ export function useGridPicks(slides: Slide[], cols: number) {
         return
       case "delete": {
         const ids = picked.includes(id) ? picked : [id]
-        if (ids.length >= slides.length) {
-          notify.info("A deck keeps at least one slide", { id: "keep-a-slide" })
-          return
-        }
-        ps().deleteSlides(ids)
+        if (!deleteSlides(ids)) return
         setSel([])
         const left = usePresentationStore.getState().draft?.slides ?? []
         // The slide that moved up into the place of this one.

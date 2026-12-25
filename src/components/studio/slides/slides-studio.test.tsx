@@ -239,6 +239,13 @@ async function frames(n = 2) {
     await act(() => new Promise<void>((r) => requestAnimationFrame(() => r())))
 }
 
+function rightClick(el: Element) {
+  act(() => {
+    const at = { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 }
+    el.dispatchEvent(new MouseEvent("contextmenu", at))
+  })
+}
+
 const studio = () => get("dialog", "Slides studio")
 const canvas = () => get("application", /^Slide canvas/)
 
@@ -2225,6 +2232,20 @@ describe("SlidesStudio", () => {
       expect(order()).toEqual(before)
     })
 
+    it("opens a slide's menu on a right-click on its tile, for every slide picked with it", async () => {
+      const ids = order()
+      openGrid()
+      click(get("option", /^Slide 1,/))
+      click(get("option", /^Slide 2,/), { ctrlKey: true })
+      rightClick(get("option", /^Slide 3,/))
+      expect(get("menuitem", /^Delete/).textContent).toBe("DeleteDel")
+      key(get("menuitem", /^Delete/), "Escape")
+      rightClick(get("option", /^Slide 1,/))
+      click(get("menuitem", /^Delete 2 slides/))
+      await frames(3)
+      expect(order()).toEqual([ids[2]])
+    })
+
     it("goes back to the picked slide when a drawer tab is pressed with the mouse", () => {
       const ids = order()
       openGrid()
@@ -2618,6 +2639,56 @@ describe("SlidesStudio", () => {
       await frames()
       expect(order()).toEqual(ids)
       expect(onThumb()).toBe(ids[1])
+    })
+
+    it("deletes the slide with the keys on Delete, and goes to the one in its place", async () => {
+      const ids = order()
+      click(get("button", /^Slide 2,/))
+      act(() => get("button", /^Slide 2,/).focus())
+      key(document.activeElement!, "Delete")
+      await frames()
+      expect(order()).toEqual([ids[0], ids[2]])
+      expect(ps().activeSlideId).toBe(ids[2])
+      expect(onThumb()).toBe(ids[2])
+      expect(get("status", "Slide deleted")).toBeTruthy()
+      key(document.activeElement!, "Backspace")
+      await frames()
+      expect(order()).toEqual([ids[0]])
+      expect(onThumb()).toBe(ids[0])
+      // The last slide stays, and Hark says why.
+      key(document.activeElement!, "Delete")
+      expect(order()).toEqual([ids[0]])
+      expect(island.get().notice?.title).toBe("A deck keeps at least one slide")
+      key(document.activeElement!, "z", { ctrlKey: true })
+      key(document.activeElement!, "z", { ctrlKey: true })
+      expect(order()).toEqual(ids)
+    })
+
+    it("gives the keys to a slide that Add slide makes, so Delete takes it away again", async () => {
+      const ids = order()
+      const add = get("button", "Add slide")
+      act(() => add.focus())
+      click(add)
+      await frames()
+      expect(order()).toHaveLength(4)
+      expect(onThumb()).toBe(ps().activeSlideId)
+      key(document.activeElement!, "Delete")
+      expect(order()).toEqual(ids)
+    })
+
+    it("opens a slide's menu on a right-click on its picture", async () => {
+      const ids = order()
+      rightClick(get("button", /^Slide 2,/))
+      expect(document.body.textContent).toContain("Slide 2 · ")
+      click(get("menuitem", /^Delete/))
+      await frames(3)
+      expect(order()).toEqual([ids[0], ids[2]])
+      expect(studioUi.get().menuOpen).toBe(false)
+    })
+
+    it("has no menu on a right-click between slides", () => {
+      rightClick(get("group", /^Slides\. Arrows/))
+      expect(all("menuitem", /^Delete/)).toHaveLength(0)
     })
 
     it("deletes the slide its menu is on, opens the one in its place, and undo brings it back", async () => {

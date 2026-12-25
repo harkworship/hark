@@ -30,11 +30,12 @@ import { flattenForDisplay } from "@/lib/flatten-slide"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { Slide, SlideMaster } from "@/types/presentation"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
-import { StudioMenu, Tip, type MenuSpec } from "../shell"
-import { refocusIfLost } from "./actions"
+import { StudioContextMenu, StudioMenu, Tip, type MenuSpec } from "../shell"
+import { deleteSlides, refocusIfLost } from "./actions"
 import { TRANSITION_PRESETS, slideMenu, slideMenuTitle } from "./menus"
 import { slideTitle } from "@/lib/slide-title"
 import { dropIndex, gapAt, shiftIndex } from "./slide-order"
+import { useSlidesMenu } from "./slides-menu"
 import { ZOOM_STEPS, stepZoom, studioUi, useStudioUi } from "./studio-ui"
 
 const ps = () => usePresentationStore.getState()
@@ -324,6 +325,7 @@ export function PageStrip() {
   const [drag, setDrag] = useState<string | null>(null)
   const [gap, setGap] = useState<number | null>(null)
   const [said, setSaid] = useState("")
+  const { menu, aim } = useSlidesMenu()
 
   const scrollRef = useCallback((node: HTMLDivElement | null) => {
     scroller.current = node
@@ -384,7 +386,20 @@ export function PageStrip() {
       const next = e.key === "Home" ? slides[0]! : slides[slides.length - 1]!
       ps().setActiveSlide(next.id)
       focusSlide(next.id)
+    } else if (e.key === "Delete" || e.key === "Backspace") {
+      e.preventDefault()
+      if (!deleteSlides([id])) return
+      studioUi.set({ templatePreview: null, slideSel: [] })
+      setSaid("Slide deleted")
+      // The slide that moved up into the place of this one.
+      focusSlide((slides[i + 1] ?? slides[i - 1])!.id)
     }
+  }
+
+  const addSlide = () => {
+    ps().insertSlide(masterMode ? null : activeSlideId)
+    const added = ps().activeSlideId
+    if (added) focusSlide(added)
   }
 
   const scrollBy = (dir: number) =>
@@ -416,52 +431,55 @@ export function PageStrip() {
       >
         <ChevronLeftIcon />
       </Button>
-      <div
-        ref={scrollRef}
-        role="group"
-        aria-label="Slides. Arrows go between them."
-        onKeyDown={onKeyDown}
-        className="flex min-w-0 flex-1 scroll-px-2 gap-3.5 overflow-x-auto px-2 pt-2 [scrollbar-width:none]"
-        onDragOver={(e) => {
-          if (!drag) return
-          const tile = (e.target as HTMLElement).closest<HTMLElement>("[data-strip-slide]")
-          // The landing line sits between thumbs, so letting go on it counts too.
-          if (tile || gap !== null) e.preventDefault()
-          if (!tile) return
-          const i = slides.findIndex((s) => s.id === tile.dataset.stripSlide)
-          const r = tile.getBoundingClientRect()
-          setGap(gapAt(i, e.clientX, r.left, r.right))
-        }}
-        onDrop={(e) => {
-          e.preventDefault()
-          if (drag && gap !== null) ps().moveSlides([drag], dropIndex(slides, [drag], gap))
-          setDrag(null)
-          setGap(null)
-        }}
-        onDragStart={(e) => {
-          const id = (e.target as HTMLElement).dataset.stripButton
-          if (!id) return
-          setDrag(id)
-          startMove(e)
-        }}
-        onDragEnd={() => {
-          setDrag(null)
-          setGap(null)
-        }}
-      >
-        {slides.map((s, i) => (
-          <StripThumb
-            key={s.id}
-            slide={s}
-            index={i}
-            master={master}
-            size={size}
-            active={!masterMode && s.id === activeSlideId}
-            tabbable={masterMode ? i === 0 : s.id === activeSlideId}
-            gap={gap === i ? "before" : gap === i + 1 && i === slides.length - 1 ? "after" : null}
-          />
-        ))}
-      </div>
+      <StudioContextMenu {...menu}>
+        <div
+          ref={scrollRef}
+          role="group"
+          aria-label="Slides. Arrows go between them, Delete takes one off."
+          onKeyDown={onKeyDown}
+          {...aim}
+          className="flex min-w-0 flex-1 scroll-px-2 gap-3.5 overflow-x-auto px-2 pt-2 [scrollbar-width:none]"
+          onDragOver={(e) => {
+            if (!drag) return
+            const tile = (e.target as HTMLElement).closest<HTMLElement>("[data-strip-slide]")
+            // The landing line sits between thumbs, so letting go on it counts too.
+            if (tile || gap !== null) e.preventDefault()
+            if (!tile) return
+            const i = slides.findIndex((s) => s.id === tile.dataset.stripSlide)
+            const r = tile.getBoundingClientRect()
+            setGap(gapAt(i, e.clientX, r.left, r.right))
+          }}
+          onDrop={(e) => {
+            e.preventDefault()
+            if (drag && gap !== null) ps().moveSlides([drag], dropIndex(slides, [drag], gap))
+            setDrag(null)
+            setGap(null)
+          }}
+          onDragStart={(e) => {
+            const id = (e.target as HTMLElement).dataset.stripButton
+            if (!id) return
+            setDrag(id)
+            startMove(e)
+          }}
+          onDragEnd={() => {
+            setDrag(null)
+            setGap(null)
+          }}
+        >
+          {slides.map((s, i) => (
+            <StripThumb
+              key={s.id}
+              slide={s}
+              index={i}
+              master={master}
+              size={size}
+              active={!masterMode && s.id === activeSlideId}
+              tabbable={masterMode ? i === 0 : s.id === activeSlideId}
+              gap={gap === i ? "before" : gap === i + 1 && i === slides.length - 1 ? "after" : null}
+            />
+          ))}
+        </div>
+      </StudioContextMenu>
       <Button
         variant="ghost"
         size="icon-sm"
@@ -475,7 +493,7 @@ export function PageStrip() {
       <Tip label="Add a blank slide after this one">
         <button
           type="button"
-          onClick={() => ps().insertSlide(masterMode ? null : activeSlideId)}
+          onClick={addSlide}
           className="flex h-[74px] w-[74px] shrink-0 flex-col items-center justify-center gap-1 rounded-sm border border-dashed border-control-line text-xs text-text-2 outline-none hover:bg-control focus-visible:shadow-focus"
         >
           <PlusIcon className="size-4" aria-hidden />

@@ -182,8 +182,8 @@ export function slideMenuTitle(slideId: string): string {
 
 /**
  * One menu for a slide, shared by the grid and the page strip. With `hints`
- * it names the grid's keys. In the strip Ctrl+D copies the picked item, not
- * the slide, and Del does nothing.
+ * it names the grid's keys. Under the canvas those keys can mean the picked
+ * item, not the slide.
  */
 export function slideMenu(slideId: string, hints = false): MenuSpec {
   const s = usePresentationStore.getState()

@@ -3,6 +3,7 @@
  * the keyboard, the toolbars and the right-click menu all call these, so a
  * command behaves the same wherever it starts. Each one is a single undo step.
  */
+import { notify } from "@/engine/notify"
 import { effectiveParagraphs, mergeRuns, RUN_STYLE_KEYS } from "@/lib/rich-text"
 import { editableElements, usePresentationStore } from "@/stores/presentation-store"
 import type { Presentation, SlideElement, TextElement } from "@/types/presentation"
@@ -49,6 +50,16 @@ export function select(ids: string[]) {
 export function openSlide(id: string) {
   studioUi.set({ view: "canvas", slideSel: [id], templatePreview: null })
   ps().setActiveSlide(id)
+}
+
+/** Delete these slides. The last ones stay, with a notice that says why. */
+export function deleteSlides(ids: string[]): boolean {
+  if (ids.length >= (ps().draft?.slides.length ?? 0)) {
+    notify.info("A deck keeps at least one slide", { id: "keep-a-slide" })
+    return false
+  }
+  ps().deleteSlides(ids)
+  return true
 }
 
 /** The run styles the toolbar sets on the open box. */
