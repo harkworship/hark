@@ -106,6 +106,15 @@ it("still hides on Esc when it can't draw, as it may cover the operator's only s
   expect(invoke).toHaveBeenCalledWith("hide_live_output")
 })
 
+it("takes Esc for itself, so on Linux the next Esc isn't lost", () => {
+  const esc = new KeyboardEvent("keydown", { key: "Escape", cancelable: true })
+  window.dispatchEvent(esc)
+  expect(esc.defaultPrevented).toBe(true)
+  const other = new KeyboardEvent("keydown", { key: "F5", cancelable: true })
+  window.dispatchEvent(other)
+  expect(other.defaultPrevented).toBe(false)
+})
+
 it("tells the operator when Esc couldn't hide it", async () => {
   vi.mocked(invoke).mockRejectedValueOnce("no window")
   await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })))

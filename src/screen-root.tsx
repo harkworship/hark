@@ -46,9 +46,13 @@ export function mountScreen(screen: Screen, view: ReactNode): () => void {
     ),
   )
   // Esc hides the screen, for when it covers the operator's only one. It's
-  // out here so it still works when the view can't draw.
+  // out here so it still works when the view can't draw. WebKitGTK sends a key
+  // the page didn't take round again. The window is hidden by then, and it's
+  // the next Esc, the next time the screen covers Hark, that would be lost.
   const onKey = (e: KeyboardEvent) => {
-    if (e.key === "Escape") hideSelf(screen)
+    if (e.key !== "Escape") return
+    e.preventDefault()
+    hideSelf(screen)
   }
   window.addEventListener("keydown", onKey)
   // A picture, clip or sound that won't load or play. These errors don't
