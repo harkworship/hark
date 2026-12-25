@@ -25,6 +25,8 @@ import {
   startDetectionEvents,
 } from "./detection"
 import { forgetChapters } from "@/lib/chapters"
+import { startHeardShown } from "./heard-shown"
+import { showTopHeard } from "./heard-today"
 import { island, SETTLE_MS } from "./island"
 import { startKeymap } from "./keymap"
 import { transcription } from "./transcription"
@@ -106,6 +108,7 @@ beforeEach(() => {
   useBibleStore.setState(useBibleStore.getInitialState(), true)
   useScheduleStore.setState(useScheduleStore.getInitialState(), true)
   useBroadcastStore.setState(useBroadcastStore.getInitialState(), true)
+  useDetectionStore.getState().clearDetections()
   useSettingsStore.setState({
     autoTake: false,
     addHeardToSchedule: true,
@@ -1215,6 +1218,15 @@ describe("reading inside a passage on air", () => {
     expect(island.get().heard).toEqual([])
   })
 
+  it.each([true, false])(
+    "adds none of its verses to Heard today as they are read, hands-off %s",
+    (autoTake) => {
+      useSettingsStore.setState({ autoTake })
+      for (const v of passage) handleReadingAdvance(read(v.verse))
+      expect(useDetectionStore.getState().detections).toEqual([])
+    },
+  )
+
   it("treats a verse outside the passage as before", () => {
     handleReadingAdvance(read(12))
     expect(heardTitles()).toEqual(["John 3:12"])
@@ -1443,6 +1455,33 @@ describe("reading mode", () => {
     expect(take).toHaveBeenCalledTimes(1)
   })
 
+  const listed = () => useDetectionStore.getState().detections.map((d) => d.verse_ref)
+
+  it("lists a verse named by its number in Heard today, once, so Alt+Enter shows it after its card has gone", async () => {
+    await readOn(2)
+    await readOn(17)
+    await readOn(2)
+    expect(listed()).toEqual(["John 3:2", "John 3:17"])
+
+    island.reset()
+    now += SETTLE_MS
+    expect(showTopHeard()).toBe(true)
+    pending.get(2)!(verse(2))
+    await vi.waitFor(() =>
+      expect(useBroadcastStore.getState().program?.reference).toMatch(/^John 3:2\b/),
+    )
+  })
+
+  it("lists the verse hands-off mode shows, marked as shown", async () => {
+    useSettingsStore.setState({ autoTake: true })
+    const stop = startHeardShown()
+    await readOn(17)
+    stop()
+    expect(useBroadcastStore.getState().program?.reference).toMatch(/^John 3:17\b/)
+    expect(listed()).toEqual(["John 3:17"])
+    expect(useDetectionStore.getState().shownAt["John 3:17"]).toBeDefined()
+  })
+
   it("takes the next verse live in hands-off mode", async () => {
     useSettingsStore.setState({ autoTake: true })
     const take = spyShows()
@@ -1459,6 +1498,7 @@ describe("reading mode", () => {
 
     expect(take).not.toHaveBeenCalled()
     expect(island.get().heard).toEqual([])
+    expect(listed()).toEqual([])
   })
 })
 

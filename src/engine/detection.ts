@@ -586,6 +586,27 @@ function holdTake(ms: number, take: () => void): void {
   cancelHeld = cancel
 }
 
+/** List the verse reading mode moved to in Heard today, as any other verse heard. */
+function listReading(advance: ReadingAdvance, verse_ref: string): void {
+  const { book_number, book_name, chapter, verse, verse_text, translation_id } = advance
+  useDetectionStore.getState().addDetections([
+    {
+      verse_ref,
+      verse_text,
+      book_name,
+      book_number,
+      chapter,
+      verse,
+      translation_id,
+      confidence: 1,
+      source: "direct",
+      auto_queued: true,
+      transcript_snippet: "",
+      is_chapter_only: false,
+    },
+  ])
+}
+
 /**
  * Reading mode moved to the next verse. Without hands-off mode, while Blank
  * holds the screen, or over a song shown since the passage was named, it goes
@@ -612,11 +633,13 @@ export function handleReadingAdvance(advance: ReadingAdvance): void {
     verse: advance.verse,
     text: advance.verse_text,
   }
-  // Inside the passage on screen: the operator can page to it, so no card.
+  // Inside the passage on screen: the operator can page to it, so no card, and
+  // no row in Heard today, which a long reading would fill.
   // Hands-off mode steps the passage to it instead of replacing it.
   if (followLivePassage(verse, mayTake())) return
+  const title = `${advance.book_name} ${advance.chapter}:${advance.verse}`
+  listReading(advance, title)
   if (!mayTake() || songSinceNamed()) {
-    const title = `${advance.book_name} ${advance.chapter}:${advance.verse}`
     offerHeard(
       {
         verses: [verse],
