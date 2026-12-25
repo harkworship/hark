@@ -67,7 +67,7 @@ export function BuilderBar() {
             placeholder="What's this presentation for?"
             className={cn(
               lines === 1 && "h-10",
-              "min-w-36 flex-1 resize-none rounded-md border border-field-edge bg-inset px-3 py-2.5 text-sm/5 text-text outline-none placeholder:text-text-3 focus-visible:border-action focus-visible:shadow-focus",
+              "min-w-36 flex-1 resize-none rounded-md border border-field-edge bg-inset px-3 py-[9px] text-sm/5 text-text outline-none placeholder:text-text-3 focus-visible:border-action focus-visible:shadow-focus",
             )}
           />
         )}
