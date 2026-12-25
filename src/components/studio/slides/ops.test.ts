@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { FIXTURE_ELEMENTS } from "@/lib/__fixtures__/render-deck"
 import type { SlideElement, TextElement } from "@/types/presentation"
 import {
   alignEls,
@@ -120,7 +121,8 @@ describe("copy and paste style", () => {
       paragraphs: [{ runs: [{ text: "Small", fontWeight: 800, fontSize: 20 }], fontSize: 20 }],
     })
     const shape = shapeEl({ id: "u", shape: "rect", x: 0, y: 0, w: 10, h: 10 })
-    const out = pasteStyleEls([target, shape], ["t", "u"], copyStyle(source))
+    const plain = textEl({ id: "p", text: "Plain", x: 0, y: 0, w: 10, h: 10 })
+    const out = pasteStyleEls([target, shape, plain], ["t", "u", "p"], copyStyle(source))
     const t = out[0] as TextElement
     expect(t.fontSize).toBe(120)
     expect(t.text).toBe("Small")
@@ -129,6 +131,8 @@ describe("copy and paste style", () => {
     expect(t.paragraphs![0].fontSize).toBeUndefined()
     expect(out[1].opacity).toBe(0.5)
     expect(out[1].type).toBe("shape")
+    // Text that was never styled by the word takes it too.
+    expect(out[2]).toMatchObject({ text: "Plain", fontSize: 120 })
   })
 })
 
@@ -139,6 +143,8 @@ describe("labels", () => {
     expect(
       elementLabel({ ...shapeEl({ shape: "rect", x: 0, y: 0, w: 1, h: 1 }), name: "Bar" }),
     ).toBe("Bar")
+    // An equation or other PowerPoint item, kept as a picture of itself.
+    expect(elementLabel(FIXTURE_ELEMENTS.media.find((e) => e.type === "preview")!)).toBe("Object")
   })
 })
 

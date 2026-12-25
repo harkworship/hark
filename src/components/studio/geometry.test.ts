@@ -79,6 +79,17 @@ describe("distanceChips", () => {
     const chips = distanceChips(moving, [far], SLIDE)
     expect(chips.find((c) => c.axis === "x" && c.to === 400)?.from).toBe(0)
   })
+
+  it("measures up and down to neighbours that sit partly over or under", () => {
+    const moving = { x: 400, y: 400, w: 100, h: 100 }
+    const above = { x: 420, y: 100, w: 50, h: 200 }
+    const below = { x: 450, y: 700, w: 200, h: 50 }
+    const chips = distanceChips(moving, [above, below], SLIDE)
+    expect(chips.filter((c) => c.axis === "y")).toEqual([
+      expect.objectContaining({ from: 300, to: 400, value: 100 }),
+      expect.objectContaining({ from: 500, to: 700, value: 200 }),
+    ])
+  })
 })
 
 describe("resizeBox", () => {
