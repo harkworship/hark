@@ -102,6 +102,15 @@ fn song_code(input: &str) -> Option<String> {
         .then(|| format!("{letters}{digits}"))
 }
 
+/// The number in "hymn 108", "no. 86" or "SDAH 86", typed the way it is said.
+fn said_number(input: &str) -> Option<&str> {
+    const SAID: &[&str] = &["hymn", "hymnal", "song", "no", "number", "sda", "sdah"];
+    let (said, number) = input.split_at(input.find(|c: char| c.is_ascii_digit())?);
+    let mut words = said.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty());
+    let plain = words.all(|word| SAID.iter().any(|known| word.eq_ignore_ascii_case(known)));
+    (plain && number.chars().all(|c| c.is_ascii_digit())).then_some(number)
+}
+
 /// An FTS5 query for titles that hold `input` as a phrase, as in
 /// `title : "to god be the glory"`. Empty when `input` has no words.
 fn build_title_phrase_query(input: &str) -> String {
@@ -119,6 +128,22 @@ fn build_phrase_query(column: &str, input: &str) -> String {
         return String::new();
     }
     format!("{column} : \"{}\"", words.join(" "))
+}
+
+/// `found`, then what `more` adds to it, `limit` in all.
+fn with_more(
+    mut found: Vec<SongSummary>,
+    more: Vec<SongSummary>,
+    limit: usize,
+) -> Vec<SongSummary> {
+    for song in more {
+        let key = (&song.hymnal_slug, song.id);
+        if !found.iter().any(|f| (&f.hymnal_slug, f.id) == key) {
+            found.push(song);
+        }
+    }
+    found.truncate(limit);
+    found
 }
 
 /// A summary `SELECT` over one database, `main` or `userdb`.
@@ -533,20 +558,21 @@ impl BibleDb {
         if let Some(code) = song_code(q) {
             // "N3" is the song coded N3, so it comes before N30 to N39.
             let exact = format!("title : {code}");
-            let mut found = Self::search_songs_fts(conn, off, &exact, hymnal, limit)?;
-            for song in Self::search_songs_fts(conn, off, &format!("{code}*"), hymnal, limit)? {
-                let key = (&song.hymnal_slug, song.id);
-                if !found.iter().any(|f| (&f.hymnal_slug, f.id) == key) {
-                    found.push(song);
-                }
-            }
-            found.truncate(limit);
-            return Ok(found);
+            let found = Self::search_songs_fts(conn, off, &exact, hymnal, limit)?;
+            let starting = Self::search_songs_fts(conn, off, &format!("{code}*"), hymnal, limit)?;
+            return Ok(with_more(found, starting, limit));
         }
 
         let fts = build_song_fts_query(q);
         if fts.is_empty() {
             return Ok(vec![]);
+        }
+        if let Some(number) = said_number(q) {
+            // "Song 1 for the Children" is a title that holds what was typed.
+            let titled = format!("title : ({fts})");
+            let found = Self::search_songs_fts(conn, off, &titled, hymnal, limit)?;
+            let numbered = Self::search_songs_numeric(conn, off, number, hymnal, limit)?;
+            return Ok(with_more(found, numbered, limit));
         }
         Self::search_songs_fts(conn, off, &fts, hymnal, limit)
     }

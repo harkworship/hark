@@ -601,6 +601,44 @@ fn search_numeric_scoped_and_all() {
 }
 
 #[test]
+fn search_finds_a_number_typed_the_way_it_is_said() {
+    let (db, _b, user) = fixture();
+    let conn = Connection::open(user.path()).unwrap();
+    for (id, title) in [(901, "Song 1 for the Children"), (902, "Hymn of Joy")] {
+        conn.execute(
+            "INSERT INTO songs (id, hymnal_slug, number, title, collection) \
+                     VALUES (?1, 'user-test', NULL, ?2, 'User')",
+            rusqlite::params![id, title],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO songs_fts (rowid, title, body) VALUES (?1, ?2, 'la')",
+            rusqlite::params![id, title],
+        )
+        .unwrap();
+    }
+    let titles = |q: &str, scope| -> Vec<String> {
+        let hits = db.search_songs(q, scope, 50).unwrap();
+        hits.into_iter().map(|h| h.title).collect()
+    };
+    for typed in [
+        "hymn 2", "Hymn 2", "song 2", "no 2", "no. 2", "number 2", "sda 2", "SDAH 2", "hymn no. 2",
+        "Hymn #2", "sda hymnal 2",
+    ] {
+        assert_eq!(titles(typed, None), titles("2", None), "{typed}");
+        assert_eq!(titles(typed, Some("sda")), titles("2", Some("sda")), "{typed}");
+    }
+    // A title that holds what was typed comes first, and the numbers follow.
+    let song = titles("song 1", None);
+    assert_eq!(song[0], "Song 1 for the Children");
+    assert_eq!(song[1..], titles("1", None));
+    assert_eq!(titles("hymn", None), ["Hymn of Joy"]);
+    // Any other word is a word to look for.
+    assert_eq!(titles("grace 2", None), Vec::<String>::new());
+    drop(db);
+}
+
+#[test]
 fn search_fts_scoped_and_all_with_user_db_hit() {
     let (db, _b, _u) = fixture();
 
