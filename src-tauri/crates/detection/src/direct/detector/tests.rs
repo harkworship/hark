@@ -5098,6 +5098,12 @@ fn a_first_or_a_second_of_something_else_names_no_verse() {
     ] {
         assert!(refs(&[said]).concat().is_empty(), "{said}");
     }
+    // Once a verse was read, "the second verse" may be the hymn's, so it waits to be chosen.
+    for said in ["Look at the second verse.", "The second verse is my favourite."] {
+        assert_eq!(refs(&["Romans 8:28.", said])[1], ["Romans 8:2"], "{said}");
+        assert_eq!(queued(&["Romans 8:28.", said])[1], [""; 0], "{said}");
+    }
+    assert_eq!(queued(&["Romans 8:28.", "Look at verse two."])[1], ["Romans 8:2"]);
     // After a verse was read, a first verse of anything else is not the passage's.
     for said in [
         "The first verse I learned as a child was about sheep.",

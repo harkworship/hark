@@ -116,7 +116,13 @@ impl DirectDetector {
         // "3:16" after a bare "John", which could be a time.
         let bare = marker.is_none() && matches!(anchor.phase, Phase::Chapter(_));
         let counted = marker.is_none() && opening && parser::counts_plural(tokens);
-        if bare || anchor.loose || drifted || counted || back {
+        // "The second verse", said after a verse was read, may be a hymn's.
+        let in_order = matches!(anchor.phase, Phase::Confirmed(_))
+            && marker.is_some_and(|at| {
+                parser::verse_word(&tokens[at])
+                    && !line.text[tokens[at].start..].starts_with(['v', 'V'])
+            });
+        if bare || anchor.loose || drifted || counted || back || in_order {
             only_cards(&mut results[before..]);
         }
         if anchor.sent && matches!(address, Address::Verse { chapter: None, .. }) {
