@@ -87,6 +87,18 @@ describe("transcript lines", () => {
     act(() => root.unmount())
     useTranscriptStore.setState({ segments: [] })
   })
+
+  it("can be copied, though a drag in the desk's gaps marks nothing", async () => {
+    const host = document.body.appendChild(document.createElement("div"))
+    const root = createRoot(host)
+    const line = { id: "a", text: "Grace and peace", timestamp: 0 }
+    useTranscriptStore.setState({ segments: [line] as TranscriptSegment[] })
+    await act(async () => root.render(<TranscriptPanel />))
+    const words = [...host.querySelectorAll("p")].find((p) => p.textContent === "Grace and peace")!
+    expect(words.closest(".select-text")).not.toBeNull()
+    act(() => root.unmount())
+    useTranscriptStore.setState({ segments: [] })
+  })
 })
 
 describe("the short sermon summary under the transcript", () => {

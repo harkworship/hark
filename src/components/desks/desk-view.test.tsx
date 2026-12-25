@@ -221,6 +221,10 @@ describe("DeskView", () => {
     expect([...desk.classList]).toContain("modal-open:[scrollbar-color:transparent_transparent]")
   })
 
+  it("marks no words when a drag starts in a gap", () => {
+    expect([...host.querySelector('[data-slot="desk"]')!.classList]).toContain("select-none")
+  })
+
   it("places each piece on its grid spot", () => {
     expect(piece("preview").style.gridColumn).toBe("4 / span 3")
     expect(piece("preview").style.gridRow).toBe("3 / span 4")

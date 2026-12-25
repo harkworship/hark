@@ -91,7 +91,8 @@ export function DeskView() {
       data-slot="desk"
       // WebKitGTK draws scroll bars over everything in the window, a dialog too,
       // so the desk's go clear while one is open. Every piece inherits this.
-      className="relative min-h-0 overflow-auto px-4 pt-2.5 pb-4 modal-open:[scrollbar-color:transparent_transparent]"
+      // A drag begun in a gap marks no words. What was heard can still be copied.
+      className="relative min-h-0 overflow-auto px-4 pt-2.5 pb-4 select-none modal-open:[scrollbar-color:transparent_transparent]"
     >
       {/* Below this the pieces stop shrinking and the desk scrolls instead.
           494 px is the height the desk gets in the 1024x600 minimum window. */}

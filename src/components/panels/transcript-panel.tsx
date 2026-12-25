@@ -228,7 +228,7 @@ export function TranscriptPanel() {
         ref={followTranscript}
         className="[container-type:size] min-h-0 flex-1 overflow-y-auto [container-name:room] [overflow-anchor:none] piece-band:piece-tiny:block!"
       >
-        <div className={cn("flex flex-col gap-3 px-0.5", empty && "h-full")}>
+        <div className={cn("flex flex-col gap-3 px-0.5", empty ? "h-full" : "select-text")}>
           {empty && (
             <EmptyState
               compact
@@ -267,7 +267,7 @@ export function TranscriptPanel() {
           </div>
           {sermon.paragraphs.length > 0 && (
             <div className="max-h-48 overflow-y-auto px-3 py-2">
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col gap-2 select-text">
                 {sermon.paragraphs.map((para, i) => (
                   <p key={i} className="text-xs leading-relaxed text-text/80">
                     {para}
