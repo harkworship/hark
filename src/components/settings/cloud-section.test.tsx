@@ -206,6 +206,13 @@ describe("invites", () => {
     expect(button("Decline")).toBeDefined()
   })
 
+  it("makes only the first invite's Accept the main button", async () => {
+    const second = { ...INVITE, id: "6f1c4e1e-0000-4000-8000-0000000000bb", church_name: "Zion" }
+    await signedIn(freeAccount({ invites: [INVITE, second] }))
+    const accepts = [...host.querySelectorAll("button")].filter((b) => b.textContent === "Accept")
+    expect(accepts.map((b) => b.dataset.variant)).toEqual(["default", "secondary"])
+  })
+
   it("accepts with the invite's id and shows the church after", async () => {
     rust.change = accountOf({ church: OTHER, churches: [OTHER], invites: [] })
     await signedIn(freeAccount({ invites: [INVITE] }))

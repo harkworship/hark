@@ -14,6 +14,7 @@ import { chooseRemoteRole, startRemote } from "@/engine/remote"
 import { NOT_RUNNING } from "@/engine/not-running"
 import { NO_CODES, NO_HOLD, SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
 import { useSettingsStore } from "@/stores/settings-store"
+import { pass } from "@/test/clock"
 import { RemoteSection } from "./remote-section"
 
 declare global {
@@ -30,7 +31,7 @@ beforeAll(() => {
 })
 
 beforeEach(() => {
-  useSettingsStore.setState({ remoteControl: false, oscControl: false })
+  useSettingsStore.setState({ remoteControl: false, oscControl: false, remoteRelay: false })
   useRemoteStore.setState({
     servers: SERVERS_OFF,
     role: "preacher",
@@ -322,6 +323,53 @@ it("says the copy failed when the clipboard refuses, and clears its timer on unm
   act(() => root.unmount())
   expect(clear).toHaveBeenCalled()
   root = createRoot(document.body.appendChild(document.createElement("div")))
+})
+
+it("says Copied for the whole time after a second copy, not until the first one's time is up", async () => {
+  backend()
+  const writeText = vi.fn(() => Promise.resolve())
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true })
+  stopRemote = startRemote()
+  act(() => root.render(<RemoteSection />))
+  act(() => useSettingsStore.getState().setRemoteControl(true))
+  await settle()
+  act(() =>
+    useRemoteStore.setState({
+      codes: { preacher: { code: "482917", expiresAt: Date.now() + 120_000 }, operator: null },
+    }),
+  )
+  const copy = document.querySelector<HTMLElement>('button[title="Copy code"]')!
+  vi.useFakeTimers()
+  try {
+    await act(async () => copy.click())
+    expect(copy.title).toBe("Copied")
+    await pass(1000)
+    await act(async () => copy.click())
+    await pass(1000)
+    expect(copy.title).toBe("Copied")
+    await pass(1000)
+    expect(copy.title).toBe("Copy code")
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it("turns the relay on only while the phone remote runs", async () => {
+  backend()
+  stopRemote = startRemote()
+  act(() => root.render(<RemoteSection />))
+  const relay = () => document.getElementById("remote-relay")!
+  const on = () => useSettingsStore.getState().remoteRelay
+  expect(relay().getAttribute("aria-disabled")).toBe("true")
+  clickAndPress(relay(), () => expect(on()).toBe(false))
+
+  act(() => useSettingsStore.getState().setRemoteControl(true))
+  await settle()
+  act(() => relay().click())
+  expect(on()).toBe(true)
+  expect(relay().getAttribute("aria-checked")).toBe("true")
+  act(() => relay().click())
+  expect(on()).toBe(false)
 })
 
 it("says why there is no code when Hark stopped it or couldn't make one", async () => {
