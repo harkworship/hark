@@ -7,7 +7,7 @@ import { SPEED_CHOICES } from "@/lib/speed-choices"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useSpeechModel } from "@/lib/speech-model"
-import { cn } from "@/lib/utils"
+import { cn, TALL_HIT } from "@/lib/utils"
 import { Card, SectionHead, SwitchRow } from "./parts"
 import { SpeechModel } from "./speech-model"
 
@@ -67,7 +67,7 @@ export function SpeechSection() {
           <Button
             variant="link"
             size="xs"
-            className="absolute top-4 right-5"
+            className={cn(TALL_HIT, "absolute top-4 right-5")}
             onClick={() => openSettings("api-keys")}
           >
             Add a key

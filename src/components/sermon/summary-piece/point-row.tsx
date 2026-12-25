@@ -10,7 +10,7 @@ import {
   type PointEditing,
 } from "../summary-editing"
 import { isRepeat } from "@/lib/double-click"
-import { cn } from "@/lib/utils"
+import { cn, TALL_HIT } from "@/lib/utils"
 import { useReachesRoom } from "@/stores/reaches-room"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import type { DeckMarks } from "./shared"
@@ -101,6 +101,7 @@ export function PointRow({
               ref={focusRef(i, "edit")}
               variant="outline"
               size="xs"
+              className={TALL_HIT}
               aria-label={`Edit point ${i + 1}`}
               disabled={editing !== null}
               onClick={() => edit.open(i)}
@@ -111,6 +112,7 @@ export function PointRow({
               ref={focusRef(i, "drop")}
               variant="outline"
               size="xs"
+              className={TALL_HIT}
               aria-label={`Drop point ${i + 1}`}
               disabled={editing !== null}
               onClick={(e) => isRepeat(e) || edit.drop(i, text)}

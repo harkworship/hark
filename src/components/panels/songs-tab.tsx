@@ -102,19 +102,29 @@ function HymnalSearch({
 
   return (
     <div className="flex shrink-0 items-center gap-2 border-b border-hairline px-3 py-2">
-      <SearchIcon className="size-3.5 shrink-0 text-text-3" />
-      <Input
-        ref={field}
-        value={query}
-        onChange={(e) => onQueryChange(e.target.value)}
-        placeholder="Search hymns by number or title..."
-        className="h-7 flex-1 text-xs"
-      />
+      {/* The label fills the row's height, so a press beside the field lands in it. */}
+      <label className="-my-1 flex flex-1 items-center gap-2 py-1">
+        <SearchIcon aria-hidden className="size-3.5 shrink-0 text-text-3" />
+        <Input
+          ref={field}
+          value={query}
+          onChange={(e) => onQueryChange(e.target.value)}
+          aria-label="Search hymns by number or title"
+          placeholder="Search hymns by number or title..."
+          className="h-7 flex-1 text-xs"
+        />
+      </label>
       <HymnalSelect />
       <TooltipProvider>
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon-xs" onClick={onManage} aria-label="Manage hymnals">
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              className={TALL_HIT}
+              onClick={onManage}
+              aria-label="Manage hymnals"
+            >
               <FolderInputIcon className="size-3.5" />
             </Button>
           </TooltipTrigger>
@@ -143,7 +153,11 @@ function HymnalSelect() {
         void songActions.refresh()
       }}
     >
-      <SelectTrigger {...hymnalPick.trigger} size="sm" className="h-7 w-[130px] shrink-0 text-xs">
+      <SelectTrigger
+        {...hymnalPick.trigger}
+        size="sm"
+        className={cn(TALL_HIT, "h-7 w-[130px] shrink-0 text-xs")}
+      >
         <SelectValue />
       </SelectTrigger>
       <SelectContent {...hymnalPick.content}>
@@ -243,7 +257,7 @@ function OpenSong({ song }: { song: Song }) {
         <Button
           variant="outline"
           size="sm"
-          className="h-7 shrink-0 gap-1.5 text-xs"
+          className={cn(TALL_HIT, "h-7 shrink-0 gap-1.5 text-xs")}
           // The second press of a double click is a slip, not another copy.
           onClick={(e) => e.detail < 2 && addToSchedule(song, again)}
         >

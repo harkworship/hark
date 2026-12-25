@@ -6,8 +6,9 @@ import { cn } from "@/lib/utils"
 
 /**
  * Mono pill and circle buttons (Figma "Pill button" 42:84, "Circle button"
- * 42:52). Glacier is the next action, Dark a quiet one, Live (red) is only for
- * going on air. Icon sizes make the circle buttons.
+ * 42:52). Glacier is the next action and Dark a quiet one. No button is red:
+ * red marks what the room sees. Icon sizes make the circle buttons. The 32 px
+ * sizes press over 36 px, into the empty space around them.
  */
 const buttonVariants = cva(
   "group/button inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full border border-transparent text-sm font-semibold tracking-[-0.005em] whitespace-nowrap transition-colors outline-none select-none focus-visible:shadow-focus disabled:pointer-events-none disabled:opacity-40 aria-invalid:border-warning [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[18px]",
@@ -20,7 +21,6 @@ const buttonVariants = cva(
           "border-control-line bg-control text-text hover:bg-control-hover active:bg-control-pressed aria-expanded:bg-control-hover",
         // A switch that is on, or the one picked out of a few.
         selected: "border-sel-edge bg-sel text-sel-text",
-        live: "bg-live text-on-live hover:bg-live-hover active:bg-live-pressed",
         outline:
           "border-field-edge text-text hover:bg-control-hover active:bg-control-hover aria-expanded:bg-control-hover",
         ghost:
@@ -31,11 +31,12 @@ const buttonVariants = cva(
       size: {
         default: "h-10 px-[18px] has-[>svg:first-child]:pl-3.5",
         xs: "h-6 gap-1 px-2.5 text-xs has-[>svg:first-child]:pl-2 [&_svg:not([class*='size-'])]:size-3",
-        sm: "h-8 gap-1.5 px-3.5 text-compact has-[>svg:first-child]:pl-2.5 [&_svg:not([class*='size-'])]:size-4",
+        sm: "relative h-8 gap-1.5 px-3.5 text-compact after:absolute after:inset-x-0 after:-inset-y-[3px] has-[>svg:first-child]:pl-2.5 [&_svg:not([class*='size-'])]:size-4",
         lg: "h-12 px-6 has-[>svg:first-child]:pl-[18px] [&_svg:not([class*='size-'])]:size-5",
         icon: "size-10 [&_svg:not([class*='size-'])]:size-5",
         "icon-xs": "size-6 [&_svg:not([class*='size-'])]:size-3.5",
-        "icon-sm": "size-8 [&_svg:not([class*='size-'])]:size-4",
+        "icon-sm":
+          "relative size-8 after:absolute after:-inset-[3px] [&_svg:not([class*='size-'])]:size-4",
         "icon-lg": "size-12 [&_svg:not([class*='size-'])]:size-[22px]",
       },
     },

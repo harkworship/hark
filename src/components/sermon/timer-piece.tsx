@@ -23,7 +23,7 @@ import {
   progress,
   standingText,
 } from "@/lib/sermon-timer"
-import { cn } from "@/lib/utils"
+import { cn, TALL_HIT } from "@/lib/utils"
 import { clampSermonMinutes, useSettingsStore } from "@/stores/settings-store"
 
 const PRESETS = [20, 25, 30, 35, 40, 45]
@@ -250,7 +250,7 @@ function TargetPicker({ minutes }: { minutes: number }) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button ref={trigger} variant="outline" size="xs">
+        <Button ref={trigger} variant="outline" size="xs" className={TALL_HIT}>
           {/* A strip keeps the minutes; the word stays for screen readers. */}
           <span className="piece-strip:sr-only">Target</span> {minutes} min
         </Button>

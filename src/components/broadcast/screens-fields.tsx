@@ -11,6 +11,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { screenFitNote } from "@/lib/screen-geometry"
+import { cn, TALL_HIT } from "@/lib/utils"
 import { useBroadcastStore } from "@/stores"
 import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -189,7 +190,11 @@ export function TransitionField() {
         </FieldLabel>
         <Popover>
           <PopoverTrigger asChild>
-            <Button variant="ghost" size="xs" className="-my-1 shrink-0">
+            <Button
+              variant="ghost"
+              size="xs"
+              className={cn(TALL_HIT, "-my-1 shrink-0 short:after:-inset-y-1")}
+            >
               More
               <span className="sr-only"> transition settings</span>
             </Button>
