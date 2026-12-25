@@ -6,11 +6,10 @@ use super::between_names::{
     corrects, ends_instead, pidgin_na, refusal_lead, refusal_stands, said_on,
 };
 use super::cues::scripture_cue;
-use super::epistles::{
-    family_match, is_johns_letter_word, letter_word, trailing_epistle, trailing_unnumbered,
-};
+use super::epistles::{family_match, is_johns_letter_word, letter_word, trailing_unnumbered};
+use super::formal_names::{ordinal_of, trailing_number};
 use super::mention::Mention;
-use super::{only_cards, Book, DirectDetector, Line, Phase, ORDINAL_TIMEOUT};
+use super::{only_cards, Book, DirectDetector, HeldOrdinal, Joins, Line, Phase, ORDINAL_TIMEOUT};
 use crate::direct::automaton::BookMatch;
 use crate::direct::books::BOOKS;
 use crate::direct::fuzzy;
@@ -202,19 +201,23 @@ impl DirectDetector {
                     && (before.eq_ignore_ascii_case("actually make it")
                         || before.eq_ignore_ascii_case("i mean")))
             {
-                self.pending_ordinal = Some((number, now, Some(false)));
+                self.hold_number(number, now, Joins::Any);
             }
         }
         // "the first epistle of" then "John 1:9", or "1ˢᵗ" then "John 1:9".
         let end = tokens
             .iter()
             .rposition(|token| !matches!(token.kind, Kind::Comma | Kind::Stop));
-        if let Some(number) = end.and_then(|end| trailing_epistle(tokens, end + 1, text)) {
-            self.pending_ordinal = Some((number, now, Some(true)));
+        if let Some((number, joins)) = end.and_then(|end| trailing_number(tokens, end + 1, text)) {
+            self.hold_number(number, now, joins);
         } else if end.is_some_and(|end| trailing_unnumbered(tokens, end + 1)) {
             // 0 holds "the letter of" with no number: it can't be the Gospel.
-            self.pending_ordinal = Some((0, now, Some(true)));
+            self.hold_number(0, now, Joins::Letter);
         }
+    }
+
+    pub(super) fn hold_number(&mut self, number: i32, at: Instant, joins: Joins) {
+        self.pending_ordinal = Some(HeldOrdinal { number, at, joins });
     }
 
     /// "in the Gospel of John chapter 3" then "and in his first letter chapter
@@ -230,11 +233,7 @@ impl DirectDetector {
         };
         let ordinal = at
             .checked_sub(1)
-            .and_then(|before| match tokens[before].kind {
-                Kind::Ordinal(number) => Some(number),
-                Kind::Word(word) => parser::ordinal(word),
-                _ => None,
-            });
+            .and_then(|before| ordinal_of(&tokens[before]));
         let epistle = ordinal
             .filter(|number| (1..=3).contains(number))
             .and_then(|number| BOOKS.iter().find(|book| book.number == 61 + number));

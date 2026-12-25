@@ -5213,3 +5213,71 @@ fn a_psalm_past_a_hundred_is_read_all_in_words() {
     }
     assert!(refs(&["Psalm one, two people came."]).concat().is_empty());
 }
+
+#[test]
+fn a_numbered_book_named_in_full_is_that_book() {
+    for (said, want) in [
+        ("The first book of Kings chapter 18 verse 21.", "1 Kings 18:21"),
+        ("The second book of Samuel, chapter 7, verse 14.", "2 Samuel 7:14"),
+        ("The first book of the Chronicles chapter 29 verse 11.", "1 Chronicles 29:11"),
+        ("First book of Kings 18:21.", "1 Kings 18:21"),
+        ("The 2nd book of the Kings 5 10.", "2 Kings 5:10"),
+        ("The second book of Moses, chapter 3, verse 14.", "Exodus 3:14"),
+        ("The first book of John, chapter 4, verse 8.", "1 John 4:8"),
+        (
+            "A reading from the first letter of Saint Paul to the Corinthians, chapter 13, verse 4.",
+            "1 Corinthians 13:4",
+        ),
+        (
+            "A reading from the second letter of St. Paul the Apostle to the Thessalonians, chapter 3, verse 3.",
+            "2 Thessalonians 3:3",
+        ),
+        ("Paul's second letter to Timothy, chapter 3, verse 16.", "2 Timothy 3:16"),
+        ("The second letter of Paul to Timothy 3 16.", "2 Timothy 3:16"),
+        ("The first letter that Paul wrote to the Corinthians, chapter 13, verse 4.", "1 Corinthians 13:4"),
+        ("The first letter of Peter, chapter 5, verse 7.", "1 Peter 5:7"),
+        ("Peter's first letter, chapter 5, verse 7.", "1 Peter 5:7"),
+        ("Chapter 18 of the first book of Kings, verse 21.", "1 Kings 18:21"),
+    ] {
+        assert_eq!(last_heard(&["John 3:16", said])[..], [format!("{want} auto")], "{said}");
+        assert_eq!(last_heard(&[said])[..], [format!("{want} auto")], "{said} on its own");
+    }
+}
+
+#[test]
+fn a_book_named_in_full_over_two_fragments_is_that_book() {
+    for (first, then, want) in [
+        ("The first book of", "Kings chapter 18 verse 21.", "1 Kings 18:21"),
+        ("The first book", "of Kings, chapter 18, verse 21.", "1 Kings 18:21"),
+        ("The first book of Kings,", "chapter 18 verse 21.", "1 Kings 18:21"),
+        ("The first letter of Paul", "to the Corinthians chapter 13 verse 4.", "1 Corinthians 13:4"),
+        ("The first letter of Paul to the", "Corinthians, chapter 13, verse 4.", "1 Corinthians 13:4"),
+        ("The second letter to Timothy.", "Chapter 3 verse 16.", "2 Timothy 3:16"),
+        ("Our reading is from First", "Kings, chapter 18, verse 21.", "1 Kings 18:21"),
+        ("The first book of", "John, chapter 4, verse 8.", "1 John 4:8"),
+    ] {
+        assert_eq!(
+            last_heard(&["Romans 8:28", first, then])[..],
+            [format!("{want} auto")],
+            "{first} | {then}"
+        );
+    }
+    // Paul wrote no letter of John, and "the first book" on its own is any book.
+    for first in ["The first letter of Paul", "The first book"] {
+        assert_eq!(last_heard(&[first, "John 4:8."])[..], ["John 4:8 auto"], "{first}");
+    }
+}
+
+#[test]
+fn a_number_the_book_has_not_got_names_no_book() {
+    for said in [
+        "The third book of Kings chapter 2 verse 3.",
+        "The sixth book of Moses chapter 2 verse 3.",
+        "The book of Kings chapter 18 verse 21.",
+        "One of the kings, chapter 18 verse 21.",
+        "The first of the kings was Saul.",
+        "The first letter I wrote to Timothy was long.",
+    ] {
+        assert_eq!(last_heard(&[said]), [""; 0], "{said}");
+    }
+}

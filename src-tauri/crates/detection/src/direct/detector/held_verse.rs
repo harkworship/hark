@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use super::epistles::{ends_on_book_number, family_match};
 use super::whole_chapters::CHAPTER_WAIT;
-use super::{only_cards, DirectDetector, Line, GUESS};
+use super::{only_cards, DirectDetector, Joins, Line, GUESS};
 use crate::direct::automaton::BookMatch;
 use crate::direct::parser::{self, Token, HOLD_LATE, HOLD_WINDOW};
 use crate::direct::past_talk::points_back;
@@ -238,9 +238,9 @@ impl DirectDetector {
         let of_a_book = |number: &i32| (1..=3).contains(number);
         let word = said.text.trim_matches(|c: char| !c.is_alphanumeric());
         if let Some(number) = parser::only_number(said.tokens).filter(of_a_book) {
-            self.pending_ordinal = Some((number, said.now, None));
+            self.hold_number(number, said.now, Joins::Loosely);
         } else if let Some(number) = parser::ordinal(word).filter(of_a_book) {
-            self.pending_ordinal = Some((number, said.now, Some(false)));
+            self.hold_number(number, said.now, Joins::Any);
         }
     }
 
@@ -388,7 +388,7 @@ impl DirectDetector {
         last.confidence = GUESS;
         // "Romans 12 1, 2" then "Corinthians 5 17": the 2 was the book's.
         if let Some(number) = book_number {
-            self.pending_ordinal = Some((number, now, None));
+            self.hold_number(number, now, Joins::Loosely);
         }
         grabbed
     }

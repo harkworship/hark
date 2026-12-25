@@ -6,6 +6,7 @@ mod between_names;
 mod continued;
 mod cues;
 mod epistles;
+mod formal_names;
 mod held_verse;
 mod mention;
 mod named;
@@ -25,6 +26,7 @@ use between_names::{inside_a_match, pidgin_na};
 pub(crate) use cues::song_word;
 use cues::{ends_on_cue, song_talk, STAND_TALK};
 use epistles::{family_mention, held_ordinal_john, is_hesitation, spoken_epistles};
+use formal_names::{formal_names, goes_on_with_of};
 use held_verse::{HeldVerse, Hold};
 use named::CONFIDENCE_FUZZY_D1;
 use person_names::NAME_BOOKS;
@@ -146,10 +148,30 @@ enum Gap {
     Stood,
 }
 
-/// An ordinal said last in a fragment, when, and whether it came with "epistle" or "letter" (or
-/// as 1ˢᵗ), so the book after it can only be an epistle. `None` for the last number of a verse
-/// list, which only joins a book that has no unnumbered form.
-type HeldOrdinal = (i32, Instant, Option<bool>);
+/// An ordinal said last in a fragment, for the book the next one may open with.
+#[derive(Clone, Copy)]
+struct HeldOrdinal {
+    number: i32,
+    at: Instant,
+    joins: Joins,
+}
+
+/// Which books a held ordinal can number.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Joins {
+    /// The last number of a verse list: only a book that has no unnumbered form.
+    Loosely,
+    /// "Our text is First".
+    Any,
+    /// "The first book of".
+    Book,
+    /// "The first epistle of" or 1ˢᵗ: only a letter. Number 0 is a letter said without one.
+    Letter,
+    /// "The first letter of Paul to the": only one of Paul's.
+    Paul,
+    /// "The first book", with its "of" still to come.
+    BookToName,
+}
 
 const PENDING_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -305,7 +327,8 @@ impl DirectDetector {
         let ordinal = self
             .pending_ordinal
             .take()
-            .filter(|&(_, at, _)| now.duration_since(at) < ORDINAL_TIMEOUT);
+            .filter(|held| now.duration_since(held.at) < ORDINAL_TIMEOUT)
+            .filter(|held| held.joins != Joins::BookToName || goes_on_with_of(&tokens));
         let carried = self
             .cue_at
             .take()
@@ -353,10 +376,17 @@ impl DirectDetector {
         if !tokens.is_empty() && tokens.iter().all(is_hesitation) {
             self.pending_ordinal = ordinal;
         }
-        if let Some((number, _, Some(letter))) = ordinal {
-            held_ordinal_john(&mut names, tokens, number, letter);
+        if let Some(HeldOrdinal { number, joins, .. }) = ordinal {
+            if !matches!(joins, Joins::Loosely | Joins::Paul) {
+                held_ordinal_john(&mut names, tokens, number, joins == Joins::Letter);
+            }
         }
         spoken_epistles(&mut names, tokens, text);
+        formal_names(
+            &mut names,
+            tokens,
+            ordinal.map(|held| (held.number, held.joins)),
+        );
         if names.is_empty() {
             self.letter_continues_john(tokens);
         }
@@ -383,7 +413,7 @@ impl DirectDetector {
         let by_name = self.named_references(line, names, carried, results);
         continued
             || by_name
-            || self.loosely_named(line, ordinal.map(|(number, ..)| number), results)
+            || self.loosely_named(line, ordinal.map(|held| held.number), results)
     }
 
     /// Notes a fragment that read as no reference, so a bare "verse 5" after it is less sure.

@@ -3,6 +3,7 @@
 use super::between_names::refusal_stands;
 use super::cues::{reading_order, WHOLE_CHAPTER};
 use super::epistles::written_ordinal;
+use super::formal_names::ordinal_of;
 use super::person_names::{after_person_title, name_or_age, name_talk, GIVEN_NAMES, NAME_BOOKS};
 use super::said_numbers::{
     has_colon_form, pair_said, plain_word_is_talk, short_lead, split_digits, verse_count,
@@ -62,8 +63,13 @@ impl<'a> Mention<'a> {
         let name = &text[found.start..found.end];
         let tail = after_own_title(token_span(line.tokens, found.end, until), text, found);
         let words_before = prefix_before(line.tokens, Some(found));
-        let said_chapter = parser::chapter_before(words_before, text);
-        let said_verse = parser::verse_before(words_before);
+        // "Chapter 18 of the first book of Kings".
+        let ahead = match words_before {
+            [ahead @ .., the] if the.is_word("the") && opens_on_ordinal(line, found) => ahead,
+            all => all,
+        };
+        let said_chapter = parser::chapter_before(ahead, text);
+        let said_verse = parser::verse_before(ahead);
         let cue = cue || said_chapter.is_some() || said_verse.is_some();
         let first_word = tail.iter().find(|token| !is_pause(token));
         let licensed = cue || first_word.is_some_and(parser::chapter_word);
@@ -411,4 +417,12 @@ fn opens_sentence(before: &str) -> bool {
 
 fn last_word(text: &str) -> Option<&str> {
     text.trim_end().rsplit(' ').next()
+}
+
+/// A book named by its number first: "the first book of Kings", "1st John".
+fn opens_on_ordinal(line: Line<'_>, found: &BookMatch) -> bool {
+    line.tokens
+        .iter()
+        .find(|token| token.start >= found.start)
+        .is_some_and(|token| ordinal_of(token).is_some())
 }

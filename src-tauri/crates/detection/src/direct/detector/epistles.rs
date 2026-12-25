@@ -1,5 +1,6 @@
-//! Letters named in full: "the first epistle of John", "Peter's second letter", "Corinthians".
+//! John's letters, and names several books share: "the first epistle of John", "Corinthians".
 
+use super::formal_names::{numbered_writing, ordinal_of};
 use crate::direct::automaton::BookMatch;
 use crate::direct::books::{BOOKS, FAMILY_NAMES};
 use crate::direct::parser::{self, Address, Kind, Token};
@@ -89,7 +90,7 @@ const BEFORE_JOHN: &[&str] = &[
 
 /// Where the run of `BEFORE_JOHN` words, commas, colons and dashes that ends at
 /// `index` begins. A full stop only counts after "St".
-fn skip_before_name(tokens: &[Token<'_>], index: usize) -> usize {
+pub(super) fn skip_before_name(tokens: &[Token<'_>], index: usize) -> usize {
     let mut at = index;
     while at > 0 {
         let token = &tokens[at - 1];
@@ -109,23 +110,9 @@ fn skip_before_name(tokens: &[Token<'_>], index: usize) -> usize {
     at
 }
 
-/// "first epistle of", "second letter to the" before the token at `index`:
-/// the number the book carries. "The first letter, John 4 8" has no "of".
-fn epistle_ordinal(tokens: &[Token<'_>], index: usize) -> Option<i32> {
-    let at = skip_before_name(tokens, index);
-    let at = at.checked_sub(1).filter(|&i| letter_word(&tokens[i]))?;
-    // Two spaces of words, "of" and "the", are the usual; no words at all is
-    // only a letter said right before the name, as in "first letter, John".
-    match tokens.get(at.checked_sub(1)?)?.kind {
-        Kind::Ordinal(number) => Some(number),
-        Kind::Word(word) => parser::ordinal(word),
-        _ => None,
-    }
-}
-
 /// "1ˢᵗ John": the superscript letters make one token with the digit, which
 /// reads as no ordinal, so the digit tells which epistle.
-fn superscript_ordinal(tokens: &[Token<'_>], index: usize, text: &str) -> Option<i32> {
+pub(super) fn superscript_ordinal(tokens: &[Token<'_>], index: usize, text: &str) -> Option<i32> {
     let token = tokens.get(index.checked_sub(1)?)?;
     let word = &text[token.start..token.end];
     let (digit, tail) = word.split_at_checked(1)?;
@@ -147,7 +134,8 @@ pub(super) fn spoken_epistles(matches: &mut Vec<BookMatch>, tokens: &[Token<'_>]
             return true;
         }
         let index = tokens.partition_point(|token| token.start < found.start);
-        let ordinal = epistle_ordinal(tokens, index)
+        let ordinal = numbered_writing(tokens, index)
+            .map(|(number, _)| number)
             .or_else(|| superscript_ordinal(tokens, index, text))
             .filter(|number| (1..=3).contains(number));
         if let Some(number) = ordinal {
@@ -168,32 +156,6 @@ pub(super) fn spoken_epistles(matches: &mut Vec<BookMatch>, tokens: &[Token<'_>]
     });
 }
 
-/// The epistle number a fragment ends on, as in "the first epistle of",
-/// "second letter to the" or "1ˢᵗ": `end` is the number of tokens counted.
-pub(super) fn trailing_epistle(tokens: &[Token<'_>], end: usize, text: &str) -> Option<i32> {
-    let at = skip_before_name(tokens, end);
-    if at < end && at > 0 && letter_word(&tokens[at - 1]) {
-        let ordinal = at
-            .checked_sub(2)
-            .and_then(|before| match tokens[before].kind {
-                Kind::Ordinal(number) => Some(number),
-                Kind::Word(word) => parser::ordinal(word),
-                _ => None,
-            });
-        return ordinal.filter(|number| (1..=3).contains(number));
-    }
-    // "First epistle" with its "of" in the next fragment.
-    if end > 1 && letter_word(&tokens[end - 1]) {
-        return match tokens[end - 2].kind {
-            Kind::Word(word) => parser::ordinal(word),
-            Kind::Ordinal(number) => Some(number),
-            _ => None,
-        }
-        .filter(|number| (1..=3).contains(number));
-    }
-    superscript_ordinal(tokens, end, text).filter(|_| end == 1)
-}
-
 /// A fragment ending on "the epistle of" or "in his letter", with no number.
 /// "He wrote a letter" is left alone, since a letter on its own says little.
 pub(super) fn trailing_unnumbered(tokens: &[Token<'_>], end: usize) -> bool {
@@ -204,11 +166,9 @@ pub(super) fn trailing_unnumbered(tokens: &[Token<'_>], end: usize) -> bool {
     let Some(word) = at.checked_sub(1).filter(|&i| letter_word(&tokens[i])) else {
         return false;
     };
-    let ordinal = word.checked_sub(1).is_some_and(|i| match tokens[i].kind {
-        Kind::Ordinal(_) => true,
-        Kind::Word(word) => parser::ordinal(word).is_some(),
-        _ => false,
-    });
+    let ordinal = word
+        .checked_sub(1)
+        .is_some_and(|i| ordinal_of(&tokens[i]).is_some());
     let owned = word
         .checked_sub(1)
         .is_some_and(|i| tokens[i].is_any(&["his", "this", "that", "the", "their"]));
@@ -269,16 +229,15 @@ pub(super) fn held_ordinal_john(
     }
 }
 
+/// "Corinthians 13:4", with its number said in the fragment before, or meaning the one of them
+/// that is open (`context`). "The first letter to the Corinthians" is a name of its own.
 pub(super) fn family_match(
     tokens: &[Token<'_>],
     ordinal: Option<i32>,
     context: Option<i32>,
 ) -> Option<BookMatch> {
-    if ordinal.is_none() && context.is_none() && !tokens.iter().any(letter_word) {
+    if ordinal.is_none() && context.is_none() {
         return None;
-    }
-    if let Some(found) = possessive_letter(tokens) {
-        return Some(found);
     }
     for (index, token) in tokens.iter().enumerate() {
         let Some((_, members)) = FAMILY_NAMES
@@ -290,12 +249,12 @@ pub(super) fn family_match(
         let Some(next) = tokens.get(index + 1) else {
             continue;
         };
-        if !next.is_number() && !parser::chapter_word(next) {
+        if !next.is_number() && !parser::chapter_word(next)
+            || numbered_writing(tokens, index).is_some()
+        {
             continue;
         }
-        // "the second letter to the Corinthians" says its own number.
-        let number = epistle_ordinal(tokens, index)
-            .or(ordinal)
+        let number = ordinal
             .and_then(|value| usize::try_from(value - 1).ok())
             .and_then(|index| members.get(index).copied())
             .or_else(|| context.filter(|book| members.contains(book)))?;
@@ -309,40 +268,4 @@ pub(super) fn family_match(
         });
     }
     None
-}
-
-/// "Peter's second letter 1:3": the letter is the book, so the match spans
-/// "Peter's second letter" and the numbers follow it.
-fn possessive_letter(tokens: &[Token<'_>]) -> Option<BookMatch> {
-    tokens.windows(4).find_map(|run| {
-        let Kind::Word(owner) = run[0].kind else {
-            return None;
-        };
-        let base = owner
-            .strip_suffix("'s")
-            .or_else(|| owner.strip_suffix("’s"))?;
-        let first = if base.eq_ignore_ascii_case("peter") {
-            60
-        } else if base.eq_ignore_ascii_case("john") {
-            62
-        } else {
-            return None;
-        };
-        let Kind::Word(spoken) = run[1].kind else {
-            return None;
-        };
-        let number = parser::ordinal(spoken).filter(|&value| value <= 2 || first == 62)?;
-        if !letter_word(&run[2]) || !(run[3].is_number() || parser::chapter_word(&run[3])) {
-            return None;
-        }
-        let book = first + number - 1;
-        let info = BOOKS.iter().find(|info| info.number == book)?;
-        Some(BookMatch {
-            book_number: book,
-            book_name: info.name,
-            start: run[0].start,
-            end: run[2].end,
-            distance: 0,
-        })
-    })
 }
