@@ -95,10 +95,17 @@ function useJustNow(at: number | undefined): boolean {
 
 type RowState = "show" | "on-air" | "shown"
 
+const ROUND_WHEN_NARROW =
+  "@max-[176px]/heard-card:size-10 @max-[176px]/heard-card:px-0! @max-[176px]/heard-card:[&>span]:sr-only"
+/** The tag takes its share of the row, so Show gives way sooner beside it. */
+const ROUND_BESIDE_SHOWN =
+  "@max-[280px]/heard-card:size-10 @max-[280px]/heard-card:px-0! @max-[280px]/heard-card:[&>span]:sr-only"
+
 /**
- * A heard verse or song (Figma "Heard row"): the reference with Show, an On
- * air tag or a Shown tag, then the verse and when it was heard. "Maybe" goes
- * over one Hark isn't sure of, as on the heard card. Right click,
+ * A heard verse or song (Figma "Heard row"): the reference with Show or an On
+ * air tag, then the verse and when it was heard. One shown before says so and
+ * keeps Show, since a preacher comes back to a verse. "Maybe" goes over one
+ * Hark isn't sure of, as on the heard card. Right click,
  * Shift F10 or the menu key open its menu, with Add to schedule and how Hark
  * heard it. Enter or Space on a row reached with Tab puts it in Preview.
  * Double click shows it.
@@ -168,24 +175,25 @@ function HeardRow({
               {reference}
             </p>
           </div>
-          {/* In the smallest card the tag shrinks to its dot, so the reference
-              can be read. */}
-          {state === "on-air" ? (
-            <AirTag />
-          ) : state === "shown" ? (
+          {/* In the smallest card the On air tag shrinks to its dot and Shown
+              moves to the last line, so the reference can be read. */}
+          {state === "shown" && (
             <Badge variant="outline" className="@max-[160px]/heard-card:hidden">
               Shown
             </Badge>
+          )}
+          {state === "on-air" ? (
+            <AirTag />
           ) : (
             // In a narrow card Show becomes a circle, so the reference keeps the room.
             <Button
               variant="secondary"
-              className="@max-[176px]/heard-card:size-10 @max-[176px]/heard-card:px-0!"
+              className={state === "shown" ? ROUND_BESIDE_SHOWN : ROUND_WHEN_NARROW}
               onClick={onShow}
               aria-label={`Show ${reference}`}
             >
               <ArrowUpRightIcon />
-              <span className="@max-[176px]/heard-card:sr-only">Show</span>
+              <span>Show</span>
             </Button>
           )}
         </div>
@@ -202,6 +210,9 @@ function HeardRow({
           )}
         >
           {[when, meta].filter(Boolean).join(" · ")}
+          {state === "shown" && (
+            <span className="hidden @max-[160px]/heard-card:inline"> · Shown</span>
+          )}
         </p>
       </div>
     </StudioContextMenu>

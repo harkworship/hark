@@ -1,9 +1,11 @@
 const SCROLLS = /(^|[\s:])overflow(-[xy])?-auto(\s|$)/
 const HIDDEN = /(^|[\s:])sr-only(\s|$)/
+/** A button that hides the label in it: `[&>span]:sr-only`. */
+const HIDES_CHILD = /\[&>\S*:sr-only(\s|$)/
 const POSITIONED = /(^|\s)(relative|absolute|fixed|sticky)(\s|$)/
 
-const nearest = (el: Element, rule: RegExp) => {
-  let at = el.parentElement
+function nearest(from: Element | null, rule: RegExp) {
+  let at = from
   while (at && !rule.test(at.className)) at = at.parentElement
   return at
 }
@@ -17,10 +19,11 @@ const nearest = (el: Element, rule: RegExp) => {
  */
 export function looseLabels(host: Element): string[] {
   return [...host.querySelectorAll('[class*="sr-only"]')]
-    .filter((label) => {
-      if (!HIDDEN.test(label.className)) return false
-      const list = nearest(label, SCROLLS)
-      return !!list && !list.contains(nearest(label, POSITIONED))
+    .filter((el) => {
+      if (!HIDDEN.test(el.className)) return false
+      const holder = HIDES_CHILD.test(el.className) ? el : el.parentElement
+      const list = nearest(holder, SCROLLS)
+      return !!list && !list.contains(nearest(holder, POSITIONED))
     })
-    .map((label) => label.textContent ?? "")
+    .map((el) => el.textContent ?? "")
 }

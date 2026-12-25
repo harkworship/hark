@@ -133,7 +133,7 @@ describe("Heard today rows", () => {
   afterEach(() => stopMarking())
 
   it("keeps the round Show button's label in its row, so a long list can't make the desk taller", () => {
-    expect(row("John 3:16").querySelector("[class*=sr-only]")!.textContent).toBe("Show")
+    expect(row("John 3:16").querySelector('[class*="sr-only"]')!.textContent).toBe("Show")
     expect(looseLabels(host)).toEqual([])
   })
 
@@ -197,6 +197,26 @@ describe("Heard today rows", () => {
     expect(row("John 3:16").dataset.heard).toBe("shown")
     expect(row("John 3:16").textContent).toContain("Shown")
     expect(row("John 3:3").dataset.heard).toBe("on-air")
+  })
+
+  it("shows a verse again when it is named again, by its button as by the key", async () => {
+    const onScreen = () => useBroadcastStore.getState().program?.reference
+    const air = (reference: string) =>
+      act(() => useBroadcastStore.setState({ program: { reference, segments: [] } }))
+    air("John 3:16 (KJV)")
+    air("John 3:3 (KJV)")
+    act(() => useDetectionStore.getState().addDetections([detection("John 3:16", 16)]))
+    await pass(1000)
+    expect(rows()[0]).toBe(row("John 3:16"))
+    expect(row("John 3:16").textContent).toContain("Shown")
+
+    const show = row("John 3:16").querySelector<HTMLElement>('[aria-label="Show John 3:16"]')
+    await act(async () => show?.click())
+    expect(onScreen()).toMatch(/^John 3:16/)
+
+    air("John 3:3 (KJV)")
+    await act(async () => void showTopHeard())
+    expect(onScreen()).toMatch(/^John 3:16/)
   })
 
   it("Show fetches the full verse and takes it live", async () => {
