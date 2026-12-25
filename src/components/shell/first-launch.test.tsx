@@ -1806,7 +1806,7 @@ describe("first launch setup", () => {
     starts.next = () =>
       Promise.reject(
         new Error(
-          "Speech on this computer isn't downloaded yet. Download it in Settings > Speech, or use Deepgram.",
+          "Speech on this computer isn't downloaded yet. Download it in Settings > Speech to text, or use Deepgram.",
         ),
       )
     await toTry()

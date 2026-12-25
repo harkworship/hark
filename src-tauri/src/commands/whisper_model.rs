@@ -79,7 +79,7 @@ pub const OLD_PROCESSOR: &str =
     "This computer's processor is too old for speech on this computer. Use Deepgram instead.";
 #[cfg(feature = "whisper")]
 pub const NO_MODEL: &str =
-    "Speech on this computer isn't downloaded yet. Download it in Settings > Speech, or use Deepgram.";
+    "Speech on this computer isn't downloaded yet. Download it in Settings > Speech to text, or use Deepgram.";
 
 fn part_path(dir: &Path) -> PathBuf {
     dir.join(format!("{MODEL_FILE}.part"))

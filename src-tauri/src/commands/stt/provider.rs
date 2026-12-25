@@ -54,7 +54,7 @@ pub(super) fn deepgram_provider(api_key: String) -> Result<SttProvider, String> 
     };
     if api_key.is_empty() {
         // The window opens its key prompt on the first four words (`start.ts`).
-        return Err("No Deepgram API key yet. Add it in Settings > Speech, or switch to Whisper.".into());
+        return Err("No Deepgram API key yet. Add it in Settings > Service keys, or switch to Whisper.".into());
     }
     Ok(SttProvider::Deepgram(DeepgramClient::new(SttConfig {
         api_key,

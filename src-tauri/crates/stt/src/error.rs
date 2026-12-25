@@ -36,12 +36,12 @@ pub enum SttError {
     #[error("parse error: {0}")]
     ParseError(String),
 
-    #[error("The speech model is gone from this computer. Download it in Settings > Speech, or use Deepgram.")]
+    #[error("The speech model is gone from this computer. Download it in Settings > Speech to text, or use Deepgram.")]
     ModelNotFound(String),
 
     #[error(
         "Hark couldn't open the speech model. Close other programs and try again. If that doesn't \
-         help, remove the model in Settings > Speech and download it again."
+         help, remove the model in Settings > Speech to text and download it again."
     )]
     ModelLoadFailed(String),
 

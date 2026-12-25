@@ -95,7 +95,7 @@ The first Rust build takes several minutes. Later ones are incremental. `build:i
 
 ### Speech recognition
 
-Whisper works with no account and no internet once the model is downloaded. It needs a fast computer, so setup and Settings > Speech time this computer first and point a slow one at Deepgram. Deepgram needs an API key. Enter the key in Settings. While you work on Hark, `tauri dev` also reads it from a `.env` file at the repo root:
+Whisper works with no account and no internet once the model is downloaded. It needs a fast computer, so setup and Settings > Speech to text time this computer first and point a slow one at Deepgram. Deepgram needs an API key. Enter the key in Settings. While you work on Hark, `tauri dev` also reads it from a `.env` file at the repo root:
 
 ```
 DEEPGRAM_API_KEY=your_key

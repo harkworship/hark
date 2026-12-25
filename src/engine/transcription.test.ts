@@ -167,7 +167,7 @@ describe("transcription.start", () => {
 
   it("asks for the Deepgram key instead of showing an error when it is missing", async () => {
     mockInvoke.mockRejectedValue(
-      "No Deepgram API key yet. Add it in Settings > Speech, or switch to Whisper.",
+      "No Deepgram API key yet. Add it in Settings > Service keys, or switch to Whisper.",
     )
     const { transcript, ui, transcription } = await load()
 
