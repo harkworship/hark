@@ -94,7 +94,7 @@ function Tile({
             </span>
           )}
         </span>
-        <span className="mt-1 block truncate pr-14 text-compact text-text-2">{theme.name}</span>
+        <span className="mt-0.5 block truncate pr-14 text-compact leading-7 text-text-2">{theme.name}</span>
       </button>
       <div className="absolute right-0 bottom-0 flex gap-0.5">
         <button
@@ -151,7 +151,7 @@ export function ThemesTab() {
         <PlusIcon />
         New theme
       </Button>
-      <div className="mt-4 grid grid-cols-2 gap-x-2 gap-y-3">
+      <div className="mt-4 grid grid-cols-2 gap-x-2 gap-y-1.5">
         {themes.map((t) => (
           <Tile
             key={t.id}
