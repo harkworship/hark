@@ -19,7 +19,7 @@ pub(crate) fn ordinal(word: &str) -> Option<i32> {
 
 /// "eighth", "twentieth" or "8th" as a number, for chapters said as
 /// ordinals. `ordinal` above covers only the three that start book names.
-pub(super) fn chapter_ordinal(word: &str) -> Option<i32> {
+pub(crate) fn chapter_ordinal(word: &str) -> Option<i32> {
     const ORDINALS: [&str; 19] = [
         "first",
         "second",

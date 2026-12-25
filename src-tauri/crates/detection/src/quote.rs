@@ -1,6 +1,7 @@
 //! Text helpers for scripture quoted without a reference.
 
 use crate::direct::automaton::BookMatcher;
+use crate::direct::parser::{chapter_ordinal, parse_spoken_number};
 
 /// Verbs that introduce a quote: "the Bible says", "Jesus said", "it is written".
 const SPEECH_VERBS: &[&str] = &[
@@ -33,33 +34,50 @@ pub fn quote_body(text: &str) -> &str {
 }
 
 /// What to search for a quote: [`quote_body`], or `None` when it keeps fewer
-/// than two significant words or only opens a book. A lone number like "43."
+/// than two significant words or only names a place. A lone number like "43."
 /// matches verses by accident, and so does the "amen." left of "If you have
 /// your Bible, say amen."
 pub fn search_text(text: &str) -> Option<&str> {
     let body = quote_body(text);
-    (hark_bible::significant_word_count(body) >= 2 && !only_opens_a_book(body)).then_some(body)
+    (hark_bible::significant_word_count(body) >= 2 && !only_names_a_place(body)).then_some(body)
 }
 
-/// Words that send the room to a book of the Bible and quote nothing from it.
+/// Words that say which chapter and verse. With no book named, one of these
+/// still makes the text a reference.
+const PLACE_WORDS: &[&str] = &["chapter", "chapters", "verse", "verses"];
+
+/// Words that send the room to a place in the Bible and quote nothing from it.
 const OPENING_WORDS: &[&str] = &[
     "open", "opening", "turn", "turning", "go", "going", "read", "reading", "look", "looking",
     "find", "take", "bible", "bibles", "scripture", "scriptures", "book", "letter", "epistle",
-    "gospel", "chapter", "let", "please", "together", "today", "morning", "evening", "tonight",
+    "gospel", "let", "please", "together", "today", "good", "morning", "evening", "tonight",
+    "church", "next", "through",
 ];
 
-/// Whether the text names a book and says nothing else, as in "Open your
-/// Bibles to the Book of Romans". The KJV ends that letter "Written to the
-/// Romans from Corinthus", so the name alone would find its last verse.
-fn only_opens_a_book(text: &str) -> bool {
+/// Whether the text names a book, chapter or verse and says nothing else, as
+/// in "Open your Bibles to the Book of Romans" or "Let us read verse 18". The
+/// KJV ends that letter "Written to the Romans from Corinthus", so the name
+/// alone would find its last verse.
+fn only_names_a_place(text: &str) -> bool {
     let books = BookMatcher::shared().find_books(text);
-    !books.is_empty()
-        && !word_spans(text).any(|(at, word)| {
-            let named = books.iter().any(|b| at < b.end && b.start < at + word.len());
-            !named
-                && hark_bible::significant_word_count(word) > 0
-                && !OPENING_WORDS.contains(&bare(word).as_str())
+    let is_place = |word: &str| PLACE_WORDS.contains(&bare(word).as_str());
+    (!books.is_empty() || word_spans(text).any(|(_, word)| is_place(word)))
+        && word_spans(text).all(|(at, word)| {
+            books.iter().any(|b| at < b.end && b.start < at + word.len())
+                || hark_bible::significant_word_count(word) == 0
+                || is_place(word)
+                || is_number(word)
+                || OPENING_WORDS.contains(&bare(word).as_str())
         })
+}
+
+/// Whether a word is a number: "16", "5:16,", "sixteen", "twenty-eighth".
+fn is_number(word: &str) -> bool {
+    word.split(|c: char| !c.is_alphanumeric()).filter(|part| !part.is_empty()).all(|part| {
+        part.bytes().all(|b| b.is_ascii_digit())
+            || parse_spoken_number(part).is_some()
+            || chapter_ordinal(part).is_some()
+    })
 }
 
 fn drop_cue(text: &str) -> &str {
@@ -481,6 +499,35 @@ mod tests {
             "And we read from the book of Obadiah today.",
         ] {
             assert_eq!(search_text(call), None, "{call}");
+        }
+    }
+
+    #[test]
+    fn search_text_skips_a_sentence_that_only_names_a_verse() {
+        // "to 1 Thessalonians 5 verse 16." found 1 Thessalonians 1:1 by the book's name, and it
+        // was listed under the verse that was called.
+        for call in [
+            "to 1 Thessalonians 5 verse 16.",
+            "Good morning church, please open your Bibles to 1 Thessalonians 5:16.",
+            "First Thessalonians chapter five, verse sixteen.",
+            "Turn with me to Romans, the eighth chapter and the twenty-eighth verse.",
+            "Let us read verse eighteen.",
+            "Now go to the next chapter, verses 3 to 7.",
+        ] {
+            assert_eq!(search_text(call), None, "{call}");
+        }
+    }
+
+    #[test]
+    fn search_text_keeps_a_quote_that_follows_its_reference() {
+        for quote in [
+            "John 3 verse 16, for God so loved the world.",
+            "Verse 16, rejoice evermore.",
+            "Romans chapter 8 verse 28, all things work together for good.",
+            "First John chapter four, verse eight, God is love.",
+            "Two are better than one.",
+        ] {
+            assert!(search_text(quote).is_some(), "{quote}");
         }
     }
 

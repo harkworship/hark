@@ -64,7 +64,7 @@ pub(super) fn run_semantic_detection<R: Runtime>(
     // like "43.", "In 21" or "Him 54" (all seen live) matches the FTS5 tiers by
     // accident and floods the UI with junk suggestion cards.
     let Some(said) = hark_detection::quote::search_text(transcript) else {
-        log::debug!("[DET-SEMANTIC] Skipping, fewer than 2 significant words");
+        log::debug!("[DET-SEMANTIC] Skipping, it quotes nothing");
         return;
     };
     if names_song_only(app, live, transcript, said) {
