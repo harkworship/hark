@@ -262,7 +262,7 @@ describe("Presentation theme Studio", () => {
     // No page strip, no Master toggle, no Preview, no Templates.
     expect(all("button", "Preview")).toHaveLength(0)
     expect(all("button", "Templates")).toHaveLength(0)
-    expect(all("group", "Slides. Arrows go between them.")).toHaveLength(0)
+    expect(all("group", /^Slides\. /)).toHaveLength(0)
     for (const t of ["Themes", "Elements", "Text", "Uploads", "Background", "Layers"])
       expect(get("button", t)).toBeTruthy()
   })
@@ -289,7 +289,7 @@ describe("Presentation theme Studio", () => {
     expect(ps().themeEditingId).toBeNull()
     expect(ps().isEditorOpen).toBe(true)
     // The deck Studio has its page strip back, and no theme Default styles.
-    expect(get("group", "Slides. Arrows go between them.")).toBeTruthy()
+    expect(get("group", /^Slides\. /)).toBeTruthy()
     expect(all("button", "Default styles")).toHaveLength(0)
     act(() => ps().closeEditor())
   })
@@ -750,6 +750,20 @@ describe("Presentation theme Studio", () => {
       click(get(`button`, `Use ${mine.name} for new presentations`))
       expect(ps().defaultPresentationThemeId).toBe(mine.id)
       expect(document.body.textContent).toContain("Presentation theme · Used for new presentations")
+    })
+
+    it("says a new theme isn't saved until it is, even with nothing changed on it", async () => {
+      click(get("button", "New theme"))
+      expect(get("status", /Unsaved changes/)).toBeTruthy()
+      // Leaving would lose it, so it asks.
+      switchTo("Scripture")
+      click(get("button", "Keep editing"))
+      expect(open()).toBe("new")
+
+      click(doneButton())
+      await written()
+      expect(userThemes().map((t) => t.name)).toEqual(["New theme"])
+      expect(get("status", /All changes saved/)).toBeTruthy()
     })
 
     it("deletes one of your themes after a question, and not a built-in", async () => {

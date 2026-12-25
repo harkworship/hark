@@ -21,7 +21,10 @@ const ps = () => usePresentationStore.getState()
 const bs = () => useBroadcastStore.getState()
 
 interface PresThemeUi {
-  /** The master as it was opened or last saved. The draft is unsaved when it differs in value. */
+  /**
+   * The master as it was opened or last saved. The draft is unsaved when it
+   * differs in value. Null for a new theme, which has never been saved.
+   */
   savedMaster: SlideMaster | null
   savedName: string
   saving: "saving" | "failed" | null
@@ -57,9 +60,11 @@ export function resetView(): void {
 export function openTheme(id?: string, kind?: "presentation" | "summary"): void {
   ps().openThemeDesigner(id, kind)
   const s = ps()
+  // A new theme isn't on disk yet, so it counts as unsaved before its first change.
+  const isKept = s.themes.some((t) => t.id === s.themeEditingId)
   presThemeUi.set({
     ...initial,
-    savedMaster: s.draft?.master ?? null,
+    savedMaster: isKept ? (s.draft?.master ?? null) : null,
     savedName: s.themeDraftName,
   })
   resetView()
