@@ -84,7 +84,7 @@ export function CountdownDialog({
       <DialogContent className="max-w-sm" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>Start countdown</DialogTitle>
-          <DialogDescription>Put a pre-service countdown on the live output.</DialogDescription>
+          <DialogDescription>Put a countdown to the service on screen.</DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-col gap-3">

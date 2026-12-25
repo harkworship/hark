@@ -146,7 +146,7 @@ function PreacherRules() {
       <SwitchRow
         id="preacher-blank"
         title="Allow preacher to blank the screen"
-        detail="Off: only the booth can blank."
+        detail="With this off, only the booth can blank."
       >
         <Switch id="preacher-blank" checked={blank} onCheckedChange={setBlank} />
       </SwitchRow>

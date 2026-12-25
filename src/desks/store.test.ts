@@ -140,6 +140,13 @@ describe("desks", () => {
     expect(desks.get().activeId).toBe("main")
   })
 
+  it("says desk once for a desk whose own name ends in it", () => {
+    desks.create("Harvest desk", "empty")
+    desks.switchTo("main")
+    desks.switchToIndex(3)
+    expect(island.get().notice!.title).toBe("Harvest desk")
+  })
+
   it("does not bring the way back again once a newer notice replaced it", () => {
     desks.switchToIndex(2)
     expect(island.get().notice?.action?.label).toContain("Main")

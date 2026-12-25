@@ -125,6 +125,9 @@ function uniqueName(name: string): string {
 
 const SWITCH_NOTICE = "desk-switch"
 const STANDING_TONES = new Set<NoticeTone>(["warn", "error", "busy"])
+/** "Main desk", and "Harvest desk" for a desk named that already. */
+const deskTitle = (name: string) => (/\bdesk$/i.test(name) ? name : `${name} desk`)
+
 /** Counts switches, so a notice kept back by an open menu is dropped once a newer switch came. */
 let switches = 0
 
@@ -148,13 +151,13 @@ export const desks = {
       const { errors, notice } = island.get()
       const standing = errors[0] ?? notice
       if (standing && standing.id !== SWITCH_NOTICE && STANDING_TONES.has(standing.tone)) {
-        say(`${to.name} desk`)
+        say(deskTitle(to.name))
         return
       }
       island.notify({
         id: SWITCH_NOTICE,
         tone: "info",
-        title: `${to.name} desk`,
+        title: deskTitle(to.name),
         ms: 2000,
         // Back is only right while this desk is the one just left.
         requeue: false,

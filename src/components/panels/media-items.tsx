@@ -68,7 +68,11 @@ function MediaThumb({
       <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-control/40 text-center">
         <AlertTriangleIcon className="size-4 text-warning" />
         <span className="px-1 text-2xs text-text-3">
-          {broken === "missing" ? "File missing" : "Can't play this file"}
+          {broken === "missing"
+            ? "File missing"
+            : media.kind === "image"
+              ? "Can't show this picture"
+              : "Can't play this file"}
         </span>
       </div>
     )

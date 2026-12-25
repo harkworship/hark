@@ -74,9 +74,9 @@ afterEach(() => {
 async function failThumbnail(fileThere: boolean) {
   exists.mockResolvedValue(fileThere)
   await act(async () => root.render(<MediaTab />))
-  const video = host.querySelector("video")!
+  const picture = host.querySelector("video, img")!
   await act(async () => {
-    video.dispatchEvent(new Event("error"))
+    picture.dispatchEvent(new Event("error"))
   })
   for (let i = 0; i < 3; i++) await act(async () => {})
   expect(exists).toHaveBeenCalledWith(clip.path)
@@ -87,6 +87,13 @@ describe("a media tile that won't show", () => {
     await failThumbnail(false)
     expect(host.textContent).toContain("File missing")
     expect(host.textContent).not.toContain("Can't play")
+  })
+
+  it("says it can't show a picture that is there, as pictures don't play", async () => {
+    useMediaStore.setState({ items: [{ ...clip, kind: "image" }] })
+    await failThumbnail(true)
+    expect(host.textContent).toContain("Can't show this picture")
+    expect(host.textContent).not.toContain("play")
   })
 
   it("says it can't play a file that is there", async () => {
