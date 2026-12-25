@@ -86,7 +86,7 @@ export function newTheme(): void {
 
 /**
  * Delete one of your themes. A default it held goes back to the first
- * built-in theme. The theme open here has no Delete, so it is never this one.
+ * built-in theme. The theme open here can't be deleted, so it is never this one.
  */
 export function deleteTheme(id: string): void {
   themeUi.set({ deleting: null })

@@ -136,13 +136,15 @@ function LookTile({
   )
 }
 
-/** Open, make the default or delete one of your own themes. The open one can only be made the default. */
+/** Open, make the default or delete one of your own themes. The open one can't be deleted, and the menu says so. */
 function OwnThemeMenu({ look }: { look: Look }) {
   const song = useThemeUi((s) => s.mode === "song")
+  const isOpen = useBroadcastStore((s) => s.editingThemeId === look.id)
   const kind = song ? "song" : "scripture"
   return (
     <StudioMenu
       align="end"
+      title={isOpen ? "Open another theme to delete this one" : undefined}
       onOpenChange={menuOpen}
       trigger={
         <Button
@@ -163,7 +165,13 @@ function OwnThemeMenu({ look }: { look: Look }) {
           checked: isDefault,
           onSelect: () => !isDefault && s.setDefaultTheme(kind, look.id),
         }
-        if (look.id === s.editingThemeId) return [use]
+        const bin = {
+          label: "Delete theme",
+          icon: Trash2Icon,
+          onSelect: () => themeUi.set({ deleting: look.id }),
+          disabled: isOpen,
+        }
+        if (isOpen) return [use, "separator", bin]
         return [
           {
             label: "Open in the studio",
@@ -172,11 +180,7 @@ function OwnThemeMenu({ look }: { look: Look }) {
           },
           use,
           "separator",
-          {
-            label: "Delete theme",
-            icon: Trash2Icon,
-            onSelect: () => themeUi.set({ deleting: look.id }),
-          },
+          bin,
         ]
       }}
     />

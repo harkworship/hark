@@ -2712,6 +2712,9 @@ describe("Theme Studio", () => {
       // Built-in looks have no menu, so they can't be deleted.
       expect(all("button", /options$/).map(nameOf)).toEqual(["Sunday night options"])
       menu("Sunday night")
+      expect(document.querySelector('[role="menu"]')!.textContent).not.toContain(
+        "Open another theme",
+      )
       click(get("menuitem", "Delete theme"))
       const ask = get("alertdialog", /Delete Sunday night/)
       expect(ask.textContent).toContain("Classic Dark takes its place")
@@ -2805,9 +2808,12 @@ describe("Theme Studio", () => {
 
       click(get("button", "Looks"))
       menu("New theme")
-      // It is open already, and it can't be deleted from under itself.
+      // It is open already, and it can't be deleted from under itself. The menu says how to.
       expect(all("menuitem", "Open in the studio")).toHaveLength(0)
-      expect(all("menuitem", "Delete theme")).toHaveLength(0)
+      expect(get("menuitem", "Delete theme").getAttribute("aria-disabled")).toBe("true")
+      expect(document.querySelector('[role="menu"]')!.textContent).toContain(
+        "Open another theme to delete this one",
+      )
       click(get("menuitem", "Use for Scripture"))
       expect(bs().scriptureThemeId).toBe(d().id)
       expect(studio().textContent).not.toContain("Not the default")
