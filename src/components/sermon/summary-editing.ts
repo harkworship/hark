@@ -137,7 +137,7 @@ function dropPoint(index: number, was: string): boolean {
       label: "Undo",
       run: () => {
         if (!useSermonSummaryStore.getState().restorePoints(before, after)) {
-          notify.info("Could not undo", { detail: "The summary has changed since." })
+          notify.info("Couldn't undo", { detail: "The summary has changed since." })
         }
       },
     },

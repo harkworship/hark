@@ -375,7 +375,7 @@ function toggle(screen: Screen): Promise<void> {
   const run = (open ? hide(screen) : show(screen).then((p) => sayFallback(screen, p))).catch(
     (e: unknown) => {
       notify.error(
-        screen === "live" ? "Could not change the output" : "Could not change the stage display",
+        screen === "live" ? "Couldn't change the output" : "Couldn't change the stage display",
         { id: `change-${screen}`, detail: String(e) },
       )
       refresh()

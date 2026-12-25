@@ -35,7 +35,7 @@ export const run = {
    * The session whose provider said it is ready: stt_connected, stt_late (Deepgram's
    * live socket is blocked and REST carries the words), or for Whisper its words.
    * A Deepgram word alone never counts, so a start that ends before one of those
-   * says "Could not start", and one that ends after says "stopped". Whisper replies
+   * says "Couldn't start", and one that ends after says "stopped". Whisper replies
    * to the start before its model loads, so the reply alone does not mean listening
    * began.
    */

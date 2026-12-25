@@ -185,7 +185,7 @@ describe("transcription.start", () => {
     await transcription.start()
 
     expect(ui.getState().keyPrompt).toBeNull()
-    expect(mockError).toHaveBeenCalledWith("Could not start transcription", {
+    expect(mockError).toHaveBeenCalledWith("Couldn't start transcription", {
       detail: "Whisper model not found",
     })
   })
@@ -1177,7 +1177,7 @@ describe("backend events", () => {
 
     expect(island.get().serviceStart).toBe(0)
     expect(transcript.getState().isTranscribing).toBe(false)
-    expect(mockError).toHaveBeenCalledWith("Could not start transcription", {
+    expect(mockError).toHaveBeenCalledWith("Couldn't start transcription", {
       detail: "Whisper model failed to load",
     })
     expect(mockError).not.toHaveBeenCalledWith("Transcription stopped", expect.anything())
@@ -1196,7 +1196,7 @@ describe("backend events", () => {
     // The next start never gets ready.
     await transcription.start()
     emit("stt_ended", { error: "Whisper model failed to load", translation_id: 1, revision: 1 })
-    expect(mockError).toHaveBeenLastCalledWith("Could not start transcription", {
+    expect(mockError).toHaveBeenLastCalledWith("Couldn't start transcription", {
       detail: "Whisper model failed to load",
     })
 
@@ -1554,13 +1554,13 @@ describe("backend events", () => {
       return loaded
     }
 
-    it("is not ready from words alone, so an end then says Could not start", async () => {
+    it("is not ready from words alone, so an end then says Couldn't start", async () => {
       await deepgram()
       const { island } = await import("./island")
       emit("transcript_final", { text: "for God so loved", is_final: true, confidence: 0.9 })
       expect(island.get().serviceStart).toBe(0)
       emit("stt_ended", { error: "Can't reach Deepgram.", translation_id: 1, revision: 1 })
-      expect(mockError).toHaveBeenLastCalledWith("Could not start transcription", {
+      expect(mockError).toHaveBeenLastCalledWith("Couldn't start transcription", {
         detail: "Can't reach Deepgram.",
       })
     })

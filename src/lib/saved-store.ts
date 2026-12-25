@@ -56,7 +56,7 @@ export async function saveOrReport(
     console.error(`[saved-data] ${name} was not saved`, e)
     // Some reasons are whole sentences and some are not.
     const reason = String(e).replace(/\.$/, "")
-    notify.error(`Could not save the ${what}`, {
+    notify.error(`Couldn't save the ${what}`, {
       id,
       detail: `${reason}. Recent changes are not on disk and are lost if Hark closes before a save works. Hark tries again on the next change.`,
     })

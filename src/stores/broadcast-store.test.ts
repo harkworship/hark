@@ -330,7 +330,7 @@ describe("saving themes in the background", () => {
       expect(errors).toHaveLength(1)
       expect(errors[0]).toMatchObject({
         id: "save-failed:broadcast-themes.json",
-        title: "Could not save the scripture and song themes",
+        title: "Couldn't save the scripture and song themes",
       })
       expect(errors[0].detail).toContain("disk full")
     } finally {

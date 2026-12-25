@@ -151,7 +151,7 @@ export async function begin(
     if (msg.includes(MISSING_DEEPGRAM_KEY_MARKER)) {
       useUiStore.getState().setKeyPrompt("deepgram")
     } else if (failure.ownedFor !== id) {
-      notify.error("Could not start transcription", { detail: msg })
+      notify.error("Couldn't start transcription", { detail: msg })
     }
     failure.ownedFor = null
     failure.refusal = msg

@@ -59,7 +59,7 @@ function updateTheme(before: PresentationTheme) {
       label: "Undo",
       run: () => {
         if (!ps().restoreTheme(before, after))
-          notify.info("Could not undo", { detail: "The theme has changed since." })
+          notify.info("Couldn't undo", { detail: "The theme has changed since." })
       },
     },
   })

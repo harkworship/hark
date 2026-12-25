@@ -268,7 +268,7 @@ describe("showing a screen on the picked display", () => {
 
     expect(useOutputStore.getState().outputOpen).toBe(false)
     expect(notice()).toEqual({
-      title: "Could not change the output",
+      title: "Couldn't change the output",
       detail: "That display isn't connected now. Choose the screen again.",
     })
   })

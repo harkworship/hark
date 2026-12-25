@@ -5533,7 +5533,7 @@ describe("colour panel", () => {
       undo()
       expect(mine()).toBe(later)
       expect(island.get().notice).toMatchObject({
-        title: "Could not undo",
+        title: "Couldn't undo",
         detail: "The theme has changed since.",
       })
     })

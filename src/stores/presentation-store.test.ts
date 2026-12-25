@@ -294,7 +294,7 @@ describe("saving the deck library", () => {
     }))
     expect(await flushPresentations()).toBe(false)
     expect(error).toHaveBeenCalledWith(
-      "Could not save the presentations",
+      "Couldn't save the presentations",
       expect.objectContaining({ id: "save-failed:decks" }),
     )
 
@@ -323,7 +323,7 @@ describe("saving the deck library", () => {
     expect(await flushPresentations()).toBe(false)
     expect(island.get().errors).toMatchObject([
       {
-        title: "Could not save the presentations",
+        title: "Couldn't save the presentations",
         detail: expect.stringContaining("1 of 3 presentations could not be written (disk full)"),
       },
     ])
@@ -346,7 +346,7 @@ describe("saving the deck library", () => {
     }))
     expect(await flushPresentations()).toBe(false)
     expect(island.get().errors).toMatchObject([
-      { title: "Could not save the presentations", detail: expect.stringContaining("disk full") },
+      { title: "Couldn't save the presentations", detail: expect.stringContaining("disk full") },
     ])
 
     disk.failIndexWith(null)

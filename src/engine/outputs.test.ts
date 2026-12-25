@@ -662,7 +662,7 @@ describe("a screen window that can't keep up", () => {
       refusals.get(hide)!("the window is gone")
       await failing
       expect(said()).toEqual([
-        screen === "live" ? "Could not change the output" : "Could not change the stage display",
+        screen === "live" ? "Couldn't change the output" : "Couldn't change the stage display",
       ])
 
       const again = outputs.toggle(screen)

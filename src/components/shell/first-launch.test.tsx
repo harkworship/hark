@@ -1764,7 +1764,7 @@ describe("first launch setup", () => {
     await act(async () => Promise.resolve())
     const errors = island.get().errors
     expect(errors).toHaveLength(1)
-    expect(errors[0]).toMatchObject({ title: "Could not start transcription", detail: "HTTP 401" })
+    expect(errors[0]).toMatchObject({ title: "Couldn't start transcription", detail: "HTTP 401" })
   })
 
   it("says on the island why Try it failed when Skip comes while it stops", async () => {
@@ -1998,7 +1998,7 @@ describe("first launch setup", () => {
       starts.next = () => new Promise((_, reject) => (fail = reject))
       await startThenSkip()
       await act(async () => fail(new Error("Audio device busy")))
-      expect(island.get().errors).toMatchObject([{ title: "Could not start transcription" }])
+      expect(island.get().errors).toMatchObject([{ title: "Couldn't start transcription" }])
     })
 
     it("says the speech service ending on the island", async () => {
@@ -2042,7 +2042,7 @@ describe("first launch setup", () => {
     act(() => button("Skip setup for now")!.click())
     starts.next = () => Promise.reject(new Error("Audio device busy"))
     await act(async () => void (await transcription.start()))
-    expect(island.get().errors).toMatchObject([{ title: "Could not start transcription" }])
+    expect(island.get().errors).toMatchObject([{ title: "Couldn't start transcription" }])
   })
 
   it("leaves focus where it is when it comes back", () => {

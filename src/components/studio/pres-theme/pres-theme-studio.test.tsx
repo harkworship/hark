@@ -485,7 +485,7 @@ describe("Presentation theme Studio", () => {
       click(doneButton())
       await written()
       expect(island.get().errors.map((e) => e.title)).toEqual([
-        "Could not save the presentation themes",
+        "Couldn't save the presentation themes",
       ])
     })
 

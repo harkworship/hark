@@ -71,5 +71,5 @@ it("says when a change to the kit is not saved", async () => {
   await hydrateBrandKit()
   useBrandStore.getState().addColour("#ffffff")
   await vi.advanceTimersByTimeAsync(LATER)
-  expect(error()).toMatchObject({ tone: "error", title: "Could not save the brand kit" })
+  expect(error()).toMatchObject({ tone: "error", title: "Couldn't save the brand kit" })
 })

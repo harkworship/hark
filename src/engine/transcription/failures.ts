@@ -116,7 +116,7 @@ export function releaseErrors(): void {
   // A failure that landed before its caller waited was never said.
   if (failure.own?.id === failure.ownStart) {
     failure.reportedFor = failure.own.origin
-    notify.error("Could not start transcription", { detail: failure.own.why })
+    notify.error("Couldn't start transcription", { detail: failure.own.why })
   }
   failure.own = null
 }

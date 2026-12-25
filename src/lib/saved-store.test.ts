@@ -31,6 +31,6 @@ describe("a save that fails", () => {
     await saveOrReport("schedule", "schedule", full)
 
     await saveOrReport("decks", "presentations", () => Promise.resolve())
-    expect(island.get().errors.map((n) => n.title)).toEqual(["Could not save the schedule"])
+    expect(island.get().errors.map((n) => n.title)).toEqual(["Couldn't save the schedule"])
   })
 })

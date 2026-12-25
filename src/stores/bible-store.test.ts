@@ -181,7 +181,7 @@ describe("bible store persistence", () => {
         const { island } = await import("@/engine/island")
         expect(island.get().errors).toEqual([
           expect.objectContaining({
-            title: "Could not save the Bible translation",
+            title: "Couldn't save the Bible translation",
             id: "save-failed:bible.json",
           }),
         ])

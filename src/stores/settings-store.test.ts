@@ -551,7 +551,7 @@ describe("settings store", () => {
     const errors = island.get().errors
     expect(errors).toHaveLength(1)
     expect(errors[0]).toMatchObject({
-      title: "Could not save the settings",
+      title: "Couldn't save the settings",
       id: "save-failed:settings.json",
     })
     expect(errors[0].detail).toContain("disk full")

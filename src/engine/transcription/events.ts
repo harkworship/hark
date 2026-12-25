@@ -128,7 +128,7 @@ export function startTranscriptionEvents(): () => void {
           detail: error ?? PROVIDER_CLOSED,
         })
       } else {
-        notify.error("Could not start transcription", {
+        notify.error("Couldn't start transcription", {
           detail: error ?? "The speech provider stopped before it was ready.",
         })
       }
