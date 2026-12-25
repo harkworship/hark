@@ -125,6 +125,41 @@ const WAYS: Record<string, () => Promise<void>> = {
   },
 }
 
+describe("the tiles follow the field", () => {
+  /** The tiles brought into view, in order, by the number on them. */
+  let shown: (string | null)[]
+  beforeEach(() => {
+    shown = []
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+      shown.push(this.textContent)
+    })
+  })
+
+  it("brings a typed verse into view", async () => {
+    await act(async () => search.openPicker())
+    await settle()
+    await keys("john 3:16")
+    expect(chosen()).toEqual(["16"])
+    expect(shown.at(-1)).toBe("16")
+  })
+
+  it("brings the verse into view when the picker opens on it", async () => {
+    await act(async () => search.openPicker("John 3:16"))
+    await settle()
+    expect(shown.at(-1)).toBe("16")
+  })
+
+  it("brings the chapter back into view on the way back from its verses", async () => {
+    await act(async () => search.openPicker("John 3:16"))
+    await settle()
+    const back = [...document.querySelectorAll("button")].find((b) => b.textContent === "Chapters")!
+    await act(async () => back.click())
+    await settle()
+    expect(chosen()).toEqual(["3"])
+    expect(shown.at(-1)).toBe("3")
+  })
+})
+
 describe.each(Object.keys(WAYS))("typing after %s picks the chapter", (way) => {
   beforeEach(async () => {
     await WAYS[way]!()

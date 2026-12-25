@@ -161,7 +161,7 @@ describe("Bible picker", () => {
   })
 
   it("lets the words give way to the verse numbers in a short window, so only they scroll", async () => {
-    await open("John 3:")
+    await open("John 3:16")
     // jsdom lays nothing out, so this checks the classes. The body scrolls once its parts can't shrink.
     const words = document.querySelector('[aria-label="Verse preview"]')!
     const dock = words.parentElement!
@@ -173,6 +173,13 @@ describe("Bible picker", () => {
     expect(words.firstElementChild!.classList).toContain("overflow-y-auto")
     // Nor does the padding under the words count twice.
     expect([...dock.classList]).toEqual(expect.arrayContaining(["pb-4", "-mb-4", "-bottom-4"]))
+  })
+
+  it("has no second scroll bar beside the verse numbers before one is picked", async () => {
+    await open("John 3:")
+    const words = document.querySelector('[aria-label="Verse preview"]')!.firstElementChild!
+    expect(words.textContent).toContain("John 3")
+    expect(words.classList).not.toContain("overflow-y-auto")
   })
 
   it("sends a typed reference on Enter", async () => {

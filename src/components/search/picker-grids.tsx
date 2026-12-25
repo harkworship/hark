@@ -315,7 +315,17 @@ export function VersesGrid({
           aria-label="Verse preview"
           className="flex min-h-0 flex-col rounded-card bg-inset py-4"
         >
-          <div ref={fadeEdges} className="max-h-48 fade-edges overflow-y-auto px-5">
+          <div
+            // A new box when the first verse is picked or the last let go, so it starts at the top.
+            key={picked.length > 0 ? "picked" : "taste"}
+            ref={fadeEdges}
+            className={cn(
+              "max-h-48 fade-edges px-5",
+              // Until a verse is picked, the words are a taste of the chapter. The
+              // grid may scroll then, and two scroll bars side by side are one too many.
+              picked.length > 0 ? "overflow-y-auto" : "overflow-hidden",
+            )}
+          >
             <p className="pb-2 text-compact text-text-2">
               <span className="font-display text-[22px] font-semibold text-text">
                 {pickName ?? name}

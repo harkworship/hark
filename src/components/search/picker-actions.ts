@@ -12,7 +12,7 @@ const NUMBER_COLS = 15
 
 /** What a tile or a Back button does to the reference in the field. */
 export function pickerMoves(p: Picker) {
-  const { books, step, verses, pending, stepKey, moving, setCursor, setEnd } = p
+  const { books, step, pending, stepKey, moving, setCursor, setEnd } = p
 
   // The grid and its buttons show the field as it was a beat ago. Acting on
   // them now would act on that, not on what the field says.
@@ -52,7 +52,6 @@ export function pickerMoves(p: Picker) {
       search.setReference(referenceText(step.book, step.chapter, n))
     }
     setEnd({ key, n })
-    document.getElementById(`pick-${tileOf(verses, n)}`)?.scrollIntoView({ block: "nearest" })
   }
 
   return { openBook, openChapter, backToBooks, backToChapters, pickVerse }
@@ -212,7 +211,6 @@ export function onPickerKey(
         : gridMove(at, [step.book.chapters], NUMBER_COLS, e.key)
     if (next == null) return
     setCursor({ key: stepKey, i: next })
-    document.getElementById(`pick-${next}`)?.scrollIntoView({ block: "nearest" })
   } else if (verses.length > 0) {
     if (moving == null) return moves.pickVerse(verses[0]!.verse, false)
     const next = tileBeside(verses, moving, e.key)

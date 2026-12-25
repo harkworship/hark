@@ -1,4 +1,4 @@
-import { Suspense, useRef } from "react"
+import { Suspense, useEffect, useRef } from "react"
 import {
   ArrowUpRightIcon,
   ChevronRightIcon,
@@ -104,6 +104,14 @@ function PickerBody() {
   const moves = pickerMoves(p)
   const commit = pickerCommit(p)
   const status = pickerStatus(p)
+  const { stepKey } = p
+  const { activeTile } = status
+
+  // The marked tile stays in view however it was picked: typed, clicked,
+  // stepped to, or there already when the picker opened.
+  useEffect(() => {
+    if (activeTile) document.getElementById(activeTile)?.scrollIntoView({ block: "nearest" })
+  }, [stepKey, activeTile])
 
   // The button that goes back leaves with its step. The keys go on in the field.
   function toBooks() {
@@ -129,7 +137,7 @@ function PickerBody() {
             aria-label="Reference"
             aria-expanded={status.listOpen}
             aria-controls={status.listOpen ? "picker-grid" : undefined}
-            aria-activedescendant={status.activeTile}
+            aria-activedescendant={activeTile}
             aria-autocomplete="list"
             value={reference}
             placeholder="Type a reference, like John 3:16"
@@ -156,8 +164,8 @@ function PickerBody() {
       <div
         className={cn(
           "flex h-[min(520px,56vh)] flex-col overflow-y-auto px-6 py-4 transition-opacity",
-          // Scroll the cursor clear of the docked preview.
-          step.kind !== "books" && "scroll-pb-64",
+          // Scroll the cursor clear of the step's title and the docked preview.
+          step.kind !== "books" && "scroll-pt-16 scroll-pb-64",
           pending && "opacity-70 delay-150",
         )}
         inert={pending}
