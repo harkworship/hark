@@ -172,7 +172,7 @@ pub async fn wait_for_code(
                 }
                 Err(e) => {
                     return Err(CloudError::internal(format!(
-                        "Hark could not listen for the sign-in: {e}"
+                        "Hark couldn't listen for the sign-in: {e}"
                     )));
                 }
             },

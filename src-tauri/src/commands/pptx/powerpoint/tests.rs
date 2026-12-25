@@ -115,13 +115,13 @@ fn at(script: &str, needle: &str) -> usize {
 fn a_stopped_export_names_each_step_that_failed() {
     let note = cleanup_note("PARTIAL close alerts\r\n");
     assert!(
-        note.contains("could not close its copy of the deck or restore PowerPoint's alert setting"),
+        note.contains("couldn't close its copy of the deck or restore PowerPoint's alert setting"),
         "{note}"
     );
     assert!(note.contains("Task Manager"), "{note}");
     assert!(cleanup_note("PARTIAL security").contains("macro setting"));
-    assert!(cleanup_note("PARTIAL quit").contains("could not close PowerPoint"));
-    assert!(cleanup_note("UNKNOWN").contains("could not tell which PowerPoint"));
+    assert!(cleanup_note("PARTIAL quit").contains("couldn't close PowerPoint"));
+    assert!(cleanup_note("UNKNOWN").contains("couldn't tell which PowerPoint"));
 }
 
 #[test]

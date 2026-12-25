@@ -149,16 +149,16 @@ fn cleanup_note(stdout: &str) -> String {
                 })
                 .collect();
             let steps = if steps.is_empty() { "put PowerPoint back".to_string() } else { steps.join(" or ") };
-            format!("Hark stopped the export but could not {steps}. {CLOSE_IT}")
+            format!("Hark stopped the export but couldn't {steps}. {CLOSE_IT}")
         }
         "GONE" => "Hark stopped the export. PowerPoint is no longer running.".to_string(),
         "STUCK" => format!("Hark stopped the export. PowerPoint started but did not answer, so Hark left it as it is. {CLOSE_IT}"),
         "UNKNOWN" => {
-            format!("Hark stopped the export but could not tell which PowerPoint it used, so it left PowerPoint as it is. {CLOSE_IT}")
+            format!("Hark stopped the export but couldn't tell which PowerPoint it used, so it left PowerPoint as it is. {CLOSE_IT}")
         }
         "UNCHANGED" => "Hark stopped the export. PowerPoint may be showing a dialog. Close it if it is open.".to_string(),
         _ => {
-            "Hark stopped the export but could not close PowerPoint. It may still run in the \
+            "Hark stopped the export but couldn't close PowerPoint. It may still run in the \
              background. Close it in Task Manager before you import again."
                 .to_string()
         }

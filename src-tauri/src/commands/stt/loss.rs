@@ -20,7 +20,7 @@ fn audio_behind(whisper_fell_behind: bool, lost_ms: u64) -> String {
         // Whisper reads nothing while a start waits for the last session's worker, so a
         // start can lose speech too.
         format!(
-            "Whisper could not keep up, so about {seconds} {unit} of the sermon {was}n't \
+            "Whisper couldn't keep up, so about {seconds} {unit} of the sermon {was}n't \
              transcribed. It was still starting, or this computer is too slow for this model. \
              If it happens again, close other programs or choose a smaller model in Settings."
         )

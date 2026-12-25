@@ -351,7 +351,7 @@ async fn no_server_is_offline() {
         .await
         .unwrap_err();
     assert_eq!(err.kind, Kind::Offline);
-    assert!(err.message.contains("Could not reach"));
+    assert!(err.message.contains("Couldn't reach"));
 }
 
 #[tokio::test]
@@ -592,7 +592,7 @@ async fn sign_in_says_so_when_the_browser_will_not_open() {
         .await
         .unwrap_err();
     assert_eq!(err.kind, Kind::Internal);
-    assert!(err.message.contains("could not open your browser"));
+    assert!(err.message.contains("couldn't open your browser"));
 }
 
 #[tokio::test]

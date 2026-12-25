@@ -19,7 +19,7 @@ pub(super) static WHISPER_SLOT: std::sync::OnceLock<Arc<hark_stt::WorkerSlot>> =
 pub(super) const OLD_WORKER_WAIT: Duration = Duration::from_secs(20);
 
 const OLD_WORKER_STILL_RUNNING: &str = "The last Whisper session was still running, so a new \
-     one could not start. Press Start listening to try again.";
+     one couldn't start. Press Start listening to try again.";
 
 /// Wait for the Whisper worker slot and take it. A stop wins over the wait, even when the
 /// slot is free, so a session stopped before its task ran loads nothing. A worker that

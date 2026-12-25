@@ -108,10 +108,10 @@ fn copy_file(path: &Path, now: u128) -> Result<(), String> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(format!("Could not read {}: {e}", path.display())),
+        Err(e) => return Err(format!("Couldn't read {}: {e}", path.display())),
     };
     let copy = keep_copy(path, &bytes, now)
-        .map_err(|e| format!("{} could not be copied: {e}", path.display()))?;
+        .map_err(|e| format!("{} couldn't be copied: {e}", path.display()))?;
     log::warn!("[saved-data] {} holds nothing usable. Copy kept at {}", path.display(), copy.display());
     Ok(())
 }
@@ -143,7 +143,7 @@ fn check_file(path: &Path, now: u128) -> Result<(), String> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(format!("Could not read {}: {e}", path.display())),
+        Err(e) => return Err(format!("Couldn't read {}: {e}", path.display())),
     };
     // A write cut off by a crash or a full disk left nothing, in a Hark from before
     // `saved_files.rs`. There is nothing in it to keep, so it counts as missing and the store starts empty.
@@ -157,7 +157,7 @@ fn check_file(path: &Path, now: u128) -> Result<(), String> {
         return Ok(());
     };
     let copy = keep_copy(path, &bytes, now)
-        .map_err(|e| format!("{} does not parse ({parse}) and could not be copied: {e}", path.display()))?;
+        .map_err(|e| format!("{} does not parse ({parse}) and couldn't be copied: {e}", path.display()))?;
     log::error!("[saved-data] {} does not parse: {parse}. Copy kept at {}", path.display(), copy.display());
     Err(format!(
         "{} does not parse ({parse}). It was not loaded, and a copy is kept at {}",

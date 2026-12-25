@@ -127,7 +127,7 @@ impl CloudError {
         } else {
             Self::new(
                 Kind::Offline,
-                "Could not reach Hark Cloud. Check the internet connection and try again.",
+                "Couldn't reach Hark Cloud. Check the internet connection and try again.",
             )
         }
     }

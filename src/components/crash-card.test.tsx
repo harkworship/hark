@@ -230,7 +230,7 @@ describe("Reload Hark", () => {
     crash()
     await act(async () => button("Reload Hark")!.click())
     expect(reload).not.toHaveBeenCalled()
-    expect(host.textContent).toContain("could not be saved")
+    expect(host.textContent).toContain("couldn't be saved")
   })
 
   it("does not wait on a write that hangs", async () => {
@@ -243,7 +243,7 @@ describe("Reload Hark", () => {
     vi.useRealTimers()
     // It could not say the work is saved, so it asks again before it reloads.
     expect(reload).not.toHaveBeenCalled()
-    expect(host.textContent).toContain("could not be saved")
+    expect(host.textContent).toContain("couldn't be saved")
     await act(async () => button("Reload anyway")!.click())
     expect(reload).toHaveBeenCalledTimes(1)
   })

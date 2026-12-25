@@ -117,7 +117,7 @@ export async function initBiblePersistence(): Promise<void> {
     })
   } catch (e) {
     console.error("[bible] Failed to init persistence subscription", e)
-    notify.error("Hark could not start saving the Bible translation", {
+    notify.error("Hark couldn't start saving the Bible translation", {
       detail: "The translation you pick will not be remembered after you quit.",
     })
   }

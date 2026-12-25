@@ -138,7 +138,7 @@ pub fn start_mic_check<R: Runtime>(
             }
         })
         .map(|_| ())
-        .map_err(|e| format!("Could not start the mic check: {e}"))
+        .map_err(|e| format!("Couldn't start the mic check: {e}"))
 }
 
 /// A mic check's level as `audio_level` carries it. Transcription sends

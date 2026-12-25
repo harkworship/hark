@@ -324,7 +324,7 @@ describe("saving the deck library", () => {
     expect(island.get().errors).toMatchObject([
       {
         title: "Couldn't save the presentations",
-        detail: expect.stringContaining("1 of 3 presentations could not be written (disk full)"),
+        detail: expect.stringContaining("1 of 3 presentations couldn't be written (disk full)"),
       },
     ])
   })

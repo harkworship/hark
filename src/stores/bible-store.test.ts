@@ -129,7 +129,7 @@ describe("bible store persistence", () => {
 
       const { island } = await import("@/engine/island")
       expect(island.get().errors).toEqual([
-        expect.objectContaining({ title: "Hark could not start saving the Bible translation" }),
+        expect.objectContaining({ title: "Hark couldn't start saving the Bible translation" }),
       ])
       errorSpy.mockRestore()
     })

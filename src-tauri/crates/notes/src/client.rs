@@ -95,7 +95,7 @@ fn now_secs() -> u64 {
 
 fn save_failed(e: &StoreError) -> CloudError {
     CloudError::internal(format!(
-        "Hark could not save your sign-in on this computer ({e}). \
+        "Hark couldn't save your sign-in on this computer ({e}). \
          Check that Hark can write to its data folder."
     ))
 }
@@ -104,7 +104,7 @@ fn unreadable(e: &reqwest::Error) -> CloudError {
     log::warn!("Hark Cloud sent a reply that could not be read: {e}");
     CloudError::new(
         Kind::Upstream,
-        "Hark Cloud sent a reply Hark could not read. Try again in a moment.",
+        "Hark Cloud sent a reply Hark couldn't read. Try again in a moment.",
     )
 }
 
@@ -141,7 +141,7 @@ impl CloudClient {
         let http = (self.connect)().map_err(|e| {
             log::warn!("the HTTP client for Hark Cloud could not be made: {e:?}");
             CloudError::internal(
-                "Hark could not set up a secure connection on this computer. \
+                "Hark couldn't set up a secure connection on this computer. \
                  Restart Hark, then try again.",
             )
         })?;
@@ -329,7 +329,7 @@ impl CloudClient {
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
             .map_err(|e| {
-                CloudError::internal(format!("Hark could not listen for the sign-in: {e}"))
+                CloudError::internal(format!("Hark couldn't listen for the sign-in: {e}"))
             })?;
         let port = listener
             .local_addr()
@@ -341,7 +341,7 @@ impl CloudClient {
         let url = signin::signin_url(&self.base, &redirect, &state, &pkce::challenge(&verifier))?;
         open_browser(&url).map_err(|e| {
             CloudError::internal(format!(
-                "Hark could not open your browser ({e}). Check that a web browser is installed."
+                "Hark couldn't open your browser ({e}). Check that a web browser is installed."
             ))
         })?;
         let code = signin::wait_for_code(listener, &state, wait, cancel).await?;
@@ -386,7 +386,7 @@ impl CloudClient {
         *self.lock() = None;
         let cleared = self.store.clear().map_err(|e| {
             CloudError::internal(format!(
-                "Hark could not remove your sign-in from this computer ({e})."
+                "Hark couldn't remove your sign-in from this computer ({e})."
             ))
         });
         if let Some(token) = token {

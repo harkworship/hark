@@ -146,7 +146,7 @@ async function write(): Promise<boolean> {
     themeUi.set({ saving: open ? "failed" : null })
     notify.error("Theme not saved", {
       id: "theme-save",
-      detail: `Hark could not write it to disk.${open ? " Your changes are still here." : ""} ${String(e)}`,
+      detail: `Hark couldn't write it to disk.${open ? " Your changes are still here." : ""} ${String(e)}`,
     })
     return false
   }

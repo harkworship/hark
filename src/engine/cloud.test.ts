@@ -234,7 +234,7 @@ describe("signOut", () => {
 
   const locked = {
     kind: "internal",
-    message: "Hark could not remove your sign-in from this computer (Permission denied).",
+    message: "Hark couldn't remove your sign-in from this computer (Permission denied).",
     resets_at: null,
   }
 

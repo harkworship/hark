@@ -55,13 +55,13 @@ pub fn measure_gflops(n_threads: i32, budget: Duration) -> Result<f64, String> {
             no_alloc: false,
         });
         if ctx.is_null() {
-            return Err("ggml could not set aside memory for the speed check".into());
+            return Err("ggml couldn't set aside memory for the speed check".into());
         }
         let result = (|| {
             let weights = sys::ggml_new_tensor_2d(ctx, q8, WIDTH, WIDTH);
             let frames = sys::ggml_new_tensor_2d(ctx, f32_ty, WIDTH, FRAMES);
             if weights.is_null() || frames.is_null() {
-                return Err("ggml could not make the speed check's tensors".to_string());
+                return Err("ggml couldn't make the speed check's tensors".to_string());
             }
             // Zeros keep the 8-bit scales finite. The timing doesn't depend on the values.
             std::ptr::write_bytes(sys::ggml_get_data(weights).cast::<u8>(), 0, sys::ggml_nbytes(weights));

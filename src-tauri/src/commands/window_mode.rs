@@ -20,7 +20,7 @@ fn mode_file<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
 #[tauri::command]
 pub fn remember_window_mode<R: Runtime>(app: AppHandle<R>, booth: bool) -> Result<(), String> {
     let path = mode_file(&app).ok_or("No data folder for the window mode")?;
-    write_mode(&path, booth).map_err(|e| format!("Could not save the window mode: {e}"))
+    write_mode(&path, booth).map_err(|e| format!("Couldn't save the window mode: {e}"))
 }
 
 /// Whether Hark was left in Booth, or `None` when no mode has been kept yet.
