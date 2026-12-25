@@ -178,7 +178,14 @@ pub(super) fn check_reading_mode<R: Runtime>(
                 None
             } else {
                 log::debug!("[READING] Checking chapter command for: {transcript:?}");
-                rm.check_chapter_command(transcript)
+                let change = rm.check_chapter_command(transcript);
+                let to_come = rm.chapter_to_come().map(|chapter| (rm.current_book(), chapter));
+                drop(rm);
+                if let Some((book, chapter)) = to_come {
+                    let detector: State<'_, Mutex<hark_detection::DirectDetector>> = app.state();
+                    lock_or_recover(&detector).open_chapter(book, chapter);
+                }
+                change
             }
         };
 

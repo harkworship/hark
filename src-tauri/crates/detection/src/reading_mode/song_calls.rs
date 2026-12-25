@@ -46,7 +46,15 @@ fn in_passing(tokens: &[Token<'_>], at: usize) -> bool {
         let next = after.iter().find(|token| !pause(token));
         return !next.is_some_and(|next| next.is_any(&["verse", "verses"]));
     }
-    if tokens[start..at].iter().chain(after).any(|token| token.is_any(CALLS)) {
+    // "The choir sang that song for us just now" tells what they did.
+    let (mut sung, mut just) = (false, false);
+    let calls = tokens[start..=at].iter().chain(after).any(|token| {
+        let telling = sung && (token.is_word("us") || just && token.is_word("now"));
+        sung |= token.is_any(&["sang", "sung", "played", "led", "blessed"]);
+        just = token.is_word("just");
+        token.is_any(CALLS) && !telling
+    });
+    if calls {
         return false;
     }
     if word.is_any(&["choir", "band", "musicians", "organist", "pianist"]) {
@@ -55,7 +63,10 @@ fn in_passing(tokens: &[Token<'_>], at: usize) -> bool {
             || after.first().is_some_and(told);
     }
     // "As the hymn writer says" quotes a line.
-    clause.iter().chain([word]).chain(after.first()).any(told)
+    let blessed = matches!(after, [has, verb, ..]
+        if has.is_any(&["has", "have"]) && (told(verb) || verb.is_word("blessed")));
+    blessed
+        || clause.iter().chain([word]).chain(after.first()).any(told)
         || after.first().is_some_and(|next| next.is_any(&["writer", "writers"]))
 }
 

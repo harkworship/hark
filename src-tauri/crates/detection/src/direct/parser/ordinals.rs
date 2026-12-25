@@ -51,9 +51,9 @@ fn ordinal_before(before: &[Token<'_>], text: &str) -> Option<(i32, usize)> {
     };
     // "The second and third verse" and "the third to the twelfth verse" are more than one.
     let another = lead.is_any(&["and", "or", "to", "through"]) && ordinal_at_end(earlier, text).is_some();
-    // "My first verse" is no place in the book, and "Second verse, everybody" opens a song's.
+    // "My first verse" is no place in the book.
     let leads = the
-        || pause(lead) && lead.kind != Kind::Stop
+        || pause(lead)
         || lead.is_number()
         || lead.is_any(&["and", "from", "to", "at", "read"])
         || text[lead.start..].starts_with(char::is_uppercase) && !lead.is_any(OWN);

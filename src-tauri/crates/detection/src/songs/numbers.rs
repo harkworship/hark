@@ -369,6 +369,7 @@ fn read_hymn_number(tokens: &[Token<'_>], text: &str, fixes: usize) -> Reading {
         && tokens.get(end).is_some_and(|token| {
             token.is_number() || token.kind == Kind::Colon || token.is_any(QUANTITY_WORDS)
         })
+        && !says_how_often(tokens, end)
     {
         return Reading::Nothing;
     }
@@ -377,6 +378,13 @@ fn read_hymn_number(tokens: &[Token<'_>], text: &str, fixes: usize) -> Reading {
     } else {
         Reading::Nothing
     }
+}
+
+/// Whether the number at `at` says how often to sing: "hymn 72 one more time", "two times".
+fn says_how_often(tokens: &[Token<'_>], at: usize) -> bool {
+    let is = |at: usize, words: &[&str]| tokens.get(at).is_some_and(|token| token.is_any(words));
+    let time = at + if is(at + 1, &["more", "last"]) { 2 } else { 1 };
+    tokens.get(at).is_some_and(Token::is_number) && is(time, &["time", "times"])
 }
 
 /// Where a hymn number said again after a comma ends, digit by digit or whole: "hymn 145, one
@@ -433,6 +441,7 @@ pub(super) fn later_numbers(
         let new = next != last
             && (1..=999).contains(&next)
             && !counts_after_fix(&tokens[at..], after - at)
+            && !says_how_often(tokens, at)
             && !names_a_book(&text[tokens[at].start..]);
         let said = gap
             .iter()

@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use super::epistles::is_hesitation;
-use super::{DirectDetector, Phase, GUESS};
+use super::{DirectDetector, Gap, Phase, GUESS};
 use crate::direct::parser;
 use crate::types::Detection;
 
@@ -24,9 +24,22 @@ impl DirectDetector {
         self.whole_chapter
     }
 
+    /// "Next chapter" was heard while `book` is read, so "verse 4" said next is in `chapter`.
+    pub fn open_chapter(&mut self, book: i32, chapter: i32) {
+        if let Some(anchor) = self.anchor.as_mut().filter(|anchor| {
+            anchor.book.number == book && anchor.phase.chapter().is_some_and(|old| old != chapter)
+        }) {
+            anchor.phase = Phase::Confirmed(chapter);
+            anchor.gap = Gap::Clear;
+            anchor.sent = false;
+        }
+    }
+
     /// Reading mode moved on to `chapter:verse` of `book`. The newest verse heard follows it
     /// within the book, so "the next verse" steps on from where the room is.
     pub fn follow_reading(&mut self, book: i32, chapter: i32, verse: i32) {
+        self.open_chapter(book, chapter);
+        self.chapter_went_out(book, chapter);
         if let Some(front) = self
             .recent_detections
             .front_mut()
@@ -90,15 +103,19 @@ impl DirectDetector {
         results.insert(0, self.send_chapter(chapter, quiet));
     }
 
-    /// A sure chapter is the newest reference when nothing came after it, so reading mode
-    /// starts from its first verse.
-    pub(super) fn send_chapter(&mut self, chapter: Detection, newest: bool) -> Detection {
-        let place = &chapter.verse_ref;
+    /// The operator has had a verse of the chapter the anchor is at, or the chapter itself.
+    fn chapter_went_out(&mut self, book: i32, chapter: i32) {
         if let Some(anchor) = self.anchor.as_mut().filter(|anchor| {
-            anchor.book.number == place.book_number && anchor.phase.chapter() == Some(place.chapter)
+            anchor.book.number == book && anchor.phase.chapter() == Some(chapter)
         }) {
             anchor.sent = true;
         }
+    }
+
+    /// A sure chapter is the newest reference when nothing came after it, so reading mode
+    /// starts from its first verse.
+    pub(super) fn send_chapter(&mut self, chapter: Detection, newest: bool) -> Detection {
+        self.chapter_went_out(chapter.verse_ref.book_number, chapter.verse_ref.chapter);
         if newest && chapter.confidence > GUESS {
             self.remember_verse(chapter.verse_ref.clone());
             self.whole_chapter = true;

@@ -1,4 +1,5 @@
 mod commands;
+mod said_verse;
 mod song_calls;
 mod stems;
 
@@ -336,6 +337,11 @@ impl ReadingMode {
 
     pub fn current_chapter(&self) -> i32 {
         self.chapter
+    }
+
+    /// The chapter asked for and not opened yet, since its verse may come next.
+    pub fn chapter_to_come(&self) -> Option<i32> {
+        self.pending_chapter
     }
 
     /// The current verse, or `None` while inactive.

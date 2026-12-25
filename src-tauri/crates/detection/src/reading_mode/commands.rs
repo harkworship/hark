@@ -1,8 +1,11 @@
 //! What the preacher says to move the reading: "verse five", "next chapter", "let's go to
 //! chapter 4".
 
+use super::said_verse::named_verse;
 use super::{BareNumberContext, ChapterChange, ReadingAdvance, ReadingMode, STALE_FRAGMENTS};
-use crate::direct::parser::{number_prefix, verse_prefix};
+use crate::direct::parser::number_prefix;
+use crate::direct::past_talk::points_back;
+use crate::direct::sentences::{first_sentence, last_sentence};
 
 impl ReadingMode {
     /// Looks for a chapter command such as "chapter N", "next chapter", or
@@ -30,7 +33,7 @@ impl ReadingMode {
             }
             Some(change) => Some(change),
             None => held.map(|new_chapter| {
-                let verse = extract_verse_number(&trimmed.replace("verse verse ", "verse "));
+                let verse = verse_called_for(&trimmed.replace("verse verse ", "verse "));
                 log::info!("[READING] Taking chapter {new_chapter}, verse {verse:?}");
                 self.bare_number_context = BareNumberContext::None;
                 ChapterChange {
@@ -97,7 +100,7 @@ impl ReadingMode {
             }
         }
 
-        if let Some(step) = chapter_step(trimmed) {
+        if let Some((step, start_verse)) = chapter_step(trimmed) {
             if self.lost && held.is_none() {
                 return None;
             }
@@ -110,7 +113,7 @@ impl ReadingMode {
                 book_number: self.book_number,
                 book_name: self.book_name.clone(),
                 new_chapter,
-                start_verse: None,
+                start_verse,
             });
         }
 
@@ -124,7 +127,14 @@ impl ReadingMode {
             self.lost = false;
             return None;
         }
-        if verse_num.is_none() && !asks_for_chapter(trimmed, &self.book_name, self.reading_on()) {
+        let asked = if verse_num.is_some() {
+            let before = &trimmed[..trimmed.find("chapter ").unwrap_or_default()];
+            let after = named_verse(&trimmed[before.len()..]).map_or("", |(_, _, after)| after);
+            !points_back(before, after, true)
+        } else {
+            asks_for_chapter(trimmed, &self.book_name, self.reading_on())
+        };
+        if !asked {
             log::debug!("[READING] Chapter {chapter_num} is only talked of");
             return None;
         }
@@ -203,7 +213,7 @@ impl ReadingMode {
             .replace("verse verse ", "verse ")
             .replace("verses verses ", "verses ");
 
-        let verse_num = extract_verse_number(&cleaned)?;
+        let verse_num = verse_called_for(&cleaned)?;
         // A lone number while preaching, or straight after the passage was named, is more
         // likely an answer or a count than a verse. "Verse N" still works.
         let talking = self.preaching || self.only_named || self.stale >= STALE_FRAGMENTS;
@@ -234,11 +244,8 @@ impl ReadingMode {
 /// Returns `None` for two numbers like "5 2" or "five two".
 /// `check_chapter_command` reads those as chapter 5 verse 2.
 pub(super) fn extract_verse_number(text: &str) -> Option<i32> {
-    for keyword in &["verse ", "verses "] {
-        if let Some(pos) = text.find(keyword) {
-            let rest = &text[pos + keyword.len()..];
-            return parse_number_token(rest);
-        }
+    if text.contains("verse ") || text.contains("verses ") {
+        return named_verse(text).map(|(_, verse, _)| verse);
     }
 
     // "first N" only counts as the whole fragment.
@@ -252,6 +259,21 @@ pub(super) fn extract_verse_number(text: &str) -> Option<i32> {
         .is_empty()
         .then_some(number)
         .filter(|number| (1..=176).contains(number))
+}
+
+/// The verse of the open chapter that `text` asks for. "Last week we read verse 5" and "verse 5
+/// of the next chapter" ask for none.
+fn verse_called_for(text: &str) -> Option<i32> {
+    const ELSEWHERE: &[&str] =
+        &["next chapter", "previous chapter", "following chapter", "last chapter"];
+    let Some((before, verse, after)) = named_verse(text) else {
+        return extract_verse_number(text);
+    };
+    let sentence = [last_sentence(before), first_sentence(after)];
+    let elsewhere = ELSEWHERE
+        .iter()
+        .any(|chapter| sentence.iter().any(|part| part.contains(chapter)));
+    (!elsewhere && !points_back(before, after, true)).then_some(verse)
 }
 
 /// The words of a short spoken command, without punctuation or leading
@@ -273,23 +295,36 @@ fn command_words(text: &str) -> String {
 }
 
 /// +1 for "next chapter" and -1 for "previous chapter", said on their own
-/// or after words like "sorry" or "let's go to the". "We'll read that in
-/// the next chapter" is not a command.
-fn chapter_step(text: &str) -> Option<i32> {
+/// or after words like "sorry" or "let's go to the", with the verse said along
+/// with it: "next chapter, verse 7". "We'll read that in the next chapter" is
+/// not a command.
+fn chapter_step(text: &str) -> Option<(i32, Option<i32>)> {
     const LEAD: &[&str] = &[
         "sorry", "okay", "ok", "now", "so", "and", "alright", "then", "right", "let's", "lets",
-        "go", "to", "the", "on", "turn", "move", "over",
+        "let", "us", "please", "go", "to", "the", "on", "turn", "move", "over", "read",
+    ];
+    const JOINS: &[&str] = &[
+        "and", "then", "please", "now", "read", "reading", "from", "at", "start", "starting",
+        "begin", "beginning", "look", "let's", "let", "us", "go", "to",
     ];
     let command = command_words(text);
     let mut words: Vec<&str> = command.split_whitespace().collect();
     while words.first().is_some_and(|w| LEAD.contains(w)) {
         words.remove(0);
     }
-    match words.as_slice() {
-        ["next", "chapter"] => Some(1),
-        ["previous", "chapter"] => Some(-1),
-        _ => None,
+    let (step, rest) = match words.as_slice() {
+        ["next", "chapter", rest @ ..] => (1, rest),
+        ["previous", "chapter", rest @ ..] => (-1, rest),
+        _ => return None,
+    };
+    if rest.is_empty() {
+        return Some((step, None));
     }
+    let named = rest.iter().find(|word| !JOINS.contains(word))?;
+    if !["verse", "verses"].contains(named) {
+        return None;
+    }
+    named_verse(text).map(|(_, verse, _)| (step, Some(verse)))
 }
 
 /// Whether the first "chapter N" of `text` asks to go there, as "let's go to chapter 4" and
@@ -392,12 +427,6 @@ fn asks_for_chapter(text: &str, book: &str, reading_on: bool) -> bool {
     order == last || is(before.get(last), JOINS) || before[order + 1..].iter().all(plain)
 }
 
-/// Parses a digit or spoken number at the start of `text`. Accepts 1 to 176,
-/// the most verses in any chapter.
-fn parse_number_token(text: &str) -> Option<i32> {
-    verse_prefix(text).map(|(number, _)| number).filter(|number| (1..=176).contains(number))
-}
-
 /// Reads a chapter and optional verse. "chapter 3" gives `(3, None)`.
 /// "chapter 3 verse 5" and "3 verse 5" give `(3, Some(5))`.
 pub(super) fn extract_chapter_and_verse(text: &str) -> Option<(i32, Option<i32>)> {
@@ -406,18 +435,8 @@ pub(super) fn extract_chapter_and_verse(text: &str) -> Option<(i32, Option<i32>)
         log::debug!("[EXTRACT] Found 'chapter', rest: {rest:?}");
         if let Some((chapter, rest_after_chapter)) = parse_number_and_rest(rest) {
             log::debug!("[EXTRACT] Parsed chapter={chapter}, rest_after_chapter: {rest_after_chapter:?}");
-            if let Some(verse_pos) = rest_after_chapter.find("verse ") {
-                let verse_rest = &rest_after_chapter[verse_pos + "verse ".len()..];
-                log::debug!("[EXTRACT] Found 'verse' at pos {verse_pos}, verse_rest: {verse_rest:?}");
-                if let Some((verse, _)) = verse_prefix(verse_rest) {
-                    log::debug!("[EXTRACT] Parsed verse={verse}");
-                    return Some((chapter, Some(verse)));
-                }
-                log::debug!("[EXTRACT] Failed to parse verse number from: {verse_rest:?}");
-            } else {
-                log::debug!("[EXTRACT] No 'verse ' keyword found in: {rest_after_chapter:?}");
-            }
-            return Some((chapter, None));
+            let verse = named_verse(rest_after_chapter).map(|(_, verse, _)| verse);
+            return Some((chapter, verse));
         }
     }
 
@@ -426,8 +445,8 @@ pub(super) fn extract_chapter_and_verse(text: &str) -> Option<(i32, Option<i32>)
     if let Some((chapter, rest_after_number)) = parse_number_and_rest(text) {
         log::debug!("[EXTRACT] Number-first pattern: chapter={chapter}, rest: {rest_after_number:?}");
         let rest = rest_after_number.trim_start_matches(|c: char| c == ',' || c.is_whitespace());
-        if let Some(verse_rest) = rest.strip_prefix("verse ") {
-            if let Some((verse, _)) = verse_prefix(verse_rest) {
+        if rest.starts_with("verse ") {
+            if let Some((_, verse, _)) = named_verse(rest) {
                 return Some((chapter, Some(verse)));
             }
         }

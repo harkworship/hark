@@ -112,6 +112,24 @@ fn a_hedged_number_is_a_card_until_the_next_fragment_decides() {
     assert_eq!(kinds(&run(&[("Hymn 120,", 0)])[0]), [(120, false)]);
 }
 
+/// How often to sing a hymn is no second number, and "one more time" is no wait.
+#[test]
+fn a_hymn_asked_for_once_more_is_sure() {
+    for said in [
+        "Sing hymn 72 one more time.",
+        "Sing hymn 72, one more time.",
+        "Turn to hymn 72 one more time, church.",
+        "Sing hymn 72 one last time.",
+        "Sing hymn 72 two times.",
+        "Hymn 72, two more times.",
+    ] {
+        assert_eq!(kinds(&run(&[(said, 0)])[0]), [(72, true)], "{said}");
+    }
+    let wait = kinds(&run(&[("Sing hymn 72. Give me a little more time.", 0)])[0]);
+    assert_eq!(wait, [(72, false)]);
+    assert_eq!(kinds(&run(&[("Sing hymn 72 one by one.", 0)])[0]), []);
+}
+
 #[test]
 fn a_no_across_the_break_keeps_a_held_number_a_card() {
     for later in ["go sing am", "dey sing am today"] {

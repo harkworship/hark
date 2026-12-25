@@ -119,8 +119,9 @@ pub(crate) fn past_talk(before: &str, after: &str, called: bool) -> bool {
     let own = words_of(first_sentence(after));
     let reads = if called { own.clone() } else { words_of(after) };
     let dated_in = |words: &[String]| {
-        words.windows(2).any(|pair| {
-            pair[0] == "last" && is(&pair[1], TIMES)
+        words.windows(2).enumerate().any(|(at, pair)| {
+            // "Read John 3:16 one last time" is said about now.
+            pair[0] == "last" && is(&pair[1], TIMES) && (at == 0 || words[at - 1] != "one")
                 || pair[0] == "on" && is(&pair[1], &["sunday", "sabbath"])
         }) || words
             .iter()

@@ -263,9 +263,15 @@ fn reference_part(word: &str) -> bool {
         || parse_spoken_number(word).is_some()
 }
 
-/// `rest` past what is left of a reference: "3 verse 16", "300 and 20", "8:28 to 30".
+/// `rest` past what is left of a reference: "3 verse 16", "300 and 20", "8:28 to 30". The "one" of
+/// "one more time" is not part of it.
 fn skip_reference(mut rest: &str) -> &str {
-    while let Some(end) = rest.find([' ', ',']) {
+    let again = |rest: &str| {
+        let mut words = rest.split([' ', ',', '.']).skip(1);
+        matches!(words.next(), Some("more" | "last"))
+            && matches!(words.next(), Some("time" | "times"))
+    };
+    while let Some(end) = rest.find([' ', ',']).filter(|_| !again(rest)) {
         let next = rest[end..].trim_start_matches(' ');
         let joins = matches!(
             &rest[..end],

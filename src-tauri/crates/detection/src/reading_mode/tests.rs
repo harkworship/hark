@@ -143,6 +143,9 @@ fn a_song_or_a_report_in_passing_leaves_the_reading_its_place() {
         "As the hymn writer says, it is well.",
         "My uncle wrote a poem about it, and the whole town cried.",
         "I got the report from my doctor, but God had the last word.",
+        "Our choir sang that song for us this morning.",
+        "That song has blessed us.",
+        "The choir sang that song just now.",
     ];
     for said in passing {
         let mut while_reading = ReadingMode::new();
@@ -297,6 +300,43 @@ fn test_extract_verse_number_with_prefix() {
     assert_eq!(extract_verse_number("give me verse nine"), Some(9));
     assert_eq!(extract_verse_number("go to verse 4"), Some(4));
     assert_eq!(extract_verse_number("let's go to verse twenty"), Some(20));
+}
+
+/// "This verse two weeks ago" counts weeks. The number is no verse to go to.
+#[test]
+fn a_number_that_counts_something_is_no_verse() {
+    for (said, want) in [
+        ("let us read this verse one more time.", None),
+        ("say the verse two times with me.", None),
+        ("say the verse two or three times.", None),
+        ("this verse two weeks ago changed my life.", None),
+        ("in this verse two words stand out.", None),
+        ("this verse three things we learn.", None),
+        ("read this verse one last time.", None),
+        ("that verse one more, please.", None),
+        ("this verse two of you will read.", None),
+        ("take each verse two at a time.", None),
+        ("say verse one more time.", None),
+        ("in this universe two things last.", None),
+        // The verse asked for can still come after it.
+        ("let us read this verse one more time. verse 9.", Some(9)),
+        // The number is the verse, whatever is said about it.
+        ("verse 9 one more time.", Some(9)),
+        ("read verse nine two times.", Some(9)),
+        ("verse 5 again.", Some(5)),
+        ("verse 5 of this chapter.", Some(5)),
+        ("verse 5 points us to jesus.", Some(5)),
+        ("that verse 16 is the heart of it.", Some(16)),
+        // Words of the verse itself.
+        ("verse 2, day unto day uttereth speech.", Some(2)),
+        ("verse 2 day unto day uttereth speech.", Some(2)),
+        ("verse 10 more to be desired are they than gold.", Some(10)),
+        ("verse 1 man that is born of a woman.", Some(1)),
+        ("verse 1 children, obey your parents.", Some(1)),
+        ("verse 4 man shall not live by bread alone.", Some(4)),
+    ] {
+        assert_eq!(extract_verse_number(said), want, "{said}");
+    }
 }
 
 #[test]
@@ -930,6 +970,81 @@ fn next_chapter_twice_moves_two_chapters() {
     assert_eq!((change.new_chapter, change.start_verse), (7, Some(2)));
 }
 
+/// Talk of what was read before or is still to come is not a call to go there.
+#[test]
+fn a_verse_looked_back_on_or_ahead_to_leaves_the_reading_its_place() {
+    let verses: Vec<(i32, String)> = (1..=12).map(|i| (i, format!("Verse {i} text."))).collect();
+    let reading = || {
+        let mut rm = ReadingMode::new();
+        assert!(rm.start(1, 49, "Ephesians", 2, 8, verses.clone()));
+        rm
+    };
+    for said in [
+        "Last week we read verse 5.",
+        "We looked at verse 4 yesterday.",
+        "We saw verse 6 last Sunday.",
+        "I preached on verse 5 last month.",
+        "Verse 9 is what we read last week.",
+        "Next week we will read verse 10.",
+        "Next week, verse 10.",
+        "Tomorrow we will continue from verse 11.",
+        "Don't read verse 9.",
+        "We read chapter 1 verse 3 last week.",
+    ] {
+        let mut rm = reading();
+        assert_eq!(rm.check_chapter_command(said), None, "{said}");
+        assert_eq!(rm.check_transcript(said), None, "{said}");
+        assert_eq!(rm.check_transcript("Verse 7.").map(|a| a.verse), Some(7), "{said}");
+    }
+    for (said, want) in [
+        ("Let's look back at verse 5.", 5),
+        ("Let us go back to verse 1.", 1),
+        ("Verse 9. Not of works, lest any man should boast.", 9),
+        ("Now look at verse 10.", 10),
+        ("Remember verse 3.", 3),
+        ("Read verse 9 one more time.", 9),
+        ("Now skip to verse 12.", 12),
+        ("Read verse 5, then we will pray.", 5),
+        ("Let's skip ahead to verse 11.", 11),
+    ] {
+        assert_eq!(reading().check_transcript(said).map(|a| a.verse), Some(want), "{said}");
+    }
+    let change = reading().check_chapter_command("Read chapter 1 verse 3 one more time.");
+    assert_eq!(change.map(|c| (c.new_chapter, c.start_verse)), Some((1, Some(3))));
+}
+
+/// The verse said in one breath with "next chapter" is in that chapter, never in the old one.
+#[test]
+fn next_chapter_takes_the_verse_said_with_it() {
+    let verses: Vec<(i32, String)> = (1..=12).map(|i| (i, format!("Verse {i} text."))).collect();
+    let reading = || {
+        let mut rm = ReadingMode::new();
+        assert!(rm.start(1, 43, "John", 3, 1, verses.clone()));
+        rm
+    };
+    for (said, want) in [
+        ("Next chapter, verse 7.", (4, 7)),
+        ("Next chapter from verse 7.", (4, 7)),
+        ("Turn to the next chapter and read verse 7.", (4, 7)),
+        ("Let us go to the next chapter, verse seven.", (4, 7)),
+        ("Let's go to the previous chapter, verse 11.", (2, 11)),
+    ] {
+        let change = reading().check_chapter_command(said).expect(said);
+        assert_eq!((change.new_chapter, change.start_verse), (want.0, Some(want.1)), "{said}");
+    }
+    for said in [
+        "In the next chapter, verse 7, he meets a woman.",
+        "Verse 5 of the next chapter.",
+        "We saw it in the previous chapter, verse 4.",
+        "In the last chapter, verse 9, he said so.",
+    ] {
+        let mut rm = reading();
+        assert_eq!(rm.check_chapter_command(said), None, "{said}");
+        assert_eq!(rm.check_transcript(said), None, "{said}");
+        assert_eq!(rm.check_transcript("Verse 10.").map(|a| a.verse), Some(10), "{said}");
+    }
+}
+
 #[test]
 fn next_and_previous_chapter_after_a_filler() {
     let verses: Vec<(i32, String)> = (1..=12).map(|i| (i, format!("Verse {i} text."))).collect();
@@ -1001,6 +1116,24 @@ fn a_chapter_talked_of_long_after_the_reading_brings_up_no_verse() {
     ] {
         assert_eq!(next(said), Some(42), "{said}");
     }
+}
+
+#[test]
+fn a_chapter_named_in_passing_opens_only_while_the_verse_is_being_read() {
+    let verse = "Fear thou not, for I am with thee. Be not dismayed, for I am thy God.";
+    let after = |said: &[&str]| {
+        let mut rm = ReadingMode::new();
+        let verses = chapter(&[verse, "Behold, all they that were incensed against thee."]);
+        assert!(rm.start(1, 23, "Isaiah", 41, 1, verses));
+        for line in said {
+            assert_eq!(rm.check_transcript(line), None, "{line}");
+        }
+        assert_eq!(rm.check_chapter_command("Chapter 42, my friends, is a hard one."), None);
+        rm.chapter_to_come()
+    };
+    assert_eq!(after(&[verse]), Some(42));
+    // Saying the verse again is preaching on it.
+    assert_eq!(after(&[verse, "Fear thou not, for I am with thee."]), None);
 }
 
 #[test]

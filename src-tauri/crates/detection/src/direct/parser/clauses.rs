@@ -172,8 +172,13 @@ pub(super) fn says_no_in(words: &[&str]) -> bool {
                 || parse_spoken_number(next).is_some_and(|_| *next != "one")
                 || names_a_book_word(next)
         };
-        matches!(word, "not" | "never" | "cannot" | "skip" | "nobody")
+        matches!(word, "not" | "never" | "cannot" | "nobody")
             || says_no(word)
+            // "Skip to verse 31" goes there.
+            || word == "skip"
+                && !next.is_some_and(|next| {
+                    matches!(*next, "to" | "ahead" | "on" | "down" | "forward")
+                })
             || word == "none" && next == Some(&"of")
             || word == "no" && next.is_some_and(|next| !label(next))
     })

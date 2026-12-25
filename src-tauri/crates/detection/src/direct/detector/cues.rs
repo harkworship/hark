@@ -115,6 +115,7 @@ const STRONG_CUE_PHRASES: &[&str] = &[
     "let's read",
     "our text is",
     "our scripture is",
+    "reading is",
     "reading is from",
     "the lesson is from",
     // Not bare "taken from": "the joy was taken from Mark" is talk.

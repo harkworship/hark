@@ -392,7 +392,10 @@ impl<'a, 'text> FirstWords<'a, 'text> {
         } else if this.is_word("bear") {
             self.is(k + 1, &["with"]) && self.is(k + 2, &["me", "us"])
         } else if this.is_word("time") {
-            k + 1 == self.total && self.follows(k, &["small", "little", "some", "more"])
+            // "Sing hymn 72 one more time" asks for the hymn again.
+            k + 1 == self.total
+                && self.follows(k, &["small", "little", "some", "more"])
+                && !self.follows_two(k, &["one"], &["more"])
         } else if this.is_word("first") {
             // "First, John 3:16" opens a list.
             let opener = k == 0 && self.next(0).is_some_and(|mark| mark.kind == Kind::Comma);

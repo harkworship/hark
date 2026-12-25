@@ -1248,6 +1248,22 @@ fn a_reference_looked_back_on_is_a_card() {
     assert!(heard(&["John 3:16 is the verse for this week"])[0][0].1 >= 0.8);
 }
 
+/// "One more time" asks for the verse again. It is no wait, no count and no date, where "last
+/// time" on its own is one.
+#[test]
+fn a_reference_asked_for_once_more_is_sure() {
+    for said in [
+        "Turn to John 3:16 one more time.",
+        "Let us read John 3:16 one more time.",
+        "Read John 3 verse 16, one more time.",
+        "Read John 3:16 one last time.",
+        "Let's read John 3 verse 16 two more times.",
+    ] {
+        assert_eq!(last_heard(&[said]), ["John 3:16 auto"], "{said}");
+    }
+    assert_eq!(last_heard(&["We read John 3:16 last time."]), ["John 3:16"]);
+}
+
 /// What the last fragment gave, as "Book C:V" with a flag when it queues.
 fn last_heard(fragments: &[&str]) -> Vec<String> {
     heard(fragments)
@@ -1679,6 +1695,8 @@ fn first_then_john_across_fragments_is_the_epistle() {
     }
     for (talk, kept) in [
         (&["Our text is Third", "John 1 4"], "3 John 1:4"),
+        (&["Our reading is First", "Thessalonians 5, verse 16."], "1 Thessalonians 5:16"),
+        (&["The Old Testament reading is Second", "Kings 5, verse 1."], "2 Kings 5:1"),
         (&["Second", "John 1 6"], "2 John 1:6"),
         (&["Turn to First", "John 3:16"], "1 John 3:16"),
         (&["Second", "John 3:16"], "John 3:16"),
@@ -2238,6 +2256,68 @@ fn the_next_verse_follows_reading_mode() {
         detector.recent_detections().front().map(|v| v.verse_start),
         Some(4)
     );
+    // A range named is over once the reading has gone past it.
+    detector.detect("Romans 12:1-8.");
+    detector.follow_reading(45, 12, 9);
+    let front = detector.recent_detections().front().map(|v| (v.verse_start, v.verse_end));
+    assert_eq!(front, Some((9, None)));
+}
+
+/// Everyday words a few letters away from a book's name.
+#[test]
+fn words_near_a_book_name_open_no_book() {
+    for said in [
+        "Those two words, so loved.",
+        "In month 3 of the year we fasted.",
+        "In generation 3 of this church.",
+    ] {
+        let found = heard(&["John 3:16.", said, "Verse 17."]);
+        assert_eq!(found[1], [], "{said}");
+        let names: Vec<_> = found[2].iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["John 3:17"], "{said}");
+    }
+    // A long name is still known when it is written wrong.
+    assert_eq!(last_heard(&["Filipians 4:13."]), ["Philippians 4:13"]);
+}
+
+#[test]
+fn a_number_that_counts_words_or_lessons_is_no_verse() {
+    for said in [
+        "Take this verse one word at a time.",
+        "From this verse seven lessons can be learnt.",
+        "In this verse three points stand out.",
+    ] {
+        assert_eq!(heard(&["John 3:16.", said])[1], [], "{said}");
+    }
+    for (said, wanted) in [
+        ("Romans 8 28 word for word.", "Romans 8:28 auto"),
+        ("Romans 8:28, word for word.", "Romans 8:28 auto"),
+        ("Psalm 23 verse 1 word by word.", "Psalms 23:1 auto"),
+    ] {
+        assert_eq!(last_heard(&[said]), [wanted], "{said}");
+    }
+}
+
+#[test]
+fn a_verse_is_in_the_chapter_reading_mode_opened() {
+    let sure = |found: Vec<Detection>| -> Vec<_> {
+        found
+            .iter()
+            .map(|d| (d.verse_ref.chapter, d.verse_ref.verse_start, d.confidence > GUESS))
+            .collect()
+    };
+    // "Next chapter", with its verse still to come.
+    let mut detector = DirectDetector::new();
+    detector.detect("John 3:16.");
+    detector.detect("Next chapter.");
+    detector.open_chapter(43, 4);
+    assert_eq!(sure(detector.detect("Verse 4.")), [(4, 4, true)]);
+    // Reading mode went on to the next chapter by itself.
+    detector.follow_reading(43, 5, 1);
+    assert_eq!(sure(detector.detect("Verse 5.")), [(5, 5, true)]);
+    // A chapter opened in another book leaves the last one named alone.
+    detector.open_chapter(45, 8);
+    assert_eq!(sure(detector.detect("Verse 6.")), [(5, 6, true)]);
 }
 
 #[test]
@@ -5064,6 +5144,7 @@ fn a_chapter_and_a_verse_said_in_order_are_read_after_the_book() {
         ("John chapter 3 and the sixteenth verse says that God loved the world.", "John 3:16"),
         ("The book of Isaiah, the fifty third chapter and the fifth verse.", "Isaiah 53:5"),
         ("Turn to Matthew, sixth chapter, thirty-third verse.", "Matthew 6:33"),
+        ("Romans chapter 8. Second verse.", "Romans 8:2"),
     ] {
         assert_eq!(queued(&[said]), [[expected]], "{said}");
     }
@@ -5110,6 +5191,8 @@ fn a_first_or_a_second_of_something_else_names_no_verse() {
         "The first verse in the Bible says God created.",
         "The first verse of the Bible says God created.",
         "Second verse, everybody.",
+        "Let us sing. Second verse, everybody.",
+        "Amen. Second verse, everybody.",
     ] {
         assert!(refs(&["Romans 8:28.", said])[1].is_empty(), "{said}");
     }

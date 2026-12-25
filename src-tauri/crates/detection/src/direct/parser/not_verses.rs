@@ -90,6 +90,12 @@ pub(super) fn quantity_word(token: &Token<'_>) -> bool {
         "month",
         "time",
         "thing",
+        // "From this verse seven lessons". One "part", "point" or "lesson" is left out:
+        // "Romans 8 part 2" names the chapter.
+        "words",
+        "lessons",
+        "parts",
+        "points",
         "place",
         "person",
         "man",
@@ -287,7 +293,8 @@ pub(crate) fn skip_its<'a, 'text>(tokens: &'a [Token<'text>]) -> &'a [Token<'tex
     }
 }
 
-/// "verse 2 people were healed" and "verse 3 again" are talk, not a verse.
+/// "verse 2 people were healed", "verse 3 again" and "verse one word at a time" are talk, not a
+/// verse.
 pub(crate) fn verse_talk(tokens: &[Token<'_>]) -> bool {
     let Some((_, after)) = tokens
         .first()
@@ -296,9 +303,11 @@ pub(crate) fn verse_talk(tokens: &[Token<'_>]) -> bool {
     else {
         return false;
     };
-    tokens
-        .get(after)
-        .is_some_and(|tail| quantity_word(tail) || tail.is_any(&["of", "again"]))
+    match &tokens[after..] {
+        [word, at, ..] if word.is_word("word") => at.is_word("at"),
+        [tail, ..] => quantity_word(tail) || tail.is_any(&["of", "again"]),
+        [] => false,
+    }
 }
 
 /// Said after "Book C V" these end in "s" but are not nouns. "John 3 16 says"

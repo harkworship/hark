@@ -332,6 +332,42 @@ fn a_chapter_left_behind_is_not_opened_again_by_words_that_name_none() {
     assert!(!lock_or_recover(&reading).is_active());
 }
 
+/// A song called for loses the reading its place, until a verse is named again.
+#[test]
+fn a_verse_named_again_finds_a_reading_that_lost_its_place() {
+    let hark = Hark::new();
+    let _library = open_library(&hark);
+    let (live, _audio) = listening(&hark, 45);
+    let reading = hark.app.state::<Mutex<ReadingMode>>();
+    let say = |words: &str| {
+        let detector = hark.app.state::<Mutex<DirectDetector>>();
+        let named = !lock_or_recover(&detector).detect(words).is_empty();
+        check_reading_mode(hark.app.handle(), &live, words, named);
+        let rm = lock_or_recover(&reading);
+        (rm.is_lost(), rm.current_verse())
+    };
+    assert_eq!(say("John 3:16"), (false, Some(16)));
+    assert_eq!(say("Let us sing hymn 72."), (true, Some(16)));
+    assert_eq!(say("John 3:17"), (false, Some(17)));
+}
+
+#[test]
+fn a_verse_said_after_next_chapter_is_in_that_chapter() {
+    let hark = Hark::new();
+    let _library = open_library(&hark);
+    let (live, _audio) = listening(&hark, 48);
+    let detect = |words: &str| {
+        lock_or_recover(&hark.app.state::<Mutex<DirectDetector>>()).detect(words)
+    };
+    let named = !detect("John 3:16").is_empty();
+    check_reading_mode(hark.app.handle(), &live, "John 3:16", named);
+    check_reading_mode(hark.app.handle(), &live, "Next chapter.", false);
+    let found = detect("Verse 4.");
+    let places: Vec<_> =
+        found.iter().map(|d| (d.verse_ref.chapter, d.verse_ref.verse_start)).collect();
+    assert_eq!(places, [(4, 4)]);
+}
+
 #[test]
 fn the_last_words_after_a_stop_are_only_written_down() {
     let hark = Hark::new();
