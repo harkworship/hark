@@ -247,6 +247,8 @@ jobs:
           API_KEY: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY || '' }}
           API_ISSUER: ${{ runner.os == 'macOS' && secrets.APPLE_API_ISSUER || '' }}
           API_KEY_P8: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY_P8 || '' }}
+          # Without this Tauri leaves the disk image's picture and icon places out on CI.
+          TAURI_BUNDLER_DMG_IGNORE_CI: "true"
         run: |
           if [ "$RUNNER_OS" = macOS ]; then
             if [ -n "$CERT" ] && [ -n "$CERT_PASSWORD" ] && [ -n "$IDENTITY" ] && [ -n "$API_KEY" ] && [ -n "$API_ISSUER" ] && [ -n "$API_KEY_P8" ]; then
@@ -328,7 +330,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           bundle="$PWD/src-tauri/target/release/bundle"
-          xvfb-run --auto-servernum bash scripts/ci-start-installed.sh "$bundle"/appimage/*.AppImage
+          # Opened without this, a new AppImage shows its installer window first.
+          xvfb-run --auto-servernum bash scripts/ci-start-installed.sh "$bundle"/appimage/*.AppImage --open-in-place
           sudo apt-get install -y --no-install-recommends "$bundle"/deb/*.deb
           xvfb-run --auto-servernum bash scripts/ci-start-installed.sh /usr/bin/Hark
 

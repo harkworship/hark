@@ -4,10 +4,9 @@
 # model that finds verses by meaning. For release.yml, on a computer Hark has
 # never run on.
 #
-# Usage: bash scripts/ci-start-installed.sh <the program to start>
+# Usage: bash scripts/ci-start-installed.sh <the program to start> [its arguments]
 set -euo pipefail
 
-program="$1"
 id=com.hijackermills.hark
 case "$(uname -s)" in
   Linux)
@@ -23,7 +22,7 @@ if [ -e "$log" ]; then
   exit 1
 fi
 
-"$program" &
+"$@" &
 hark=$!
 trap 'kill "$hark" 2> /dev/null || true' EXIT
 

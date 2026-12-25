@@ -57,7 +57,7 @@ function typed(field: string): [name: string, type: string] {
 }
 
 const COMMAND =
-  /#\[tauri::command[^\]]*\]\s*(?:#\[[\s\S]*?\)\]\s*)?pub (?:async )?fn (\w+)(?:<[^>]*>)?\(([\s\S]*?)\)\s*(?:->|\{|where)/g
+  /#\[tauri::command[^\]]*\]\s*(?:#\[[\s\S]*?\)\]\s*)?(?:pub )?(?:async )?fn (\w+)(?:<[^>]*>)?\(([\s\S]*?)\)\s*(?:->|\{|where)/g
 
 function commandsIn(file: string, text: string): [string, Command][] {
   return [...text.matchAll(COMMAND)].map(([, name, params]) => {
@@ -92,9 +92,11 @@ export const strings = new Set(
   [...rust.values()].flatMap((text) => [...text.matchAll(/"([\w:-]+)"/g)].map(([, s]) => s!)),
 )
 
-/** The commands in `generate_handler!`. A command left out of it answers no page. */
+/** The commands in a `generate_handler!`. A command left out of it answers no page. */
 export const registered = new Set(
-  [...lib.matchAll(/^ {8}(?:\w+::)+(\w+),$/gm)].map(([, name]) => name!),
+  [...rust.values()]
+    .flatMap((text) => [...text.matchAll(/generate_handler!\[([^\]]*)\]/g)])
+    .flatMap(([, list]) => [...list!.matchAll(/(\w+),?$/gm)].map(([, name]) => name!)),
 )
 
 export type Shape =

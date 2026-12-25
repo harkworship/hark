@@ -16,6 +16,7 @@ The Rust side is a Tauri app (`src-tauri/src`) over a workspace of crates:
 - `decks` (`hark-decks`) keeps presentations on disk, with their pictures and fonts, and reads and writes `.harkpres`.
 - `pptx` (`hark-pptx`) turns a PowerPoint file into Hark slides.
 - `claude` (`hark-claude`) asks the model for a Hark Builder plan and reads dropped notes files. A build made with `HARK_CLAUDE_KEY` set bakes that key in. The release workflow never passes it, since a key inside a public download can be pulled out, so released copies say they were built without the Builder.
+- `installer` is the window that installs Hark when it's opened from its disk image on a Mac or a downloaded AppImage on Linux. It runs before anything else in Hark starts, and its page is `install.html`. Windows shows the same scenes from `src-tauri/windows/`.
 
 `src-tauri/src/commands/` has one module per area, called from the frontend with `invoke`. Rust pushes state to the frontend with events (`src-tauri/src/events.rs`).
 

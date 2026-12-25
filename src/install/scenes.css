@@ -1,0 +1,114 @@
+/* The installer's black half, 680 by 272. See scenes.js. In px, because the
+   window is one size and nothing in it may grow with the desktop's text. */
+.scene {
+  position: relative;
+  width: 680px;
+  height: 272px;
+  overflow: hidden;
+  background: #0b0b0b;
+  color: #f5f5f5;
+  font: 600 22px/26px "Barlow Condensed";
+  letter-spacing: -0.01em;
+  white-space: pre;
+}
+.scene > * {
+  position: absolute;
+  left: 32px;
+}
+.scene .big {
+  font-size: 62px;
+  line-height: 64px;
+  top: 60px;
+}
+.scene .huge {
+  font-size: 92px;
+  line-height: 96px;
+  left: 30px;
+}
+.scene .words {
+  font-size: 68px;
+  line-height: 70px;
+  top: 64px;
+}
+.scene .lyrics {
+  font-size: 46px;
+  line-height: 54px;
+  top: 86px;
+}
+.scene .slides {
+  font-size: 58px;
+  line-height: 60px;
+  top: 45px;
+}
+.scene .cap {
+  top: 206px;
+}
+.scene .low {
+  top: 222px;
+}
+.scene .when {
+  top: 24px;
+  color: #e7e7e7;
+}
+.scene .found {
+  top: 24px;
+  font-size: 24px;
+  line-height: 28px;
+}
+.scene .found b {
+  font-weight: inherit;
+  color: #38d6ff;
+  margin-right: 12px;
+}
+.scene .now {
+  color: #38d6ff;
+}
+.scene .later {
+  color: #6e6e6e;
+}
+.scene .slide {
+  left: 312px;
+  top: 40px;
+  width: 336px;
+  height: 189px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: center / cover;
+  font: 700 61.74px/58.8px "Cormorant Garamond";
+  letter-spacing: 0;
+  color: #17110a;
+}
+.scene .slide * {
+  position: absolute;
+}
+.scene .phone {
+  left: 352px;
+  top: 18px;
+  width: 296px;
+  height: 420px;
+  border: 1.5px solid #6e6e6e;
+  border-radius: 36px;
+  font-family: "Inter Variable";
+  letter-spacing: 0;
+}
+.scene .phone * {
+  position: absolute;
+}
+.scene .card {
+  left: 10.5px;
+  top: 14.5px;
+  width: 272px;
+  height: 212px;
+  border: 1.5px solid #38d6ff;
+  border-radius: 24px;
+  background: #08222a;
+}
+.scene .pill {
+  top: 144.5px;
+  width: 115px;
+  height: 50px;
+  border: 1.5px solid #6e6e6e;
+  border-radius: 25px;
+  font: 700 16px/47px "Inter Variable";
+  text-align: center;
+}
