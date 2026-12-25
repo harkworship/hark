@@ -147,4 +147,29 @@ describe("focus after a select or menu closes", () => {
     expect(isOpen()).toBe(false)
     expect(document.activeElement).toBe(menuTrigger())
   })
+
+  // A pick can open a window that has focus while the menu fades out, and a
+  // popover closes as soon as focus goes anywhere else.
+  it("leaves focus alone while a closed menu fades out under the pointer", async () => {
+    const real = window.getComputedStyle.bind(window)
+    vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+      const animationName = el.getAttribute("data-state") === "closed" ? "exit" : "enter"
+      return new Proxy(real(el, pseudo), {
+        get: (styles, name) =>
+          name === "animationName" ? animationName : (Reflect.get(styles, name) as unknown),
+      })
+    })
+    const opened = document.body.appendChild(document.createElement("button"))
+
+    pointer(menuTrigger(), "pointerdown")
+    const item = option("Duplicate")
+    act(() => item.click())
+    act(() => opened.focus())
+    expect(isOpen()).toBe(true)
+
+    pointer(item, "pointermove")
+    expect(document.activeElement).toBe(opened)
+    pointer(item, "pointerout")
+    expect(document.activeElement).toBe(opened)
+  })
 })

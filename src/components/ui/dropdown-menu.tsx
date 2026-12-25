@@ -47,17 +47,33 @@ function DropdownMenuContent({
   )
 }
 
+/**
+ * Radix follows the pointer over the items with focus, even while a closed menu
+ * fades out. By then the pick may have opened a window that has focus, and a
+ * popover closes when it loses it, so a closed menu's items ignore the pointer.
+ */
+function ignoreOnceClosed(e: React.PointerEvent<HTMLElement>) {
+  if (e.currentTarget.closest("[role=menu]")?.getAttribute("data-state") === "closed") {
+    e.preventDefault()
+  }
+}
+
 function DropdownMenuItem({
   className,
   inset,
   ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.Item> & {
+}: Omit<
+  React.ComponentProps<typeof DropdownMenuPrimitive.Item>,
+  "onPointerMove" | "onPointerLeave"
+> & {
   inset?: boolean
 }) {
   return (
     <DropdownMenuPrimitive.Item
       data-slot="dropdown-menu-item"
       data-inset={inset}
+      onPointerMove={ignoreOnceClosed}
+      onPointerLeave={ignoreOnceClosed}
       className={cn(
         "group/dropdown-menu-item relative flex min-h-9 cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none focus:bg-sel focus:text-sel-text focus:**:text-sel-text data-inset:pl-8 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className,
