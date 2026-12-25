@@ -10,6 +10,7 @@ use hark_stt::TranscriptEvent;
 use serde_json::{json, Value};
 use tauri::Manager;
 
+use super::direct::run_direct_detection;
 use super::listener::Listener;
 use super::meaning::{run_early_quotes, run_semantic_detection};
 use super::reading::{check_reading_mode, reset_reading};
@@ -259,6 +260,27 @@ fn a_verse_quoted_without_its_name_is_found_early_and_by_its_whole_sentence() {
         assert!(whole || card["auto_queued"] == false, "an early card is only offered: {heard}");
         assert_eq!(found.so_far(), Vec::<Value>::new(), "once is enough");
     }
+}
+
+/// Heard today filled with verses nobody said, five from one sentence about fear.
+#[test]
+fn a_sentence_that_fits_two_verses_lists_only_the_best() {
+    let hark = Hark::new();
+    let library = open_library(&hark);
+    hark_bible::testing::add_john_verse(&library, 1, 10, 11, "I am the good shepherd: the good shepherd giveth his life for the sheep.");
+    hark_bible::testing::add_john_verse(&library, 1, 10, 14, "I am the good shepherd, and know my sheep, and am known of mine.");
+    hark_bible::testing::index_words(&library);
+    let found = hark.listen("verse_detections");
+    let (live, _audio) = listening(&hark, 48);
+    let quote = || run_semantic_detection(hark.app.handle(), &live, "I am the good shepherd.", &Mutex::default());
+    quote();
+    assert_eq!(cards(&found).1, [json!("John 10:11")]);
+
+    // Named first, the quote adds nothing. Its runner-up doesn't take its place.
+    assert!(run_direct_detection(hark.app.handle(), &live, "John chapter 10 verse 11."));
+    assert_eq!(cards(&found).1, [json!("John 10:11")]);
+    quote();
+    assert_eq!(found.so_far(), Vec::<Value>::new());
 }
 
 #[test]

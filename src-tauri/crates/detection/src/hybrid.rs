@@ -15,8 +15,9 @@
 //!   prayer only that standout hit is kept.
 //! - A verse found by both takes the higher score plus 0.08, capped at 0.95.
 //!   A short phrase quote the vector search also puts clearly first is sure.
-//! - Hits more than 0.04 behind the best are dropped, so one quote shows its
-//!   verse and close parallels, not every loosely related verse.
+//! - Hits more than 0.04 behind the best are dropped, so one quote gives its
+//!   verse and close parallels, not every loosely related verse. During a
+//!   sermon the app lists only the best.
 //! - Only the best candidate can reach the 0.80 auto-queue line.
 
 use hark_bible::{distinct_significant_word_count, significant_word_count, FtsTier, TieredBm25Result};

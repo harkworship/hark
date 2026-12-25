@@ -98,6 +98,10 @@ pub(super) fn run_semantic_detection<R: Runtime>(
         return;
     }
 
+    // One sentence quotes one verse, so only the best match goes on. The rest
+    // filled Heard today with verses nobody said. Cut before the next step, so a
+    // verse just named doesn't leave its runner-up in its place.
+    combined.truncate(1);
     // 4a. Direct wins. Drop verses the direct detector emitted recently.
     drop_direct(app, &mut combined);
     if combined.is_empty() {

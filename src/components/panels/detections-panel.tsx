@@ -23,6 +23,7 @@ import {
   useBibleStore,
   useDetectionStore,
   useScheduleStore,
+  useSettingsStore,
   useSongDetectionStore,
 } from "@/stores"
 import { useReachesRoom } from "@/stores/reaches-room"
@@ -95,7 +96,8 @@ type RowState = "show" | "on-air" | "shown"
 
 /**
  * A heard verse or song (Figma "Heard row"): the reference with Show, an On
- * air tag or a Shown tag, then the verse and when it was heard. Right click,
+ * air tag or a Shown tag, then the verse and when it was heard. "Maybe" goes
+ * over one Hark isn't sure of, as on the heard card. Right click,
  * Shift F10 or the menu key open its menu, with Add to schedule and how Hark
  * heard it. Enter or Space on a row reached with Tab puts it in Preview.
  * Double click shows it.
@@ -107,7 +109,8 @@ function HeardRow({
   heardAt,
   newest,
   state,
-  how,
+  source,
+  confidence,
   onCue,
   onShow,
   onSchedule,
@@ -120,7 +123,8 @@ function HeardRow({
   heardAt: number | undefined
   newest: boolean
   state: RowState
-  how: string
+  source: string
+  confidence: number
   /** Put it in Preview. */
   onCue: () => void
   onShow: () => void
@@ -128,6 +132,8 @@ function HeardRow({
   onRemove: () => void
 }) {
   const justNow = useJustNow(newest ? heardAt : undefined)
+  const maybe = useSettingsStore((s) => confidence < s.confidenceThreshold)
+  const how = howHeard(source, confidence)
   const when = justNow ? "Just now" : heardAt !== undefined ? clock(heardAt) : null
   const spec: MenuSpec = [
     { label: "Show", icon: ArrowUpRightIcon, onSelect: onShow },
@@ -143,7 +149,7 @@ function HeardRow({
         data-slot="heard-row"
         data-heard={state}
         role="group"
-        aria-label={reference}
+        aria-label={maybe ? `Maybe ${reference}` : reference}
         aria-description={`${how}. Enter puts it in Preview. Shift F10 opens its menu.`}
         tabIndex={0}
         className="@container/heard-card flex shrink-0 flex-col gap-1.5 rounded-md bg-inset p-3 outline-none focus-visible:shadow-focus piece-strip:w-64 piece-strip:max-w-full piece-strip:justify-center piece-strip:py-1.5 piece-thin:py-0 [@container_piece_(56px<height<=72px)]:py-0.5"
@@ -155,12 +161,12 @@ function HeardRow({
         {/* One side column wide, Show goes under the reference so the
             reference keeps the width. A strip has no height for that. */}
         <div className="flex min-h-10 flex-wrap items-center gap-2 piece-strip:flex-nowrap">
-          <span
-            className="min-w-0 grow basis-16 truncate font-display text-xl leading-tight font-medium text-text @max-[160px]/heard-card:text-base"
-            title={`${reference} · ${how}`}
-          >
-            {reference}
-          </span>
+          <div className="min-w-0 grow basis-16" title={`${reference} · ${how}`}>
+            {maybe && <p className="text-xs leading-none font-semibold text-text-2">Maybe</p>}
+            <p className="truncate font-display text-xl leading-tight font-medium text-text @max-[160px]/heard-card:text-base">
+              {reference}
+            </p>
+          </div>
           {/* In the smallest card the tag shrinks to its dot, so the reference
               can be read. */}
           {state === "on-air" ? (
@@ -246,7 +252,8 @@ const DetectionRow = memo(function DetectionRow({
       heardAt={heardAt}
       newest={newest}
       state={onAir ? "on-air" : shown ? "shown" : "show"}
-      how={howHeard(detection.source, detection.confidence)}
+      source={detection.source}
+      confidence={detection.confidence}
       onCue={() => void cueHeardVerse(detection)}
       onShow={() => void showHeardVerse(detection)}
       onSchedule={() => void addHeardVerse(detection)}
@@ -287,7 +294,8 @@ const SongDetectionRow = memo(function SongDetectionRow({
       heardAt={heardAt}
       newest={newest}
       state={onAir ? "on-air" : shown ? "shown" : "show"}
-      how={howHeard(detection.source, detection.confidence)}
+      source={detection.source}
+      confidence={detection.confidence}
       onCue={() => void cueHeardSong(detection)}
       onShow={() => void showHeardSong(detection)}
       onSchedule={() => void handleSchedule()}

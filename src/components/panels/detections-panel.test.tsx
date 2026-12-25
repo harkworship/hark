@@ -34,6 +34,7 @@ import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import { useOutputStore } from "@/stores/output-store"
 import { useScheduleStore } from "@/stores/schedule-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import { useSongDetectionStore } from "@/stores/song-detection-store"
 import { pass } from "@/test/clock"
 import { clickInto, doubleClick, pointAt, press, tabTo } from "@/test/keys"
@@ -101,6 +102,7 @@ beforeEach(async () => {
   useScheduleStore.setState({ items: [], liveItem: null })
   useBroadcastStore.setState({ program: null, preBlackProgram: null })
   useOutputStore.setState({ outputOpen: true })
+  useSettingsStore.setState({ confidenceThreshold: 0.8 })
   useSongDetectionStore.getState().clearSongDetections()
   useDetectionStore.getState().clearDetections()
   useDetectionStore.getState().addDetections([detection("John 3:3", 3)])
@@ -128,6 +130,17 @@ describe("Heard today rows", () => {
     expect(meta("John 3:16").className).toContain("text-hear")
     expect(meta("John 3:3").textContent).toMatch(/^10:42 · KJV$/)
     expect(meta("John 3:3").className).toContain("text-text-2")
+  })
+
+  it("says Maybe on what the heard card would only call a maybe", () => {
+    const says = (ref: string) => row(ref).textContent?.includes("Maybe")
+    const guess = { ...detection("Joshua 9:24", 24, 0.6), source: "vector" as const }
+    act(() => useDetectionStore.getState().addDetections([guess]))
+    expect(says("Maybe Joshua 9:24")).toBe(true)
+    expect(says("John 3:16")).toBe(false)
+    // The operator asked to be told unless Hark is surer than that.
+    act(() => useSettingsStore.setState({ confidenceThreshold: 0.95 }))
+    expect(says("Maybe John 3:16")).toBe(true)
   })
 
   it("draws the new row and the one it takes Just now from, not every row", () => {
