@@ -81,6 +81,25 @@ describe("renderFrame", () => {
     }
   })
 
+  it("starts words with room to grow where the design starts them", () => {
+    let seen = 0
+    for (const id of KIT_IDS) {
+      for (const frame of KITS[id].frames) {
+        for (const l of frame.layers) {
+          if (l.type !== "text" || !l.tight || l.style.align !== "left") continue
+          if (l.slot === null || l.slot === "lockup") continue
+          const { elements } = renderFrame(KITS[id], frame, { [l.slot]: "Sunday morning" })
+          const el = texts(elements).find((e) => e.name === l.slot)!
+          expect(el.x, `${id} ${frame.id} ${l.slot}`).toBeCloseTo(l.box.x, 0)
+          expect(el.w).toBeGreaterThanOrEqual(l.box.w)
+          expect(el.x + el.w).toBeLessThan(SLIDE_W)
+          seen++
+        }
+      }
+    }
+    expect(seen).toBeGreaterThan(0)
+  })
+
   it("keeps key words as styled runs", () => {
     const kit = KITS.linocut
     const frame = frameById(kit, "statement")!

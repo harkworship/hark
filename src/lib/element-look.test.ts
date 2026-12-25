@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { ImageElement } from "@/types/presentation"
-import { flipPatch, imageCropStyle, textEffectStyle } from "./element-look"
+import { flipPatch, imageCropStyle, imageFilter, textEffectStyle } from "./element-look"
 
 type Look = Pick<ImageElement, "crop" | "fit" | "flipX" | "flipY">
 
@@ -43,6 +43,18 @@ describe("imageCropStyle", () => {
       ...box,
       transform: "scale(-1, 1)",
     })
+  })
+})
+
+describe("imageFilter", () => {
+  it.each([
+    ["brightness", 40, "brightness(1.4)"],
+    ["brightness", -40, "brightness(0.6)"],
+    ["contrast", 40, "contrast(1.4)"],
+    ["contrast", -40, "contrast(0.6)"],
+  ] as const)("turns a photo's %s the way its slider goes, at %d", (name, at, css) => {
+    const adjust = { brightness: 0, contrast: 0, blur: 0, vignette: 0, [name]: at }
+    expect(imageFilter({ adjust })).toBe(css)
   })
 })
 

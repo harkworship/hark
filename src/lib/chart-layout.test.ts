@@ -311,6 +311,22 @@ describe("a chart's axes and legend", () => {
       expect(item.y).toBeLessThan(base.h)
     }
   })
+
+  it("draws each bar of a bar chart level with its category's name", () => {
+    const l = layoutChart({ ...base, kind: "bar", series })
+    const names = base.categories.map((name) => l.texts.find((t) => t.text === name)!.y)
+    rects(l).forEach((bar, i) => expect(bar.y + bar.h / 2).toBeCloseTo(names[i]))
+  })
+
+  it("starts bars at zero, but a line near the top of its range close to its values", () => {
+    // Attendance from 90 to 100: from zero, the line would look flat.
+    const near = [{ name: "Attendance", values: [90, 95, 100], color: "#4472C4" }]
+    const labels = (kind: ChartInput["kind"]) =>
+      layoutChart({ ...base, kind, series: near }).texts.map((t) => t.text)
+    for (const kind of ["bar", "column", "area"] as const) expect(labels(kind)).toContain("0")
+    expect(labels("line")).toContain("100")
+    expect(labels("line")).not.toContain("0")
+  })
 })
 
 describe("odd chart files", () => {
