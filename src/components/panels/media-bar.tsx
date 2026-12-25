@@ -1,6 +1,6 @@
 /** The bar over the media library: which kind to show, the order, the view and Import. */
 import { useMemo, type RefObject } from "react"
-import { ImagePlusIcon } from "lucide-react"
+import { ChevronDownIcon, ImagePlusIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn, TALL_HIT } from "@/lib/utils"
 import type { MediaItem } from "@/types"
@@ -71,12 +71,13 @@ export function MediaBar({
       <div className="flex items-center gap-2">
         {/* The list is taller than the box drawn around it, so it can be
             pressed over 36 px like the buttons beside it. */}
-        <span className="flex h-7 items-center rounded-md border border-control-line bg-control hover:border-field-edge has-focus-visible:shadow-focus">
+        <span className="relative flex h-7 items-center rounded-md border border-control-line bg-control hover:border-field-edge has-focus-visible:shadow-focus">
           <select
             value={sort}
             onChange={(e) => setSort(e.target.value as MediaSort)}
             title="Sort"
-            className="h-9 shrink-0 rounded-md bg-transparent px-1.5 text-2xs text-text outline-none *:bg-control focus-visible:shadow-none"
+            // Linux draws its own taller grey box for a list unless told not to.
+            className="h-9 shrink-0 appearance-none rounded-md bg-transparent pr-6 pl-2 text-2xs text-text outline-none *:bg-control focus-visible:shadow-none"
           >
             {SORTS.map((s) => (
               <option key={s.value} value={s.value}>
@@ -84,6 +85,10 @@ export function MediaBar({
               </option>
             ))}
           </select>
+          <ChevronDownIcon
+            aria-hidden
+            className="pointer-events-none absolute right-1.5 size-3.5 text-text-3"
+          />
         </span>
         <div className="flex items-center gap-0.5 rounded-md border border-hairline p-0.5">
           {VIEWS.map(({ value, label, Icon }) => (
