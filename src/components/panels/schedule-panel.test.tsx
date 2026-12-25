@@ -522,7 +522,7 @@ describe("drops on the schedule panel with the file drop guard on", () => {
     expect(useScheduleStore.getState().items).toMatchObject([{ presentationId: "harvest" }])
   })
 
-  it("puts a row last when it is let go under them all, and nowhere else but on a row", async () => {
+  it("puts a row last when it is let go under them all, and leaves it in the gap beside it", async () => {
     const rows = ["a", "b", "c"].map((id) => ({ ...item, id }))
     useScheduleStore.setState({ items: rows })
     await act(async () => root.render(<SchedulePanel />))
@@ -632,8 +632,8 @@ describe("a row dragged up or down the schedule", () => {
       getData: (type: string) => held.get(type) ?? "",
     }
   }
-  function send(el: Element, name: "dragstart" | "drop", dataTransfer: object) {
-    const e = new Event(name, { bubbles: true, cancelable: true })
+  function send(el: Element, name: string, dataTransfer: object, clientY = 0) {
+    const e = new MouseEvent(name, { bubbles: true, cancelable: true, clientX: 9, clientY })
     Object.assign(e, { dataTransfer })
     act(() => void el.dispatchEvent(e))
   }
@@ -654,6 +654,71 @@ describe("a row dragged up or down the schedule", () => {
     send(row("a"), "dragstart", drag)
     send(row("c"), "drop", drag)
     expect(order()).toEqual(["b", "c", "a", "d"])
+  })
+
+  describe("shows a line where it will land", () => {
+    const list = () => document.querySelector('[data-slot="schedule-panel"] .overflow-y-auto')!
+    /** "above c", or null with no line up. The line hangs from a row, half a gap outside it. */
+    const line = () => {
+      const lines = [...document.querySelectorAll('[data-slot="drop-line"]')]
+      expect(lines.length).toBeLessThan(2)
+      const side = lines[0]?.classList.contains("-top-0.5") ? "above" : "below"
+      return lines[0] ? `${side} ${lines[0].closest<HTMLElement>("[data-row]")!.dataset.row}` : null
+    }
+
+    beforeEach(() => {
+      // Rows 52 tall and 2 apart, in a list with room under them.
+      list().getBoundingClientRect = () => new DOMRect(0, 0, 200, 400)
+      order().forEach((id, i) => {
+        row(id).getBoundingClientRect = () => new DOMRect(0, 4 + i * 54, 200, 52)
+      })
+    })
+
+    it.each([
+      ["a", "c", "above d", "bcad"],
+      ["a", "d", "below d", "bcda"],
+      ["d", "b", "above b", "adbc"],
+      ["b", "a", "above a", "bacd"],
+      ["b", "b", null, "abcd"],
+    ])("%s over %s", (from, over, where, after) => {
+      const drag = carried()
+      send(row(from), "dragstart", drag)
+      expect(line()).toBeNull()
+      send(row(over), "dragover", drag)
+      expect(line()).toBe(where)
+      send(row(over), "drop", drag)
+      expect(order().join("")).toBe(after)
+      expect(line()).toBeNull()
+    })
+
+    it("at the end when it is under them all, and on the line itself", () => {
+      const drag = carried()
+      send(row("b"), "dragstart", drag)
+      send(list(), "dragover", drag, 300)
+      expect(line()).toBe("below d")
+      // Between c and d, where the pointer is on no row.
+      send(list(), "dragover", drag, 165)
+      expect(line()).toBe("above d")
+      send(list(), "drop", drag, 165)
+      expect(order().join("")).toBe("acbd")
+    })
+
+    it("until it leaves the list or is let go elsewhere", () => {
+      const drag = carried()
+      send(row("a"), "dragstart", drag)
+      send(row("c"), "dragover", drag)
+      // On to the next row, which WebKit reports just as it does leaving the list.
+      send(row("c"), "dragleave", drag, 170)
+      expect(line()).toBe("above d")
+      send(row("c"), "dragleave", drag, 500)
+      expect(line()).toBeNull()
+      send(row("c"), "dragover", drag)
+      send(row("a"), "dragend", drag)
+      expect(line()).toBeNull()
+      // Something from the Library lands on no row.
+      send(row("c"), "dragover", carried())
+      expect(line()).toBeNull()
+    })
   })
 
   it("is still the one that moves when a row above it went meanwhile", () => {

@@ -1,5 +1,4 @@
 import { memo } from "react"
-import { invoke } from "@tauri-apps/api/core"
 import { PanelHeader, TITLE_GIVES_WAY } from "@/components/ui/panel-header"
 import { BAND_SLIM_COLUMN, PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
@@ -9,9 +8,8 @@ import { Reference } from "@/components/ui/reference"
 import { Button } from "@/components/ui/button"
 import { OPENS_FINDER } from "@/components/search/search-box-press"
 import { doublePress, isRepeat } from "@/lib/double-click"
-import { dragged, startDrag } from "@/lib/dragged"
+import { startDrag } from "@/lib/dragged"
 import { cn, REVEAL_IN_ROW } from "@/lib/utils"
-import { notify } from "@/engine/notify"
 import {
   BookOpenIcon,
   MusicIcon,
@@ -24,7 +22,6 @@ import {
   EyeIcon,
 } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
-import { addDeck, addMedia, sayAdded } from "@/search/actions"
 import { search } from "@/search/store"
 import { useScheduleStore, useBroadcastStore, scheduleActions, programShows } from "@/stores"
 import { usePresentationStore } from "@/stores/presentation-store"
@@ -36,8 +33,9 @@ import { pressesRow, stepOff } from "@/engine/key-focus"
 import { summaryDeck, useSummaryDeck } from "@/engine/summary-deck"
 import { clearSchedule } from "@/engine/undo-clear"
 import { useCanAddSummary, useSummaryRowMeta } from "@/hooks/use-summary-deck"
-import type { ScheduleItem, Song } from "@/types"
+import type { ScheduleItem } from "@/types"
 import { ROW_HELP, RowList } from "./row-list"
+import { useScheduleDrop } from "./schedule-drop"
 import { followSchedule } from "./schedule-follow"
 
 function itemLabel(item: ScheduleItem): string {
@@ -99,6 +97,7 @@ const ScheduleRow = memo(function ScheduleRow({
   isNext,
   isHighlighted,
   tabStop,
+  line,
 }: {
   item: ScheduleItem
   index: number
@@ -110,6 +109,8 @@ const ScheduleRow = memo(function ScheduleRow({
   isHighlighted: boolean
   /** The one row Tab goes to. */
   tabStop: boolean
+  /** Which side of the row a dragged one will land. */
+  line: "above" | "below" | null
 }) {
   const Icon =
     item.kind === "song"
@@ -150,10 +151,6 @@ const ScheduleRow = memo(function ScheduleRow({
       data-live={(isLive && !roomOff) || undefined}
       draggable
       onDragStart={(e) => startDrag(e, { kind: "row", id: item.id })}
-      onDrop={(e) => {
-        const what = dragged(e)
-        if (what?.kind === "row") useScheduleStore.getState().moveItem(what.id, index)
-      }}
       onClick={() => cueRow(item)}
       onDoubleClick={doublePress(() => {
         cueRow(item)
@@ -172,6 +169,17 @@ const ScheduleRow = memo(function ScheduleRow({
         isHighlighted && cn("inset-ring-2 inset-ring-hear/50", !isActive && "bg-hear/15"),
       )}
     >
+      {line && (
+        <span
+          aria-hidden
+          data-slot="drop-line"
+          // It never takes the pointer, or the row it hangs from would count as under it.
+          className={cn(
+            "pointer-events-none absolute inset-x-0 h-0.5 rounded-full bg-action",
+            line === "above" ? "-top-0.5" : "-bottom-0.5",
+          )}
+        />
+      )}
       <Icon className={cn("size-5 shrink-0", isActive && "text-sel-text")} />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span
@@ -300,57 +308,9 @@ function itemMeta(
     : { text: "Video" }
 }
 
-/** Add a song dragged from the library, which gives only its hymnal and id. */
-async function addDroppedSong(hymnal: string, id: number) {
-  let why = "It isn't in the library any more."
-  try {
-    const song = await invoke<Song | null>("get_song", { hymnal, id })
-    if (song) {
-      const { items, addSong } = useScheduleStore.getState()
-      addSong(song)
-      return sayAdded(song.title, items.length)
-    }
-  } catch (e) {
-    why = String(e)
-  }
-  notify.error("Couldn't add that song", { id: "song-load", detail: why })
-}
-
-/** Files go through the Library, which keeps its own copy of them. */
-function refuseFiles(files: File[]) {
-  const one = files.length === 1
-  notify.error(`Hark can't add ${one ? files[0]!.name : `${files.length} files`} to the schedule`, {
-    id: "schedule-files",
-    detail: `${one ? "" : `${files.map((f) => f.name).join(", ")}. `}Drop pictures and videos on Media in the Library, and .pptx or .harkpres decks on Slides. Then add them from there.`,
-  })
-}
-
-/** Something let go over the schedule. A row is placed by the row it lands on, or goes last when let go under them all. */
-function addDropped(e: React.DragEvent) {
-  const what = dragged(e)
-  if (!what) {
-    const files = Array.from(e.dataTransfer.files ?? [])
-    if (files.length === 0) return
-    e.preventDefault()
-    return refuseFiles(files)
-  }
-  e.preventDefault()
-  if (what.kind === "row") {
-    const { items, moveItem } = useScheduleStore.getState()
-    const last = e.currentTarget.querySelector(`[data-schedule-idx="${items.length - 1}"]`)
-    if (last && e.clientY > last.getBoundingClientRect().bottom) moveItem(what.id, items.length - 1)
-  }
-  if (what.kind === "media") addMedia(what.media)
-  // The library list only has a summary, so the full song is fetched.
-  if (what.kind === "song") void addDroppedSong(what.hymnal, what.id)
-  if (what.kind === "presentation") {
-    const deck = usePresentationStore.getState().items.find((i) => i.id === what.id)
-    if (deck) addDeck(deck)
-  }
-}
-
 export function SchedulePanel() {
   const items = useScheduleStore((s) => s.items)
+  const drop = useScheduleDrop()
   const canAddSummary = useCanAddSummary()
   const activeItemId = useScheduleStore((s) => s.activeItemId)
   const liveItemId = useScheduleStore((s) => s.liveItem?.id ?? null)
@@ -403,8 +363,7 @@ export function SchedulePanel() {
         ref={followSchedule}
         // The margin and padding leave room for the ring around a focused row.
         className="-m-1 min-h-0 flex-1 fade-edges overflow-y-auto p-1 piece-band:piece-tiny:block!"
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={addDropped}
+        {...drop.handlers}
       >
         {items.length === 0 ? (
           <div className="flex h-full flex-col">
@@ -445,6 +404,13 @@ export function SchedulePanel() {
                   isNext={previewHolds && item.id === cuedId && !(liveRowOnAir && item === liveRow)}
                   isHighlighted={item.id === highlightedId}
                   tabStop={item.id === stop}
+                  line={
+                    drop.gap === idx
+                      ? "above"
+                      : drop.gap === items.length && idx === items.length - 1
+                        ? "below"
+                        : null
+                  }
                 />
               ))
             }
