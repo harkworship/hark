@@ -9,7 +9,7 @@ import ts from "typescript"
 const ROOT = join(__dirname, "../..").replaceAll("\\", "/")
 
 /** The packages whose types carry a name or a value to Rust. The rest only slow this down. */
-const FOLLOWED = /^(?:@\/|\.|zustand|@tauri-apps)/
+const FOLLOWED = /^(?:@\/|\.|zustand|@tauri-apps|react$)/
 
 function read(): ts.Program {
   const config = ts.getParsedCommandLineOfConfigFile(
