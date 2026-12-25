@@ -180,7 +180,7 @@ export const themeUi = {
   /**
    * A clean view for a new session. Recent fonts and uploads stay, and so
    * does the fit, which the stage may have measured already. A Song session
-   * keeps the hymn it already has, and a new one starts on the sample hymn.
+   * shows the hymn it had, or the sample, until `loadHymn` has read one.
    */
   reset: (savedDraft: BroadcastTheme | null, mode: ThemeMode = "scripture") => {
     const s = useThemeUi.getState()

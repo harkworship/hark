@@ -27,7 +27,6 @@ interface LayerRow {
   /** What a click on the row picks, or null for a row that can't be picked. */
   sel: string | null
   name: string
-  fixed?: boolean
   /** Set on the logo row: true when it sits in front of the words. */
   front?: boolean
   /** A shape or a second picture from an older theme. It can be hidden or removed. */
@@ -71,21 +70,19 @@ function layerRows(t: BroadcastTheme, song: boolean): LayerRow[] {
   const extras = extraRows(t, logo?.id ?? null)
   const words: LayerRow[] = [
     ...(t.label
-      ? [{ id: "label", layer: "label", sel: "label", name: t.label.text || "Label", fixed: true }]
+      ? [{ id: "label", layer: "label", sel: "label", name: t.label.text || "Label" }]
       : []),
     {
       id: "reference",
       layer: "reference",
       sel: "reference",
       name: song ? "Title" : "Reference",
-      fixed: true,
     },
     {
       id: "verse",
       layer: "verse",
       sel: "verse",
       name: song ? "Lyrics" : "Verse text",
-      fixed: true,
     },
   ]
   const under: LayerRow[] = [
