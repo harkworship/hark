@@ -480,21 +480,34 @@ fn a_plain_show_the_desktop_put_elsewhere_is_found_out() {
 }
 
 #[test]
-fn a_plain_show_that_was_hidden_or_never_says_counts_as_unchecked() {
-    let old = display(Some("Built-in"), 0);
+fn a_plain_show_that_never_says_counts_as_unchecked() {
     let new = display(Some("Epson"), 1920);
     let unchecked = Shown {
         checked: false,
         ..shown(&new, None)
     };
     assert_eq!(landed(&new, |_, _| None).0, unchecked);
-    let hidden = landed(&new, |look, guard| {
+}
+
+/// The operator presses Show, Esc and Show again. The first show ends its
+/// read-back after the second began, and the second still has to find out
+/// that the desktop left the screen over the operator's own.
+#[test]
+fn a_show_that_was_hidden_says_nothing_about_the_next_one() {
+    let old = display(Some("Built-in"), 0);
+    let new = display(Some("Epson"), 1920);
+    let (next, _) = landed(&new, |look, guard| {
         if look == 2 {
             guard.hides.fetch_add(1, Ordering::SeqCst);
         }
         Some(old.clone())
     });
-    assert_eq!(hidden.0, unchecked);
+    let still_looking = Shown {
+        checked: false,
+        pending: true,
+        ..shown(&new, None)
+    };
+    assert_eq!(next, still_looking);
 }
 
 #[test]

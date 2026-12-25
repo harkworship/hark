@@ -160,7 +160,8 @@ pub(super) fn read_back_unless_hidden(
 /// After a plain Show was answered, read the window back until it reports the
 /// display it was sent to, and keep what it said. A desktop can ignore the
 /// move, and the room's screen is then open over the operator's own. A window
-/// that never says where it is, or was hidden meanwhile, counts as unchecked.
+/// that never says where it is counts as unchecked. One that was hidden
+/// meanwhile is left alone: what is kept may be the next show's by now.
 pub(super) fn look_where_it_landed(
     guard: &ShowGuard,
     asked: u64,
@@ -168,8 +169,10 @@ pub(super) fn look_where_it_landed(
     read: impl FnMut() -> Option<Display>,
     pause: impl FnMut(),
 ) {
-    let on = read_back_unless_hidden(&guard.hides, asked, Some(sent), LANDING_TRIES, read, pause)
-        .unwrap_or(None);
+    let Ok(on) = read_back_unless_hidden(&guard.hides, asked, Some(sent), LANDING_TRIES, read, pause)
+    else {
+        return;
+    };
     let checked = on.is_some();
     confirm_shown(&mut lock_or_recover(&guard.shown_on), sent, on, checked);
 }
