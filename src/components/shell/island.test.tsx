@@ -509,6 +509,13 @@ describe("Island", () => {
       b.getAttribute("aria-label")?.startsWith("Room screen off"),
     )!
     expect(mark.getAttribute("aria-label")).toContain("Turn Main on in Set up screens")
+    expect(mark.title).toContain("Main and its NDI feed are off")
+    // The feed runs, but it can't carry a video.
+    const programMedia = { name: "Intro.mp4" } as BroadcastState["programMedia"]
+    act(() => useBroadcastStore.setState({ program: null, programMedia }))
+    act(() => useNdiFeeds.setState({ audience: { ...NDI_FEED_OFF, on: true } }))
+    expect(mark.title).toContain("Main is off, and the NDI feed carries only verses and song words")
+    act(() => useNdiFeeds.setState({ audience: NDI_FEED_OFF }))
     act(() => mark.click())
     expect(useUiStore.getState().screens).toBe("main")
     act(() => useUiStore.getState().closeScreens())
