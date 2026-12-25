@@ -144,28 +144,32 @@ pub(crate) struct Frame {
 pub(crate) fn place(m: &Affine, x: &Xfrm, k: f64) -> Frame {
     let (cxe, cye) = (x.x + x.cx / 2.0, x.y + x.cy / 2.0);
     let (wx, wy) = m.apply(cxe, cye);
-    // Linear part of the element's own rotation and flips, then the group's.
+    // The group's scale along each axis.
+    let (gx, gy) = (m.a.hypot(m.b), m.c.hypot(m.d));
+    // The element's own turn and flips, then the group's. A stretched group never slants
+    // what's in it, so its scale stays out of this.
     let own = Affine::rotate(x.rot).then(&Affine::scale(
         if x.flip_h { -1.0 } else { 1.0 },
         if x.flip_v { -1.0 } else { 1.0 },
     ));
     let lin = Affine {
+        a: m.a / gx.max(1e-9),
+        b: m.b / gx.max(1e-9),
+        c: m.c / gy.max(1e-9),
+        d: m.d / gy.max(1e-9),
         e: 0.0,
         f: 0.0,
-        ..*m
     }
     .then(&own);
-    let sx = lin.a.hypot(lin.b);
     let theta = lin.b.atan2(lin.a).to_degrees();
-    let det = lin.a * lin.d - lin.c * lin.b;
-    let sy = if sx > 1e-9 { det / sx } else { 0.0 };
-    // The element's own size, scaled by the group's scale along each axis.
-    let gx = m.a.hypot(m.b);
-    let gy = m.c.hypot(m.d);
-    let (w, h) = (x.cx * gx * k, x.cy * gy * k);
+    let mirrored = lin.a * lin.d < lin.c * lin.b;
+    // Lying more on its side than not, its width runs along the group's height.
+    let on_its_side = (45.0..135.0).contains(&x.rot.rem_euclid(180.0));
+    let (across, down) = if on_its_side { (gy, gx) } else { (gx, gy) };
+    let (w, h) = (x.cx * across * k, x.cy * down * k);
     let mut rotation = theta;
     let (mut flip_x, mut flip_y) = (false, false);
-    if sy < 0.0 {
+    if mirrored {
         if theta.abs() > 90.0 {
             flip_x = true;
             rotation = theta - 180.0_f64.copysign(theta);
@@ -278,6 +282,34 @@ mod tests {
         // Top-left child centre (100, 100) goes to the top-right corner after a quarter turn.
         assert!((f.x + f.w / 2.0 - 900.0).abs() < 0.01, "{f:?}");
         assert!((f.y + f.h / 2.0 - 100.0).abs() < 0.01, "{f:?}");
+    }
+
+    #[test]
+    fn a_turned_child_of_a_stretched_group_keeps_its_turn() {
+        // Twice as wide as its children were drawn, and as tall.
+        let m = group(
+            r#"<a:xfrm><a:off x="0" y="0"/><a:ext cx="12700000" cy="6350000"/>
+            <a:chOff x="0" y="0"/><a:chExt cx="6350000" cy="6350000"/></a:xfrm>"#,
+        );
+        for (rot, w, h) in [
+            (0.0, 200.0, 20.0),
+            (30.0, 200.0, 20.0),
+            // On its side, its height lies along the group's width.
+            (90.0, 100.0, 40.0),
+            (120.0, 100.0, 40.0),
+            (180.0, 200.0, 20.0),
+            (-90.0, 100.0, 40.0),
+        ] {
+            let child = Xfrm {
+                cx: 635_000.0,
+                cy: 127_000.0,
+                rot,
+                ..Xfrm::default()
+            };
+            let f = place(&m, &child, K);
+            assert!((f.w - w).abs() < 0.01 && (f.h - h).abs() < 0.01, "{rot}: {f:?}");
+            assert!((f.rotation - rot).abs() < 0.01, "{rot}: {f:?}");
+        }
     }
 
     #[test]
