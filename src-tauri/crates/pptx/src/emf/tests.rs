@@ -575,3 +575,74 @@ fn wmf_unknown_record_is_incomplete_and_garbage_is_none() {
 fn wmf_without_a_window_or_header_has_no_size() {
     assert!(wmf_to_svg(&wmf(false, &[wrec(0x041b, &[4, 4, 0, 0])])).is_none());
 }
+
+#[test]
+fn wmf_with_a_window_of_no_size_takes_the_size_in_its_header() {
+    let r = wmf_to_svg(&wmf(
+        true,
+        &[
+            wrec(0x020c, &[0, 0]),
+            wrec(0x0324, &[3, 0, 0, 10, 0, 5, 8]),
+        ],
+    ))
+    .unwrap();
+    assert!(r.svg.contains("viewBox=\"0 0 400 200\""), "{}", r.svg);
+}
+
+#[test]
+fn wmf_shapes_that_cross_themselves_are_filled_as_the_file_asks() {
+    for (mode, alternate) in [(1, true), (2, false)] {
+        let r = wmf_to_svg(&wmf(
+            true,
+            &[
+                wrec(0x0106, &[mode]),
+                wrec(0x02fc, &[0, 0x00ff, 0, 0]),
+                wrec(0x012d, &[0]),
+                wrec(0x0324, &[3, 0, 0, 10, 0, 5, 8]),
+            ],
+        ))
+        .unwrap();
+        assert_eq!(
+            r.svg.contains("fill-rule=\"evenodd\""),
+            alternate,
+            "{}",
+            r.svg
+        );
+    }
+}
+
+#[test]
+fn words_turned_by_their_font_are_turned_about_where_they_start() {
+    let shown = |tenths: i32| {
+        let mut body = ints(&[0, 0, 100, 20, 1, 0, 0]);
+        body.extend(ints(&[30, 40, 2, 76, 0, 0, 0, 0, 0, 0]));
+        body.extend("Hi".encode_utf16().flat_map(u16::to_le_bytes));
+        let mut font = ints(&[3, -20, 0, tenths, 0, 400]);
+        font.resize(8 + 92, 0);
+        convert(&[rec(82, &font), select(3), rec(84, &body)]).svg
+    };
+    let up = shown(900);
+    assert!(up.contains("transform=\"rotate(-90 30 40)\""), "{up}");
+    let level = shown(0);
+    assert!(level.contains(">Hi</text>") && !level.contains("rotate("), "{level}");
+}
+
+#[test]
+fn a_drawing_with_no_width_or_no_height_is_refused() {
+    for (view, drawn) in [
+        ((0.0, 0.0, 10.0, 10.0), true),
+        ((0.0, 0.0, 0.0, 10.0), false),
+        ((0.0, 0.0, 10.0, 0.0), false),
+        ((0.0, 0.0, f64::NAN, 10.0), false),
+        ((0.0, 0.0, 10.0, 2e7), false),
+    ] {
+        assert_eq!(Renderer::new(true).finish(view).is_some(), drawn, "{view:?}");
+    }
+}
+
+#[test]
+fn a_number_too_small_to_write_is_nought_without_a_sign() {
+    for (v, written) in [(-0.001, "0"), (0.0, "0"), (-2.5, "-2.5"), (10.0, "10")] {
+        assert_eq!(fmt(v), written, "{v}");
+    }
+}

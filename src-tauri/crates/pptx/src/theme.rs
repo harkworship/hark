@@ -97,3 +97,23 @@ impl Theme {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::xml::parse_xml;
+
+    #[test]
+    fn a_theme_that_names_no_fonts_gets_powerpoints_own() {
+        for xml in [
+            r#"<a:theme xmlns:a="x"/>"#,
+            r#"<a:theme xmlns:a="x"><a:themeElements/></a:theme>"#,
+            r#"<a:theme xmlns:a="x"><a:themeElements><a:fontScheme>
+                <a:majorFont><a:latin typeface=""/></a:majorFont>
+            </a:fontScheme></a:themeElements></a:theme>"#,
+        ] {
+            let t = Theme::parse(&parse_xml(xml.as_bytes()).unwrap());
+            assert_eq!((&*t.major, &*t.minor), ("Calibri Light", "Calibri"), "{xml}");
+        }
+    }
+}

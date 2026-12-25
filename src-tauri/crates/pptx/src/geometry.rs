@@ -887,6 +887,20 @@ mod tests {
     }
 
     #[test]
+    fn cust_geom_bounds_follow_a_curve_pulled_by_one_handle() {
+        // Only the second handle leaves the line, so the curve peaks two thirds along,
+        // at 3 * (1/3) * (2/3)^2 of the handle's height.
+        let xml = br#"<a:custGeom xmlns:a="x"><a:pathLst><a:path w="100" h="100">
+            <a:moveTo><a:pt x="0" y="0"/></a:moveTo>
+            <a:cubicBezTo><a:pt x="30" y="0"/><a:pt x="70" y="100"/><a:pt x="100" y="0"/></a:cubicBezTo>
+            </a:path></a:pathLst></a:custGeom>"#;
+        let b = cust_geom_bounds(&parse_xml(xml).unwrap(), 100.0, 100.0).unwrap();
+        for (got, wanted) in b.into_iter().zip([0.0, 0.0, 100.0, 44.4]) {
+            assert!((got - wanted).abs() < 0.5, "{b:?}");
+        }
+    }
+
+    #[test]
     fn cust_geom_without_paths_is_none() {
         let node = parse_xml(b"<a:custGeom xmlns:a=\"x\"><a:pathLst/></a:custGeom>").unwrap();
         assert!(cust_geom_path(&node, 10.0, 10.0).is_none());

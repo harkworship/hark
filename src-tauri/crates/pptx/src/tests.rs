@@ -1733,3 +1733,36 @@ fn a_deck_that_hides_one_slides_id_tells_none() {
     assert!(slide_ids(Cursor::new(tiny_zip())).is_empty());
     assert!(slide_ids(Cursor::new(b"not a deck")).is_empty());
 }
+
+#[test]
+fn an_oval_holding_only_words_stays_an_oval_and_an_empty_one_is_nothing() {
+    let oval = |words: &str| {
+        let body = format!(
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="5" name="Oval"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+            <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1905000" cy="952500"/></a:xfrm>
+            <a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>
+            <p:txBody><a:bodyPr/><a:p>{words}</a:p></p:txBody></p:sp>"#
+        );
+        let deck = run(&deck_with(&[(slide(&body, ""), vec![])], &[], "")).unwrap();
+        deck["slides"][0]["elements"].as_array().unwrap().clone()
+    };
+    let kept = oval("<a:r><a:t>Welcome</a:t></a:r>");
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept[0]["type"], "shape", "{kept:?}");
+    assert!(kept[0].to_string().contains("Welcome"), "{kept:?}");
+    assert!(oval("").is_empty());
+}
+
+#[test]
+fn a_deck_whose_slide_size_is_nought_gets_the_usual_wide_one() {
+    for (size, wanted) in [
+        (r#"<p:sldSz cx="9144000" cy="6858000"/>"#, (9_144_000.0, 6_858_000.0)),
+        (r#"<p:sldSz cx="0" cy="6000000"/>"#, (12_192_000.0, 6_858_000.0)),
+        (r#"<p:sldSz cx="9144000" cy="0"/>"#, (12_192_000.0, 6_858_000.0)),
+        ("", (12_192_000.0, 6_858_000.0)),
+    ] {
+        let xml = format!(r#"<p:presentation xmlns:p="x">{size}</p:presentation>"#);
+        let root = crate::xml::parse_xml(xml.as_bytes()).unwrap();
+        assert_eq!(crate::slide_size(&root), wanted, "{size}");
+    }
+}

@@ -330,6 +330,18 @@ mod tests {
     }
 
     #[test]
+    fn a_part_is_read_up_to_its_limit_and_refused_past_it() {
+        let zip = crate::tests::zip_of(&[("ppt/a.bin", vec![7; 100])]);
+        let pkg = Package::open(&zip).unwrap();
+        for (max, whole) in [(99, false), (100, true), (101, true)] {
+            let mut budget = 1_000;
+            let read = pkg.read_capped("ppt/a.bin", max, &mut budget);
+            assert_eq!(read.map(|b| b.len()), whole.then_some(100), "{max}");
+            assert_eq!(budget, if whole { 900 } else { 1_000 }, "{max}");
+        }
+    }
+
+    #[test]
     fn a_part_is_found_whatever_way_its_name_was_written() {
         let zip = crate::tests::zip_of(&[
             ("ppt/media/My Photo.PNG", b"1".to_vec()),

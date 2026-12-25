@@ -335,4 +335,35 @@ mod tests {
         let (a, b) = line_ends(&Affine::IDENTITY, &x, K);
         assert!((a.1 - 50.0).abs() < 0.01 && b.1.abs() < 0.01);
     }
+
+    #[test]
+    fn a_turned_line_turns_about_its_middle() {
+        let x = Xfrm {
+            cx: 6350.0 * 100.0,
+            rot: 90.0,
+            ..Xfrm::default()
+        };
+        let (a, b) = line_ends(&Affine::IDENTITY, &x, K);
+        let near = |p: (f64, f64), q: (f64, f64)| {
+            (p.0 - q.0).abs() < 0.01 && (p.1 - q.1).abs() < 0.01
+        };
+        assert!(near(a, (50.0, -50.0)), "{a:?}");
+        assert!(near(b, (50.0, 50.0)), "{b:?}");
+    }
+
+    #[test]
+    fn a_group_made_only_taller_makes_its_shapes_only_taller() {
+        let m = Affine::scale(1.0, 2.0);
+        let child = Xfrm {
+            x: 635_000.0,
+            y: 635_000.0,
+            cx: 635_000.0,
+            cy: 127_000.0,
+            ..Xfrm::default()
+        };
+        let f = place(&m, &child, K);
+        for (got, wanted) in [(f.x, 100.0), (f.y, 200.0), (f.w, 100.0), (f.h, 40.0)] {
+            assert!((got - wanted).abs() < 0.01, "{f:?}");
+        }
+    }
 }

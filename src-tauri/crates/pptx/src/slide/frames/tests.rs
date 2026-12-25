@@ -63,3 +63,48 @@ fn an_object_from_another_app_goes_where_its_group_puts_it() {
         assert_eq!((&object["type"], &object["what"]), (&"preview".into(), &"ole".into()));
     }
 }
+
+#[test]
+fn a_table_is_as_big_as_its_columns_and_rows() {
+    let table = r#"<a:tbl><a:tblPr/><a:tblGrid><a:gridCol w="2540000"/></a:tblGrid>
+        <a:tr h="635000"><a:tc><a:txBody><a:bodyPr/><a:p/></a:txBody></a:tc></a:tr></a:tbl>"#;
+    let shown = elements(&frame("drawingml/2006/table", [50, 60, 200, 200], table));
+    assert_eq!(box_of(&shown[0]), [50.0, 60.0, 400.0, 100.0]);
+}
+
+#[test]
+fn a_drawn_diagram_stays_together_where_its_frame_is() {
+    let square = |x| {
+        format!(
+            r#"<dsp:sp><dsp:spPr>{}<a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="1F4E79"/></a:solidFill></dsp:spPr></dsp:sp>"#,
+            place("a:xfrm", [x, 0, 40, 40])
+        )
+    };
+    let data = r#"<dgm:dataModel xmlns:dgm="d" xmlns:dsp="s"><dgm:extLst><dsp:dataModelExt relId="rId6"/></dgm:extLst></dgm:dataModel>"#;
+    let drawing = format!(
+        r#"<dsp:drawing xmlns:dsp="s" xmlns:a="a"><dsp:spTree>{}{}</dsp:spTree></dsp:drawing>"#,
+        square(0),
+        square(60)
+    );
+    let ids = r#"<dgm:relIds xmlns:dgm="d" r:dm="rId5"/>"#;
+    let body = frame("drawingml/2006/diagram", [300, 200, 100, 40], ids);
+    let bytes = deck_with(
+        &[(
+            slide(&body, ""),
+            vec![
+                ("rId5", "diagramData", "../diagrams/data1.xml"),
+                ("rId6", "diagramDrawing", "../diagrams/drawing1.xml"),
+            ],
+        )],
+        &[
+            ("ppt/diagrams/data1.xml", data.as_bytes().to_vec()),
+            ("ppt/diagrams/drawing1.xml", drawing.into_bytes()),
+        ],
+        "",
+    );
+    let shapes = &run(&bytes).unwrap()["slides"][0]["elements"];
+    assert_eq!(box_of(&shapes[0]), [300.0, 200.0, 40.0, 40.0]);
+    assert_eq!(box_of(&shapes[1]), [360.0, 200.0, 40.0, 40.0]);
+    assert!(shapes[0]["groupId"].is_string(), "{}", shapes[0]);
+    assert_eq!(shapes[0]["groupId"], shapes[1]["groupId"]);
+}
