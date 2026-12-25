@@ -77,19 +77,32 @@ const bs = () => useBroadcastStore.getState()
 const d = () => bs().draftTheme!
 
 class SizedObserver {
+  /** Every element being watched, and how to tell its watcher it has a new size. */
+  static watched = new Map<Element, Set<() => void>>()
+  private stops: (() => void)[] = []
   private cb: ResizeObserverCallback
   constructor(cb: ResizeObserverCallback) {
     this.cb = cb
   }
   observe(target: Element) {
-    this.cb(
-      [{ target, contentRect: { width: 1280, height: 720 } } as unknown as ResizeObserverEntry],
-      this as unknown as ResizeObserver,
-    )
+    const tell = () =>
+      this.cb(
+        [{ target, contentRect: { width: 1280, height: 720 } } as unknown as ResizeObserverEntry],
+        this as unknown as ResizeObserver,
+      )
+    const told = SizedObserver.watched.get(target) ?? new Set()
+    SizedObserver.watched.set(target, told.add(tell))
+    this.stops.push(() => told.delete(tell))
+    tell()
   }
   unobserve() {}
-  disconnect() {}
+  disconnect() {
+    this.stops.forEach((stop) => stop())
+  }
 }
+/** Say these elements have a new size, as the browser does after it lays them out. */
+const resized = (...els: Element[]) =>
+  act(() => els.forEach((el) => SizedObserver.watched.get(el)?.forEach((tell) => tell())))
 
 beforeAll(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -370,6 +383,26 @@ describe("Song theme studio", () => {
       expect(later.hidden).toBe(true)
     } finally {
       layout.forEach((spy) => spy.mockRestore())
+    }
+  })
+
+  it("keeps the picked slide in view when a drawer takes room from the strip", async () => {
+    useSongStore.setState({ selectedSong: HYMN })
+    const brought: (string | null)[] = []
+    const scrolls = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (
+      this: Element,
+    ) {
+      brought.push(this.getAttribute("aria-label"))
+    })
+    try {
+      open()
+      await settle()
+      click(slideButtons()[2])
+      brought.length = 0
+      resized(document.querySelector("[data-strip-list]")!)
+      expect(brought).toEqual([slideButtons()[2].getAttribute("aria-label")])
+    } finally {
+      scrolls.mockRestore()
     }
   })
 

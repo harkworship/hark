@@ -36,10 +36,17 @@ function showArrows(list: HTMLElement) {
   next.disabled = list.scrollLeft >= max - 1
 }
 
-/** Keep the arrows in step with the strip's scroll and width. */
+/** Scroll until the picked slide shows, and fit the arrows. */
+function bringIn(list: HTMLElement) {
+  const picked = list.querySelector('[data-slide][aria-pressed="true"]')
+  picked?.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+  showArrows(list)
+}
+
+/** Keep the arrows in step with the strip's scroll, and the picked slide in view at any width. */
 function watchStrip(list: HTMLElement): () => void {
   const update = () => showArrows(list)
-  const ro = new ResizeObserver(update)
+  const ro = new ResizeObserver(() => bringIn(list))
   ro.observe(list)
   list.addEventListener("scroll", update, { passive: true })
   return () => {
@@ -63,11 +70,7 @@ export function PageStrip() {
   useLayoutEffect(() => (listRef.current ? watchStrip(listRef.current) : undefined), [])
   // Once the new tiles are in the page: the picked one shows and the arrows fit them.
   useLayoutEffect(() => {
-    const list = listRef.current
-    if (!list) return
-    const picked = list.querySelectorAll<HTMLElement>("[data-slide]")[sample]
-    picked?.scrollIntoView?.({ block: "nearest", inline: "nearest" })
-    showArrows(list)
+    if (listRef.current) bringIn(listRef.current)
   }, [samples, sample])
   return (
     <div className="flex min-w-0 flex-1 items-center gap-2">

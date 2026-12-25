@@ -325,9 +325,16 @@ export function PageStrip() {
   const scrollRef = useCallback((node: HTMLDivElement | null) => {
     scroller.current = node
     if (!node) return
+    const row = node.parentElement!
     const check = () => showArrows(node)
-    const ro = new ResizeObserver(check)
+    // The row keeps its size when an arrow comes or goes, so slides scrolled to
+    // by hand stay put. A drawer or the window takes room from the row itself.
+    const ro = new ResizeObserver((sized) => {
+      if (!sized.some((s) => s.target === row)) return check()
+      bringIn(node, ps().masterMode ? null : ps().activeSlideId)
+    })
     ro.observe(node)
+    ro.observe(row)
     node.addEventListener("scroll", check, { passive: true })
     return () => {
       ro.disconnect()

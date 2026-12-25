@@ -75,19 +75,32 @@ const ps = () => usePresentationStore.getState()
 
 // The stage measures itself; give it a real size so the canvas renders.
 class SizedObserver {
+  /** Every element being watched, and how to tell its watcher it has a new size. */
+  static watched = new Map<Element, Set<() => void>>()
+  private stops: (() => void)[] = []
   private cb: ResizeObserverCallback
   constructor(cb: ResizeObserverCallback) {
     this.cb = cb
   }
   observe(target: Element) {
-    this.cb(
-      [{ target, contentRect: { width: 1280, height: 720 } } as unknown as ResizeObserverEntry],
-      this as unknown as ResizeObserver,
-    )
+    const tell = () =>
+      this.cb(
+        [{ target, contentRect: { width: 1280, height: 720 } } as unknown as ResizeObserverEntry],
+        this as unknown as ResizeObserver,
+      )
+    const told = SizedObserver.watched.get(target) ?? new Set()
+    SizedObserver.watched.set(target, told.add(tell))
+    this.stops.push(() => told.delete(tell))
+    tell()
   }
   unobserve() {}
-  disconnect() {}
+  disconnect() {
+    this.stops.forEach((stop) => stop())
+  }
 }
+/** Say these elements have a new size, as the browser does after it lays them out. */
+const resized = (...els: Element[]) =>
+  act(() => els.forEach((el) => SizedObserver.watched.get(el)?.forEach((tell) => tell())))
 
 beforeAll(async () => {
   await hydratePresentations()
@@ -2586,13 +2599,15 @@ describe("SlidesStudio", () => {
       }
       /** jsdom lays nothing out: 132 px slides, 14 apart, in 600 px less 40 for each arrow. */
       const PAD = 8
-      const room = () => 600 - (arrow("left") ? 40 : 0) - (arrow("right") ? 40 : 0)
+      let width = 600
+      const room = () => width - (arrow("left") ? 40 : 0) - (arrow("right") ? 40 : 0)
       const edgesOf = (i: number) => ({ left: PAD + i * 146, right: PAD + i * 146 + 132 })
       const inView = (i: number) =>
         edgesOf(i).left >= list().scrollLeft && edgesOf(i).right <= list().scrollLeft + room()
 
       let layout: { mockRestore: () => void }[]
       beforeEach(() => {
+        width = 600
         const scrolls = vi.spyOn(Element.prototype, "scrollIntoView")
         layout = [
           scrolls,
@@ -2624,6 +2639,29 @@ describe("SlidesStudio", () => {
         }
         expect(arrow("left")).toBe(true)
         expect(arrow("right")).toBe(false)
+      })
+
+      it("keeps the slide on the canvas in view when a drawer takes room from the strip", () => {
+        act(() => ps().duplicateSlides(order()))
+        act(() => ps().setActiveSlide(order()[5]!))
+        expect(inView(5)).toBe(true)
+        width = 380
+        resized(list().parentElement!, list())
+        expect(inView(5)).toBe(true)
+        expect(arrow("left")).toBe(true)
+        expect(arrow("right")).toBe(false)
+      })
+
+      it("leaves the strip where it was scrolled to by hand", () => {
+        act(() => ps().duplicateSlides(order()))
+        act(() => ps().setActiveSlide(order()[0]!))
+        list().scrollLeft = 200
+        act(() => void list().dispatchEvent(new Event("scroll")))
+        expect(arrow("left")).toBe(true)
+        // The arrow that came takes some of the strip's own width.
+        resized(list())
+        expect(list().scrollLeft).toBe(200)
+        expect(inView(0)).toBe(false)
       })
 
       it("shows the arrow for slides added out of view", () => {
