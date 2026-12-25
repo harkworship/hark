@@ -31,6 +31,7 @@ import { startKeymap } from "@/engine/keymap"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { dragAcross } from "@/test/drag-files"
 import { clickInto, press, tabTo } from "@/test/keys"
 import { menuItem, openMenu, settle, type } from "./builder/test-helpers"
 import { PresentationsTab } from "./presentations-tab"
@@ -760,6 +761,16 @@ describe("PresentationsTab drops", () => {
       ),
     )
     expect(host.textContent).toContain("Drop to import")
+  })
+
+  it("keeps saying it while the drag moves about in the tab, until it leaves", async () => {
+    await act(async () => root.render(<PresentationsTab />))
+    const tab = host.firstElementChild!
+    const pptx = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    await dragAcross(tab, tab.firstElementChild!, pptx, () =>
+      expect(host.textContent).toContain("Drop to import"),
+    )
+    expect(host.textContent).not.toContain("Drop to import")
   })
 
   it("takes drops in the empty view as well", async () => {

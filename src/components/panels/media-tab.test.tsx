@@ -25,6 +25,7 @@ import { startKeymap } from "@/engine/keymap"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useMediaStore } from "@/stores/media-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { dragAcross } from "@/test/drag-files"
 import { clickInto, doubleClick, press, tabTo } from "@/test/keys"
 import type { MediaItem } from "@/types"
 import { menuItem, mountEnv, settle, type } from "./builder/test-helpers"
@@ -100,6 +101,18 @@ describe("a media tile that won't show", () => {
     await failThumbnail(true)
     expect(host.textContent).toContain("Can't play this file")
     expect(host.textContent).not.toContain("File missing")
+  })
+})
+
+describe("files dragged over Media", () => {
+  it("keep it lit while they move about in it, until they leave", async () => {
+    await act(async () => root.render(<MediaTab />))
+    const tab = host.firstElementChild!
+    const words = "Drop images or videos to import"
+    await dragAcross(tab, tab.firstElementChild!, "image/png", () =>
+      expect(host.textContent).toContain(words),
+    )
+    expect(host.textContent).not.toContain(words)
   })
 })
 

@@ -3,6 +3,7 @@ import { exists } from "@tauri-apps/plugin-fs"
 import { EmptyObject, EmptyState } from "@/components/ui/empty-state"
 import { EyeIcon, ImagePlusIcon, ListPlusIcon, PencilIcon, Trash2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { dragLeft, noteDragEnter } from "@/lib/drag-leave"
 import { cn } from "@/lib/utils"
 import { useMedia } from "@/hooks/use-media"
 import { addMedia } from "@/search/actions"
@@ -55,8 +56,7 @@ function useFileDrop(onFiles: (files: File[]) => void) {
     setDragOver(true)
   }
   const onDragLeave = (e: DragEvent) => {
-    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return
-    setDragOver(false)
+    if (dragLeft(e)) setDragOver(false)
   }
   const onDrop = (e: DragEvent) => {
     if (!e.dataTransfer.types.includes("Files")) return
@@ -64,7 +64,7 @@ function useFileDrop(onFiles: (files: File[]) => void) {
     setDragOver(false)
     onFiles(Array.from(e.dataTransfer.files))
   }
-  return { dragOver, handlers: { onDragOver, onDragLeave, onDrop } }
+  return { dragOver, handlers: { onDragEnter: noteDragEnter, onDragOver, onDragLeave, onDrop } }
 }
 
 /** The files that didn't load, and why. */

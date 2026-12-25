@@ -714,11 +714,14 @@ describe("a row dragged up or down the schedule", () => {
     it("until it leaves the list or is let go elsewhere", () => {
       const drag = carried()
       send(row("a"), "dragstart", drag)
+      send(row("c"), "dragenter", drag)
       send(row("c"), "dragover", drag)
-      // On to the next row, which WebKit reports just as it does leaving the list.
-      send(row("c"), "dragleave", drag, 170)
+      // On to the next row, which it goes onto before it leaves this one.
+      send(row("d"), "dragenter", drag)
+      send(row("c"), "dragleave", drag)
       expect(line()).toBe("above d")
-      send(row("c"), "dragleave", drag, 500)
+      // Out of the window so fast that the pointer was last seen over the list.
+      send(row("d"), "dragleave", drag, 170)
       expect(line()).toBeNull()
       send(row("c"), "dragover", drag)
       send(row("a"), "dragend", drag)

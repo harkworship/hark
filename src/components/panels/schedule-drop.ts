@@ -5,6 +5,7 @@
 import { useRef, useState, type DragEvent } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { notify } from "@/engine/notify"
+import { dragLeft, noteDragEnter } from "@/lib/drag-leave"
 import { dragged } from "@/lib/dragged"
 import { addDeck, addMedia, sayAdded } from "@/search/actions"
 import { usePresentationStore } from "@/stores/presentation-store"
@@ -91,19 +92,13 @@ export function useScheduleDrop() {
     onDragStart: (e: DragEvent) => {
       moving.current = (e.target as Element).closest<HTMLElement>("[data-row]")?.dataset.row ?? null
     },
+    onDragEnter: noteDragEnter,
     onDragOver: (e: DragEvent) => {
       e.preventDefault()
       setGap(gapUnder(e, moving.current))
     },
-    // WebKit doesn't say what the pointer went to, so this looks where it is.
     onDragLeave: (e: DragEvent) => {
-      const box = e.currentTarget.getBoundingClientRect()
-      const inside =
-        e.clientX > box.left &&
-        e.clientX < box.right &&
-        e.clientY > box.top &&
-        e.clientY < box.bottom
-      if (!inside) setGap(null)
+      if (dragLeft(e)) setGap(null)
     },
     onDragEnd: end,
     onDrop: (e: DragEvent) => {

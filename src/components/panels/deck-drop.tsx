@@ -4,6 +4,7 @@ import { FileTextIcon, TriangleAlertIcon } from "lucide-react"
 import { draft } from "@/engine/ai-deck/draft"
 import { dragCarries, route, stashDropped, type DropKind } from "@/engine/ai-deck/drop"
 import { notify } from "@/engine/notify"
+import { dragLeft, noteDragEnter } from "@/lib/drag-leave"
 import { cn } from "@/lib/utils"
 
 interface DropState {
@@ -48,8 +49,7 @@ export function DeckDrop({
     setDrop((d) => (d && !d.held && d.kind === kind ? d : { kind }))
   }
   const onDragLeave = (e: DragEvent) => {
-    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return
-    setDrop((d) => (d?.held ? d : null))
+    if (dragLeft(e)) setDrop((d) => (d?.held ? d : null))
   }
   const onDrop = (e: DragEvent) => {
     if (!e.dataTransfer.types.includes("Files")) return
@@ -75,6 +75,7 @@ export function DeckDrop({
   return (
     <div
       className="relative flex min-h-0 flex-auto flex-col"
+      onDragEnter={noteDragEnter}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
