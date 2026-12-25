@@ -19,6 +19,7 @@ vi.mock("@/stores/schedule-store", () => ({
   startPassageFollow: part("cued passage"),
 }))
 vi.mock("./songs", () => ({ startSongs: part("songs") }))
+vi.mock("./book-names", () => ({ startBookNames: part("book names") }))
 vi.mock("./mic", () => ({ startMicWatch: part("mic") }))
 vi.mock("./cloud", () => ({ startCloud: part("cloud") }))
 vi.mock("./summary-deck", () => ({ startSummaryDeck: part("summary deck") }))
@@ -55,6 +56,7 @@ describe("startEngine", () => {
     expect(failed).toHaveBeenCalledWith("transcription", expect.any(Error))
     // A part left out does nothing all service, and nothing else says so.
     expect(started.sort()).toEqual([
+      "book names",
       "cloud",
       "countdown",
       "cued passage",

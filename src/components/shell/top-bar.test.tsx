@@ -294,7 +294,6 @@ describe("TopBar", () => {
               new MouseEvent("pointerdown", { bubbles: true, cancelable: true }),
             )
           })
-          await act(() => new Promise<void>((r) => setTimeout(r, 0)))
         } else {
           await act(async () => {
             document.activeElement!.dispatchEvent(
@@ -302,6 +301,8 @@ describe("TopBar", () => {
             )
           })
         }
+        // Radix gives focus back a tick after the menu closes.
+        await act(() => new Promise<void>((r) => setTimeout(r, 0)))
         expect(document.querySelector('[role="dialog"]')).toBeNull()
         expect(document.activeElement).toBe(screens)
         // After Esc, Enter opens Screens again rather than taking Preview. A click
