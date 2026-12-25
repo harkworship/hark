@@ -41,7 +41,8 @@ const deckProps = ({ deck, acts, selected, tabStop }: DeckProps) => ({
 })
 
 const Thumb = memo(function Thumb({ deck }: { deck: Presentation }) {
-  const first = deck.slides[0]
+  // The first slide the room would see. With every slide hidden, the first there is.
+  const first = deck.slides.find((s) => !s.hidden) ?? deck.slides[0]
   // ScaledSlideView is memoized, so a stable flattened slide keeps it from repainting.
   const slide = useMemo(
     () => (first ? flattenForDisplay(first, deck.master, deck.size) : null),

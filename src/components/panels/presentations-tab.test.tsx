@@ -79,6 +79,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount())
+  vi.unstubAllGlobals()
   host.remove()
   document.body.innerHTML = ""
   resetJobs()
@@ -309,6 +310,51 @@ describe("PresentationsTab saved view", () => {
     expect(deck.querySelector(".aspect-video") !== null).toBe(drawn === "cards")
     expect(deck.textContent).not.toContain("Empty")
   })
+
+  it.each(["large", "list"])(
+    "leaves a hidden slide out of the picture in the %s view, unless every slide is hidden",
+    async (view) => {
+      // A picture draws its words once it knows its size.
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          report: ResizeObserverCallback
+          constructor(report: ResizeObserverCallback) {
+            this.report = report
+          }
+          observe() {
+            const contentRect = { width: 192, height: 108 }
+            this.report([{ contentRect } as ResizeObserverEntry], this as never)
+          }
+          unobserve() {}
+          disconnect() {}
+        },
+      )
+      localStorage.setItem("hark.presView", view)
+      const ps = usePresentationStore.getState
+      ps().openEditor(ps().items[0]!.id)
+      ps().insertSlide(null)
+      const ids = ps().draft!.slides.map((s) => s.id)
+      for (const [i, words] of ["Old notices", "Harvest"].entries()) {
+        ps().setActiveSlide(ids[i]!)
+        ps().addText()
+        ps().updateElement(ps().selectedIds[0]!, { text: words })
+      }
+      ps().setSlidesHidden([ids[0]!], true)
+      ps().saveEditor()
+      await act(async () => root.render(<PresentationsTab />))
+      const deck = () => host.querySelector('[draggable="true"]')!.textContent
+      expect(deck()).toContain("Harvest")
+      expect(deck()).not.toContain("Old notices")
+
+      await act(async () => {
+        ps().setSlidesHidden([ids[1]!], true)
+        ps().saveEditor()
+        ps().closeEditor()
+      })
+      expect(deck()).toContain("Old notices")
+    },
+  )
 
   const pill = (name: string) =>
     [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.title === name)!
