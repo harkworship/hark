@@ -40,7 +40,7 @@ export function SlideGrid() {
   const picks = useGridPicks(slides, cols)
   const { drag, gap, handlers } = useGridDrag(slides, picks)
   if (!master) return null
-  const { current, picked, said, setSel, pickOne, onPick, onKeyDown } = picks
+  const { current, picked, said, setSel, focus, pickOne, onPick, onKeyDown } = picks
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -88,7 +88,9 @@ export function SlideGrid() {
           onClick={() => {
             ps().insertSlide(slides[slides.length - 1]?.id ?? null)
             const added = ps().activeSlideId
-            if (added) pickOne(added)
+            if (!added) return
+            pickOne(added)
+            focus(added)
           }}
           className="mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-sm border border-dashed border-text-3 text-[15px] text-text outline-none hover:bg-control focus-visible:shadow-focus"
         >

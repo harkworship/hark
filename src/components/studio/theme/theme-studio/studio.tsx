@@ -41,7 +41,7 @@ import { StudioTopBar, StudioRail } from "../../shell"
 import { ThemeDrawer } from "../drawers"
 import { ThemeSidePanel } from "../panels"
 import { bs } from "../actions/edit"
-import { refocusIfLost } from "../focus"
+import { focusSlide, refocusIfLost } from "../focus"
 import { startStudio, onStudioKey } from "./session"
 import { Stage } from "./stage-area"
 
@@ -277,6 +277,7 @@ export function ThemeStudio({
               value={tab}
               open={drawerOpen && !panel}
               onSelect={(t) => themeUi.openTab(t)}
+              keysBack={focusSlide}
             />
             {drawerOpen && !panel && <ThemeDrawer />}
             <Stage kind={kind} />

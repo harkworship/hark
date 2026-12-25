@@ -2357,6 +2357,18 @@ describe("Theme Studio", () => {
       expect(d().label).toBeNull()
     })
 
+    it("goes back to the picked label when a drawer tab is pressed with the mouse", async () => {
+      click(get("button", "Text"))
+      await press(get("button", "Add a label"))
+      const tab = get("button", "Background")
+      act(() => {
+        tab.focus()
+        tab.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }))
+      })
+      key(document.activeElement!, "Delete")
+      expect(d().label).toBeNull()
+    })
+
     it.each([
       ["from a file", "Text", "Add the logo"],
       ["from the brand kit", "Brand", "Put the logo on this theme"],

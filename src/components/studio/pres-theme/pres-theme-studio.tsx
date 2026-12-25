@@ -25,7 +25,7 @@ import { endEditOnFocus, studioKey } from "../slides/studio-keys"
 import { HardToReadChip } from "./summary-bar"
 import { StudioLibrary } from "../slides/library"
 import { StudioSidePanel } from "../slides/panels"
-import { act, redo, refocusIfLost, undo } from "../slides/actions"
+import { act, focusWork, redo, refocusIfLost, undo } from "../slides/actions"
 import { studioUi, useStudioUi, type LibraryTab } from "../slides/studio-ui"
 import {
   askToLeave,
@@ -264,6 +264,7 @@ export function PresThemeStudio({
                   value={tab}
                   open={drawerOpen && !panel}
                   onSelect={(t) => studioUi.openTab(t)}
+                  keysBack={focusWork}
                 />
                 {drawerOpen && !panel && <StudioLibrary />}
                 <Stage />

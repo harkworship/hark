@@ -1332,6 +1332,26 @@ describe("SlidesStudio", () => {
       expect(studio().contains(document.activeElement)).toBe(true)
     })
 
+    it("goes back to the picked box when a drawer tab is pressed with the mouse", () => {
+      act(() => ps().setSelection([shape().id]))
+      const before = els().length
+      const tab = get("button", "Layers")
+      act(() => tab.focus())
+      click(tab, { detail: 1 })
+      expect(studioUi.get().tab).toBe("layers")
+      key(document.activeElement!, "Delete")
+      expect(els()).toHaveLength(before - 1)
+      expect(els().some((e) => e.type === "shape")).toBe(false)
+    })
+
+    it("stays on a drawer tab pressed from the keyboard, so Tab goes on from there", () => {
+      const tab = get("button", "Layers")
+      act(() => tab.focus())
+      click(tab)
+      expect(studioUi.get().tab).toBe("layers")
+      expect(document.activeElement).toBe(tab)
+    })
+
     it("lands on the canvas when a side panel closes from its button", async () => {
       const c = focusCanvas()
       key(c, "Tab")
@@ -2116,6 +2136,29 @@ describe("SlidesStudio", () => {
       expect(get("option", /^Slide 1,/).getAttribute("aria-selected")).toBe("false")
       click(get("button", "Back to slide"))
       expect(ps().activeSlideId).toBe(added)
+    })
+
+    it("hands the keys to a slide added from the grid, so Delete takes it off again", async () => {
+      openGrid()
+      const before = order()
+      const add = get("button", "Add slide")
+      act(() => add.focus())
+      click(add)
+      await frames()
+      expect(order()).toHaveLength(4)
+      key(document.activeElement!, "Delete")
+      expect(order()).toEqual(before)
+    })
+
+    it("goes back to the picked slide when a drawer tab is pressed with the mouse", () => {
+      const ids = order()
+      openGrid()
+      click(get("option", /^Slide 2,/))
+      const tab = get("button", "Layers")
+      act(() => tab.focus())
+      click(tab, { detail: 1 })
+      key(document.activeElement!, "Delete")
+      expect(order()).toEqual([ids[0], ids[2]])
     })
 
     it("keeps the active slide marked when another tile is selected", () => {

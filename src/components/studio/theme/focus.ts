@@ -3,7 +3,7 @@ import { refocusWhenLost } from "../focus"
 const LAYER_ON_THE_SLIDE = '[data-pick-stage] button[aria-pressed="true"]:not(:disabled)'
 
 /** The keys go to the picked layer when there is one, because the arrows move what has the focus. */
-function focusSlide() {
+export function focusSlide() {
   document.querySelector<HTMLElement>("[data-pick-stage]")?.focus({ preventScroll: true })
   // A hidden layer takes no focus, and the slide keeps it.
   document.querySelector<HTMLElement>(LAYER_ON_THE_SLIDE)?.focus({ preventScroll: true })

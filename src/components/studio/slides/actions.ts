@@ -76,19 +76,23 @@ export function focusCanvas() {
 }
 
 /**
+ * Give the keys to the work: the text box if one is still open, else the
+ * canvas, or the grid's current slide while the grid is up.
+ */
+export function focusWork() {
+  const { editingTextId, view } = studioUi.get()
+  if (editingTextId && liveText.current) liveText.current.focus()
+  else if (view === "grid")
+    document.querySelector<HTMLElement>('[data-grid-button][tabindex="0"]')?.focus()
+  else focusCanvas()
+}
+
+/**
  * After something that removes the focused control (a delete from a toolbar or
- * menu, or a side panel closing), put focus back once the old control has
- * gone: on the text box if one is still open, else on the canvas, or on the
- * grid's current slide while the grid is up.
+ * menu, or a side panel closing), put focus back once the old control has gone.
  */
 export function refocusIfLost() {
-  refocusWhenLost(() => {
-    const { editingTextId, view } = studioUi.get()
-    if (editingTextId && liveText.current) liveText.current.focus()
-    else if (view === "grid")
-      document.querySelector<HTMLElement>('[data-grid-button][tabindex="0"]')?.focus()
-    else focusCanvas()
-  })
+  refocusWhenLost(focusWork)
 }
 
 /**

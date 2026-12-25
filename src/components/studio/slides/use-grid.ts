@@ -154,7 +154,7 @@ export function useGridPicks(slides: Slide[], cols: number) {
     }
   }
 
-  return { current, picked, said, setSel, sayMoved, pickOne, onPick, onKeyDown }
+  return { current, picked, said, setSel, sayMoved, focus, pickOne, onPick, onKeyDown }
 }
 
 /** Dragging slides to a new place. `gap` is where they would land. */

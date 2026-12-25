@@ -12,12 +12,15 @@ export function StudioRail<T extends string>({
   value,
   open,
   onSelect,
+  keysBack,
 }: {
   tabs: RailTab<T>[]
   value: T
   /** False while the drawer is folded, so no tab looks picked. */
   open: boolean
   onSelect: (id: T) => void
+  /** Give the keys back to the slide, so they still work on what is picked there. */
+  keysBack: () => void
 }) {
   return (
     <nav
@@ -33,7 +36,11 @@ export function StudioRail<T extends string>({
             type="button"
             aria-pressed={on}
             aria-controls="studio-drawer"
-            onClick={() => onSelect(t.id)}
+            onClick={(e) => {
+              onSelect(t.id)
+              // Pressed from the keyboard, the tab keeps the keys, so Tab goes on to the next one.
+              if (e.detail > 0) keysBack()
+            }}
             className={cn(
               "relative flex h-16 flex-col items-center justify-center gap-1 rounded-xl text-compact text-text-3 outline-none hover:bg-control hover:text-text focus-visible:shadow-focus",
               on && "bg-control text-text",

@@ -24,7 +24,7 @@ import { Stage } from "./stage"
 import { StudioSidePanel } from "./panels"
 import { StudioLibrary } from "./library"
 import { leaveTemplate } from "./template-preview"
-import { act, redo, refocusIfLost, undo } from "./actions"
+import { act, focusWork, redo, refocusIfLost, undo } from "./actions"
 import { endEditOnFocus, studioKey } from "./studio-keys"
 import { SlideGrid } from "./grid"
 import { DeckPreview } from "./preview"
@@ -166,6 +166,7 @@ export function SlidesStudio() {
               value={tab}
               open={drawerOpen && !panel}
               onSelect={(t) => studioUi.openTab(t)}
+              keysBack={focusWork}
             />
             {drawerOpen && !panel && <StudioLibrary />}
             {view === "grid" ? (
