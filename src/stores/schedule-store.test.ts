@@ -1207,6 +1207,22 @@ describe("updatePresentationItem", () => {
       expect(live().programBuildStep).toBe(1)
     })
 
+    it("sends the room each build as Next brings it in and Back takes it out", () => {
+      const click = { type: "fade", durationMs: 300, delayMs: 0, trigger: "click" } as const
+      const base = slide("s1", "one")
+      const built: Slide = { ...base, elements: [{ ...base.elements[0], animation: click }] }
+      scheduleActions.cuePresentation(deck("d1", "Deck", [built, slide("s2", "two")]), 0)
+      scheduleActions.commitLive()
+      invokeMock.mockClear()
+      scheduleActions.nextSlide()
+      scheduleActions.prevSlide()
+      const sent = invokeMock.mock.calls
+        .filter(([cmd]) => cmd === "set_live_output")
+        .map(([, arg]) => (arg as { payload: { buildStep: number } }).payload.buildStep)
+      expect(sent).toEqual([1, 0])
+      expect(aired().map((s) => s?.elements[0].id)).toEqual(["s1-t", "s1-t"])
+    })
+
     it("spends Next only on builds that show", () => {
       const click = { type: "fade", durationMs: 300, delayMs: 0, trigger: "click" } as const
       const base = slide("s1", "one")

@@ -19,10 +19,12 @@ import { island } from "@/engine/island"
 import { notify } from "@/engine/notify"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { fetchChapter, forgetChapters } from "@/lib/chapters"
+import { slidesForItem } from "@/lib/schedule-slides"
 import { songDesignOf } from "@/lib/song-style"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { followLivePassage, scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { oneLineScriptureTheme } from "@/test/scripture-theme"
+import { verseItem } from "./items"
 
 const verse = (n: number): Verse => ({
   id: n,
@@ -290,6 +292,34 @@ describe("a verse heard from the passage on screen", () => {
     expect(words("program")).toBeUndefined()
     useBroadcastStore.getState().toggleBlack()
     expect(words("program")).toBe("John three verse 1.")
+  })
+})
+
+describe("a long verse in Preview while a later page of it is on screen", () => {
+  it("turns to Preview's own next page, not the one after the room's", () => {
+    const before = useBroadcastStore.getState()
+    const theme = oneLineScriptureTheme("one-line", 12)
+    useBroadcastStore.setState({ themes: [theme], scriptureThemeId: theme.id })
+    try {
+      const long = { ...verse(2), text: "In the start was the Word of life." }
+      const pages = slidesForItem(verseItem(long, "John 3:2"), theme).map(
+        ({ render }) => render.segments[0].text,
+      )
+      expect(pages.length).toBeGreaterThan(2)
+      scheduleActions.showVerse(long, "John 3:2")
+      scheduleActions.liveAdvance(1)
+      expect(words("program")).toBe(pages[1])
+
+      scheduleActions.cueVerse(long, "John 3:2")
+      scheduleActions.previewAdvance(1)
+      expect(words("preview")).toBe(pages[1])
+      expect(words("program")).toBe(pages[1])
+    } finally {
+      useBroadcastStore.setState({
+        themes: before.themes,
+        scriptureThemeId: before.scriptureThemeId,
+      })
+    }
   })
 })
 

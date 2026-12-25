@@ -70,6 +70,24 @@ describe("output visibility", () => {
     stop()
   })
 
+  it("names what the backend says the room shows, whatever kind it is", () => {
+    const stop = startOutputEvents()
+    const named = (payload: object) => {
+      handlers.get("live-output-changed")!({ payload })
+      return useOutputStore.getState().retainedTitle
+    }
+    const names = [
+      { verse: { reference: "John 3:16" } },
+      { media: { name: "Baptism" } },
+      { slide: {} },
+      { countdown: {} },
+      {},
+    ].map(named)
+    stop()
+
+    expect(names).toEqual(["John 3:16", "Baptism", "A slide", "Countdown", null])
+  })
+
   it("follows the backend's answer when nothing changed meanwhile", async () => {
     const stop = startOutputEvents()
     replies.get("live_output_is_open")!(true)
@@ -377,6 +395,9 @@ describe("a frame the room leaves unanswered", () => {
       await vi.advanceTimersByTimeAsync(ANSWER_WAIT_MS)
       expect(errors()).toEqual(["The room screen stopped answering"])
 
+      // The stage display going off says nothing about the room.
+      handlers.get("screen-hidden")!({ payload: "stage" })
+      expect(errors()).toEqual(["The room screen stopped answering"])
       handlers.get("screen-hidden")!({ payload: "live" })
       expect(errors()).toEqual([])
     } finally {

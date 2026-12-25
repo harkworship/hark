@@ -30,6 +30,7 @@ vi.mock("@/engine/notify", () => ({
     success: successMock,
     error: vi.fn(),
     info: vi.fn(),
+    clear: vi.fn(),
     busy: () => ({ done: () => {} }),
   },
 }))
