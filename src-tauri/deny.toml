@@ -1,10 +1,13 @@
 # What cargo-deny checks, run by .github/workflows/dependencies.yml.
 # By hand: cargo deny check advisories licenses sources
+# scripts/check-advisories.ts reads the `ignore` list too, and cargo-deny warns
+# about an entry that only the script needs.
 
 [advisories]
 yanked = "deny"
 ignore = [
     { id = "RUSTSEC-2026-0192", reason = "ttf-parser has no maintainer. It has no known hole, its last version is from 2024, and it only reads fonts, for fontdb and for the ones a deck brings. Look again when fontdb moves off it." },
+    { id = "RUSTSEC-2024-0429", reason = "The fault is in one iterator, VariantStrIter, and neither Hark nor any crate it brings in calls it. Tauri 2.13 is the first with the fixed glib. It needs Rust 1.92, and Hark still builds on 1.89. Take this out when Hark moves to that Tauri." },
 ]
 
 # Licences that let us ship Hark's installers. One that isn't here fails the
