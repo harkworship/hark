@@ -637,6 +637,8 @@ describe("Theme Studio", () => {
       expect(d().background.gradient?.angle).toBe(90)
       expect(get("button", "Gradient Ember").getAttribute("aria-pressed")).toBe("true")
       expect(get("button", "Gradient Ember").style.background).toContain("180deg")
+      // A radial one is a circle as wide as the slide's longer side.
+      expect(get("button", "Gradient Plum").style.background).toContain("circle farthest-side")
     })
 
     it("still marks a preset picked before the editor, saved with the old angle", () => {
@@ -897,6 +899,29 @@ describe("Theme Studio", () => {
     typeInto(hex, "#12AB34")
     key(hex, "Enter")
     expect(themeUi.get().past).toBe(past)
+  })
+
+  it("draws the words on every effect's tile, and names the colour it changes", () => {
+    click(get("button", "Verse text"))
+    click(get("button", "Effects"))
+    for (const [effect, colour] of [
+      ["Glow", "Glow colour"],
+      ["Highlight", "Plate colour"],
+      ["Box", "Plate colour"],
+    ]) {
+      click(get("button", effect))
+      expect(get("complementary", "Effects").textContent).toContain(colour)
+    }
+    const tiles = [...get("group", "Text effect").querySelectorAll("canvas")]
+    expect(tiles.length).toBeGreaterThan(5)
+    for (const tile of tiles) {
+      // White words, on a dark tile that holds nothing else as bright.
+      expect(
+        pixels(tile)
+          .filter((_, i) => i % 4 === 0)
+          .some((red) => red > 200),
+      ).toBe(true)
+    }
   })
 
   describe("readability", () => {
@@ -1824,6 +1849,25 @@ describe("Theme Studio", () => {
       expect(all("application", "Move the video")).toHaveLength(0)
     })
 
+    it("shows the photo itself on every filter's tile", () => {
+      act(() =>
+        bs().updateDraft({
+          background: {
+            ...d().background,
+            type: "image",
+            image: { url: PHOTO, fit: "cover", blur: 0, brightness: 100, tint: null },
+          },
+        }),
+      )
+      act(() => themeUi.set({ panel: "filters" }))
+      const tiles = [...get("group", "Filter").querySelectorAll("button")]
+      expect(tiles.length).toBeGreaterThan(3)
+      for (const tile of tiles) {
+        const shown = [...tile.querySelectorAll("span")].map((s) => s.style.backgroundImage)
+        expect(shown.join("")).toContain(PHOTO)
+      }
+    })
+
     it("starts a new photo or video centred, wherever the last one was moved to", () => {
       const file = { photo: PHOTO + "#new", video: "/library/new.mp4" }
       act(() =>
@@ -2564,7 +2608,8 @@ describe("Theme Studio", () => {
       expect(document.activeElement).toBe(options()[0])
     })
 
-    it("keeps a Tab stop when the search leaves the font in use out", () => {
+    it("keeps a Tab stop when the search leaves out the font in use and the one last reached", () => {
+      act(() => stops()[0].focus())
       typeInto(get("textbox", "Search fonts") as HTMLInputElement, "geist")
       expect(options().length).toBeGreaterThan(1)
       expect(options().every((o) => o.getAttribute("aria-selected") === "false")).toBe(true)

@@ -765,6 +765,24 @@ describe("Song theme studio", () => {
       await settle()
     })
 
+    it("keeps the Scripture Studio's own verses when a hymn read before the switch arrives late", async () => {
+      let arrive = () => {}
+      const slow = new Promise<void>((r) => (arrive = r))
+      act(() => root!.unmount())
+      host.remove()
+      hymnal.songs = [HYMN]
+      hymnal.read = () => slow
+      open()
+      await settle()
+      key(get("button", /^Song/), "Enter")
+      click(get("menuitem", "Scripture"))
+      const verses = themeUi.get().samples
+      arrive()
+      await settle()
+      expect(themeUi.get().samples).toBe(verses)
+      expect(themeUi.get().hymn).toBeNull()
+    })
+
     it("asks before dropping unsaved changes", () => {
       click(get("button", "Layouts"))
       click(get("button", "Two columns"))
@@ -1056,6 +1074,21 @@ describe("Song theme studio hymns and slides", () => {
     await settle()
     expect(hymnName()).toBe("Amazing Grace")
     expect(island.get().notice).toBeNull()
+  })
+
+  it("keeps the hymn it had when the Studio starts again and no hymnal can be read", async () => {
+    hymnal.songs = [HYMN, GRACE]
+    open()
+    await settle()
+    await pickHymn("Amazing Grace")
+    await settle()
+    // The crash card takes the studio away, and Try again draws a new one.
+    act(() => root!.unmount())
+    host.remove()
+    hymnal.songs = []
+    open()
+    await settle()
+    expect(hymnName()).toBe("Amazing Grace")
   })
 
   it("says a picked hymn has no verses to show", async () => {
