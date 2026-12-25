@@ -3,6 +3,7 @@ import { readFile } from "@tauri-apps/plugin-fs"
 import { invoke } from "@tauri-apps/api/core"
 import { notify } from "@/engine/notify"
 import { errorText } from "@/lib/error-text"
+import { pictureSize } from "@/lib/picture-size"
 import type { ImportedMediaFile } from "@/types"
 
 const VIDEO_EXTS = ["mp4", "webm", "mov", "mkv", "m4v"]
@@ -71,10 +72,15 @@ async function readImage(): Promise<string | null> {
   }
   const mime = mimeMap[extension] ?? "image/png"
 
-  return new Promise((resolve, reject) => {
+  const url = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(reader.result as string)
     reader.onerror = () => reject(reader.error ?? new Error("Hark couldn't read this file."))
     reader.readAsDataURL(new Blob([bytes], { type: mime }))
   })
+  if (!(await pictureSize(url)))
+    throw new Error(
+      "The file may be damaged. Open it on this computer to check it, or pick another.",
+    )
+  return url
 }

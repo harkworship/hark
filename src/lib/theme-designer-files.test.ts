@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const { invoke, open, readFile } = vi.hoisted(() => ({
   invoke: vi.fn<() => Promise<unknown>>(),
@@ -13,7 +13,24 @@ vi.mock("@tauri-apps/plugin-fs", () => ({ readFile }))
 import { island } from "@/engine/island"
 import { pickThemeBackgroundImage, pickThemeBackgroundVideo } from "./theme-designer-files"
 
+/** Whether the file picked holds a picture that can be read. jsdom loads none. */
+let damaged = false
+const RealImage = globalThis.Image
+afterEach(() => {
+  globalThis.Image = RealImage
+})
+
 beforeEach(() => {
+  damaged = false
+  globalThis.Image = class {
+    naturalWidth = 1600
+    naturalHeight = 900
+    onload = () => {}
+    onerror = () => {}
+    set src(_: string) {
+      queueMicrotask(() => (damaged ? this.onerror() : this.onload()))
+    }
+  } as unknown as typeof Image
   island.reset()
   open.mockReset().mockResolvedValue("/usb/church.png")
   readFile.mockReset().mockResolvedValue(new Uint8Array([1, 2, 3]))
@@ -42,6 +59,16 @@ describe("picking a background from disk", () => {
       tone: "error",
       title: "Couldn't use that picture",
       detail: "permission denied",
+    })
+  })
+
+  it("gives back no damaged picture, and says so", async () => {
+    damaged = true
+    expect(await pickThemeBackgroundImage()).toBeNull()
+    expect(error()).toMatchObject({
+      tone: "error",
+      title: "Couldn't use that picture",
+      detail: "The file may be damaged. Open it on this computer to check it, or pick another.",
     })
   })
 

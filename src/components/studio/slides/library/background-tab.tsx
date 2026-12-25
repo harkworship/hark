@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { useMedia } from "@/hooks/use-media"
 import { usePresentationStore } from "@/stores/presentation-store"
+import type { MediaItem } from "@/types"
 import type { SlideBackground, SlideGradient } from "@/types/presentation"
 import { slideBackgroundStyle } from "@/lib/slide-style"
 import { Helper, Section, Tip } from "../../shell"
@@ -12,6 +13,7 @@ import { gradientFrom, sameGradient } from "../../gradient"
 import { useActiveSlide, useThemeMode } from "../hooks"
 import { studioUi } from "../studio-ui"
 import { ps } from "../toolbars/panels-behind"
+import { readPhoto } from "./read-photo"
 import { MediaGrid } from "./uploads-tab"
 import { ThemesSection } from "./deck-themes"
 
@@ -65,6 +67,17 @@ const GRADIENTS: SlideGradient[] = [
     ],
   },
 ]
+
+/** Put a photo behind the slide it was picked for, unless `bg` has been changed there since. */
+async function setPhoto(m: MediaItem, bg: SlideBackground) {
+  const { draft, masterMode, activeSlideId: slideId } = ps()
+  if (!(await readPhoto(m))) return
+  const now = ps().draft
+  const there = masterMode ? now?.master : now?.slides.find((x) => x.id === slideId)
+  if (now?.id !== draft?.id || there?.background !== bg) return
+  const photo = { ...bg, type: "image" as const, image: { src: m.src, fit: "cover" as const } }
+  ps().setSlideBackground(photo, true, { masterMode, slideId })
+}
 
 export function BackgroundTab() {
   const { items, importFiles } = useMedia()
@@ -161,7 +174,7 @@ export function BackgroundTab() {
           <MediaGrid
             items={images}
             label={(m) => `Use ${m.name} as the background`}
-            onPick={(m) => set({ type: "image", image: { src: m.src, fit: "cover" } })}
+            onPick={(m) => void setPhoto(m, bg)}
           />
         )}
       </Section>

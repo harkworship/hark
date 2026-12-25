@@ -8,15 +8,7 @@ import type { MediaItem } from "@/types"
 import { Helper } from "../../shell"
 import { focusCanvas } from "../actions"
 import { ps } from "../toolbars/panels-behind"
-
-function loadSize(src: string): Promise<{ w: number; h: number }> {
-  return new Promise((resolve) => {
-    const img = new Image()
-    img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight })
-    img.onerror = () => resolve({ w: 0, h: 0 })
-    img.src = src
-  })
-}
+import { readPhoto } from "./read-photo"
 
 async function addMedia(m: MediaItem) {
   if (m.kind === "video") {
@@ -29,9 +21,9 @@ async function addMedia(m: MediaItem) {
   const { draft, masterMode, activeSlideId } = ps()
   if (!draft) return
   const keys = document.activeElement
-  const { w, h } = await loadSize(m.src)
-  if (ps().draft?.id !== draft.id) return
-  ps().addImage(m.src, w, h, { masterMode, slideId: activeSlideId })
+  const size = await readPhoto(m)
+  if (!size || ps().draft?.id !== draft.id) return
+  ps().addImage(m.src, size.w, size.h, { masterMode, slideId: activeSlideId })
   // They may be typing a name or picking another slide by now. The keys stay there.
   if (document.activeElement === keys) focusCanvas()
 }

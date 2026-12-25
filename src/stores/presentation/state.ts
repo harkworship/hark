@@ -141,7 +141,8 @@ export interface LookState {
   updateMasterTransition: (patch: Partial<TransitionSpec>, history: boolean) => void
   /** Set the transition on some slides, or on every slide when `ids` is null. */
   setSlidesTransition: (ids: string[] | null, spec: TransitionSpec, history?: boolean) => void
-  setSlideBackground: (bg: SlideBackground, history?: boolean) => void
+  /** Set the background of the slide or master in view, or of `place`. */
+  setSlideBackground: (bg: SlideBackground, history?: boolean, place?: ElementPlace) => void
   /** Give every slide this background. */
   setBackgroundOnAll: (bg: SlideBackground) => void
 }

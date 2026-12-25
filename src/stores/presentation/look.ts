@@ -55,9 +55,13 @@ export const lookEdits: Part<LookState> = (set, get) => ({
       },
     })
   },
-  setSlideBackground: (bg, history = true) => {
-    const { draft, activeSlideId, masterMode } = get()
+  setSlideBackground: (bg, history = true, place) => {
+    const { draft } = get()
     if (!draft) return
+    const { masterMode, slideId } = place ?? {
+      masterMode: get().masterMode,
+      slideId: get().activeSlideId,
+    }
     if (history) get().snapshot()
     if (masterMode) {
       // Slides still on the old master background follow it. Slides with their own keep it.
@@ -81,7 +85,7 @@ export const lookEdits: Part<LookState> = (set, get) => ({
       draft: {
         ...draft,
         slides: draft.slides.map((x) =>
-          x.id === activeSlideId ? { ...x, background: structuredClone(bg) } : x,
+          x.id === slideId ? { ...x, background: structuredClone(bg) } : x,
         ),
       },
     })

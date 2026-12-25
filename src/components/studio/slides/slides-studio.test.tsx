@@ -4557,16 +4557,19 @@ describe("SlidesStudio", () => {
     // Photos load their size before they are added. Each load waits here
     // until the test finishes it.
     const loads: (() => void)[] = []
+    /** The photo's file is damaged, so its loads fail. */
+    let damaged = false
     const RealImage = globalThis.Image
     beforeEach(() => {
       loads.length = 0
+      damaged = false
       globalThis.Image = class {
         naturalWidth = 1600
         naturalHeight = 900
         onload: (() => void) | null = null
         onerror: (() => void) | null = null
         set src(_: string) {
-          loads.push(() => this.onload?.())
+          loads.push(() => (damaged ? this.onerror : this.onload)?.())
         }
       } as unknown as typeof Image
       useMediaStore.setState({
@@ -4613,6 +4616,49 @@ describe("SlidesStudio", () => {
 
       expect(ps().draft!.id).toBe(other)
       expect(ps().draft!.slides.flatMap((x) => x.elements)).toEqual([])
+    })
+
+    it.each([
+      ["on the slide", "uploads", "Add Photo to the slide"],
+      ["behind the words", "background", "Use Photo as the background"],
+    ] as const)("puts no damaged photo %s, and says so", async (_where, tab, tile) => {
+      damaged = true
+      const before = ps().draft
+      act(() => studioUi.set({ tab, drawerOpen: true, panel: null }))
+      click(get("button", tile))
+      await act(async () => loads.forEach((done) => done()))
+
+      expect(ps().draft).toBe(before)
+      expect(island.get().errors.at(-1)).toMatchObject({
+        title: "Couldn't use Photo",
+        detail:
+          "The file may be damaged or gone. Open it on this computer to check it, or add another copy.",
+      })
+    })
+
+    describe("as the background", () => {
+      const background = (id: string) => ps().draft!.slides.find((x) => x.id === id)!.background
+      beforeEach(() => act(() => studioUi.openTab("background")))
+
+      it("lands on the slide it was picked for, though the operator moved on while it loaded", async () => {
+        const [first, second] = order()
+        const plain = background(second)
+        click(get("button", "Use Photo as the background"))
+        act(() => ps().setActiveSlide(second))
+        await act(async () => loads.forEach((done) => done()))
+
+        expect(background(first)).toMatchObject({ type: "image", image: { src: "photo.png" } })
+        expect(background(second)).toBe(plain)
+        expect(ps().past).toHaveLength(1)
+      })
+
+      it("gives way to a colour picked while it loaded", async () => {
+        const [first] = order()
+        click(get("button", "Use Photo as the background"))
+        click(get("button", "Gradient 1"))
+        await act(async () => loads.forEach((done) => done()))
+        expect(background(first).type).toBe("gradient")
+      })
     })
   })
 
