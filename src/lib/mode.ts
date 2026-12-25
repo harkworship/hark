@@ -12,15 +12,19 @@ export type Mode = "light" | "booth"
 const KEY = "hark.mode"
 const listeners = new Set<() => void>()
 
-function read(): Mode {
+function read(): Mode | null {
   try {
-    return localStorage.getItem(KEY) === "booth" ? "booth" : "light"
+    const kept = localStorage.getItem(KEY)
+    return kept === "booth" || kept === "light" ? kept : null
   } catch {
-    return "light"
+    return null
   }
 }
 
-let mode: Mode = read()
+const kept = read()
+let mode: Mode = kept ?? "light"
+/** Whether the mode is the operator's own, not just the one Hark starts in. */
+let picked = kept !== null
 
 function paint() {
   document.documentElement.dataset.mode = mode
@@ -33,7 +37,18 @@ function paint() {
 
 /** Call once at startup, in case the boot script could not run. */
 export function applyMode() {
-  paint()
+  if (picked) {
+    paint()
+    return
+  }
+  // A power cut can lose what the page kept a moment ago, but not Rust's copy.
+  document.documentElement.dataset.mode = mode
+  invoke<boolean>("was_booth").then(
+    (booth) => {
+      if (booth && !picked) setMode("booth")
+    },
+    (e: unknown) => console.warn("[mode] the mode Hark was left in could not be read", e),
+  )
 }
 
 export function getMode(): Mode {
@@ -43,6 +58,7 @@ export function getMode(): Mode {
 export function setMode(next: Mode) {
   if (next === mode) return
   mode = next
+  picked = true
   try {
     localStorage.setItem(KEY, next)
   } catch {

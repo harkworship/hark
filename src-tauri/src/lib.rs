@@ -178,6 +178,7 @@ fn commands_for_the_windows<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R
         commands::saved_data::saved_order,
         quit::close_heard,
         commands::window_mode::remember_window_mode,
+        commands::window_mode::was_booth,
         commands::bible::library_fault,
         commands::bible::list_translations,
         commands::bible::list_books,

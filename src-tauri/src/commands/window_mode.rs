@@ -2,7 +2,8 @@
 
 //! Booth rooms open on the dark canvas. The page keeps Light or Booth in its
 //! own storage, which Rust can't read before the main window first paints, so
-//! the page leaves a copy here and startup colours the window from it.
+//! the page leaves a copy here and startup colours the window from it. The page
+//! asks for the copy when its own is gone.
 
 use std::path::{Path, PathBuf};
 
@@ -22,6 +23,12 @@ pub fn remember_window_mode<R: Runtime>(app: AppHandle<R>, booth: bool) -> Resul
     write_mode(&path, booth).map_err(|e| format!("Could not save the window mode: {e}"))
 }
 
+/// Whether Hark was left in Booth, for a page that lost its own copy.
+#[tauri::command]
+pub fn was_booth<R: Runtime>(app: AppHandle<R>) -> bool {
+    mode_file(&app).is_some_and(|path| is_booth(&path))
+}
+
 fn write_mode(path: &Path, booth: bool) -> std::io::Result<()> {
     let want = if booth { "booth" } else { "light" };
     if std::fs::read_to_string(path).is_ok_and(|had| had == want) {
@@ -39,7 +46,7 @@ fn is_booth(path: &Path) -> bool {
 
 /// Run from setup, before the event loop paints the main window for the first time.
 pub fn paint_main_window<R: Runtime>(app: &AppHandle<R>) {
-    if !mode_file(app).is_some_and(|p| is_booth(&p)) {
+    if !was_booth(app.clone()) {
         return;
     }
     if let Some(main) = app.get_webview_window("main") {
@@ -74,6 +81,7 @@ mod tests {
         for booth in [true, false] {
             hark.ask("remember_window_mode", serde_json::json!({ "booth": booth })).unwrap();
             assert_eq!(is_booth(&file), booth);
+            assert_eq!(hark.ask("was_booth", serde_json::json!({})).unwrap(), booth);
         }
     }
 }

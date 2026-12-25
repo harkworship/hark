@@ -3,7 +3,11 @@ import { act, createElement } from "react"
 import { createRoot } from "react-dom/client"
 import { describe, expect, it, vi } from "vitest"
 
-const { invoke } = vi.hoisted(() => ({ invoke: vi.fn(() => Promise.resolve()) }))
+const { invoke } = vi.hoisted(() => ({
+  invoke: vi.fn<(command: string, args?: unknown) => Promise<unknown>>(() =>
+    Promise.resolve(false),
+  ),
+}))
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 
 declare global {
@@ -42,6 +46,33 @@ describe("mode", () => {
     expect(invoke).toHaveBeenLastCalledWith("remember_window_mode", { booth: true })
     toggleMode()
     expect(invoke).toHaveBeenLastCalledWith("remember_window_mode", { booth: false })
+  })
+
+  it("goes back to Booth when only Rust's copy outlived a power cut", async () => {
+    localStorage.removeItem("hark.mode")
+    vi.resetModules()
+    invoke.mockClear()
+    invoke.mockResolvedValueOnce(true)
+    const { applyMode, getMode } = await import("./mode")
+    applyMode()
+    await vi.waitFor(() => expect(getMode()).toBe("booth"))
+    expect(document.documentElement.dataset.mode).toBe("booth")
+    expect(localStorage.getItem("hark.mode")).toBe("booth")
+    expect(invoke).not.toHaveBeenCalledWith("remember_window_mode", { booth: false })
+  })
+
+  it("keeps a mode picked while Rust's copy was still being read", async () => {
+    localStorage.removeItem("hark.mode")
+    vi.resetModules()
+    let answer: (booth: boolean) => void = () => {}
+    invoke.mockReturnValueOnce(new Promise<unknown>((resolve) => (answer = resolve)))
+    const { applyMode, getMode, toggleMode } = await import("./mode")
+    applyMode()
+    toggleMode()
+    toggleMode()
+    answer(true)
+    await Promise.resolve()
+    expect(getMode()).toBe("light")
   })
 
   it("re-renders a component that reads it", async () => {
