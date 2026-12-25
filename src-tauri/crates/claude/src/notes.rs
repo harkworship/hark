@@ -5,6 +5,7 @@ use std::fs::File;
 use std::io::{Cursor, Read};
 use std::path::Path;
 
+use quick_xml::escape::unescape;
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use zip::ZipArchive;
@@ -143,23 +144,26 @@ fn docx_text(bytes: &[u8]) -> Result<String, Fail> {
             .map_err(|_| Fail::Unreadable)?
         {
             Event::Start(e) => match e.local_name().as_ref() {
-                b"t" => in_text = true,
-                b"br" | b"cr" => line.push('\n'),
-                b"tab" => line.push('\t'),
+                "t" => in_text = true,
+                "br" | "cr" => line.push('\n'),
+                "tab" => line.push('\t'),
                 _ => {}
             },
             Event::Empty(e) => match e.local_name().as_ref() {
-                b"br" | b"cr" => line.push('\n'),
-                b"tab" => line.push('\t'),
+                "br" | "cr" => line.push('\n'),
+                "tab" => line.push('\t'),
                 _ => {}
             },
             Event::End(e) => match e.local_name().as_ref() {
-                b"t" => in_text = false,
-                b"p" => end_line(&mut line),
+                "t" => in_text = false,
+                "p" => end_line(&mut line),
                 _ => {}
             },
-            Event::Text(t) if in_text => {
-                line.push_str(&t.unescape().map_err(|_| Fail::Unreadable)?);
+            Event::Text(t) if in_text => line.push_str(&t.xml10_content()),
+            // `&amp;`, `&#8217;` and the like arrive on their own, between two texts.
+            Event::GeneralRef(e) if in_text => {
+                let entity = format!("&{};", &*e);
+                line.push_str(&unescape(&entity).map_err(|_| Fail::Unreadable)?);
             }
             Event::Eof => break,
             _ => {}

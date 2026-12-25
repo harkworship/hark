@@ -33,6 +33,7 @@ vi.mock("@/hooks/use-sermon-summary", async (importOriginal) => {
 import { island } from "@/engine/island"
 import { startSummaryDeck, summaryDeck, useSummaryDeck } from "@/engine/summary-deck"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useOutputStore } from "@/stores/output-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { startKeymap } from "@/engine/keymap"
 import { useCloudStore } from "@/stores/cloud-store"
@@ -124,6 +125,11 @@ describe.each([
     expect(host.textContent).toContain("needs a free Hark Cloud account")
     expect(host.textContent).toContain("Signed out of Hark Cloud")
     expect(host.textContent).not.toContain("Listening")
+    // Points can't come before the sign-in, so nothing promises or offers them.
+    expect(host.textContent).not.toContain("150 words")
+    expect(host.textContent).toContain("Sign in and the points show here as the preacher speaks.")
+    act(() => useTranscriptStore.setState({ segments: [{ text: "grace and peace" }] as never }))
+    expect(button("Rewrite now")!.disabled).toBe(true)
     act(() => button("Sign in")!.click())
     expect(useCloudStore.getState().phase).toBe("signingIn")
     expect(host.textContent).toContain("Finish signing in in your browser")
@@ -351,6 +357,15 @@ describe.each([
     expect(notice.ms).toBe(8_000)
     act(() => notice.action!.run())
     expect(points()).toEqual(["One.", "Two."])
+  })
+
+  it("drops one point for a double click, not the next one too", () => {
+    land(["One.", "Two."])
+    for (const detail of [1, 2]) {
+      const press = new MouseEvent("click", { bubbles: true, detail })
+      act(() => void button("Drop point 1")!.dispatchEvent(press))
+    }
+    expect(points()).toEqual(["Two."])
   })
 
   it("Undo of a drop brings back the point's id and takes it off the dropped list", () => {
@@ -590,18 +605,21 @@ describe.each([
       land(["One.", "Two."])
       act(() => button("Add to schedule")!.click())
       const { presentationId, ids } = store()
+      const rows = [...host.querySelectorAll("ol > li")]
+      const intoView = rows.map((row) => (row.scrollIntoView = vi.fn()))
       act(() => {
+        useOutputStore.setState({ outputOpen: true })
         useBroadcastStore.setState({
           programSlide: { id: `${presentationId}-${ids[1]}` } as never,
           previewSlide: { id: `${presentationId}-${ids[0]}` } as never,
         })
         useSummaryDeck.setState({ newWording: `${presentationId}-${ids[0]}` })
       })
-      const rows = [...host.querySelectorAll("ol > li")]
       expect(rows[0]!.textContent).toContain("New wording")
       expect(rows[0]!.textContent).not.toContain("On air")
       expect(rows[1]!.textContent).toContain("On air")
-      expect(rows[1]!.hasAttribute("data-on-air")).toBe(true)
+      // The list scrolls to the point the room sees, not to the first one.
+      expect(intoView.map((scroll) => scroll.mock.calls.length)).toEqual([0, 1])
     })
   })
 
@@ -918,6 +936,13 @@ describe("an earlier summary in the piece", () => {
     expect(sermon.saveEarlier).toHaveBeenCalledWith("earlier-1")
     act(() => button("Dismiss")!.click())
     expect(sermon.dismissEarlier).toHaveBeenCalledWith("earlier-1")
+  })
+
+  it("says it misses the end only when Hark stopped before the last summary", () => {
+    act(() => useSermonSummaryStore.setState({ earlier: [earlier] }))
+    expect(host.textContent).not.toContain("Misses the end")
+    act(() => useSermonSummaryStore.setState({ earlier: [{ ...earlier, draft: true }] }))
+    expect(host.textContent).toContain("Misses the end")
   })
 
   it("goes once it is removed", () => {

@@ -386,7 +386,7 @@ impl TextEmbedder for OnnxEmbedder {
     fn embed(&self, text: &str) -> Result<Vec<f32>, DetectionError> {
         let started = std::time::Instant::now();
         let mut out = self.run_batch(&[format!("{}{text}", self.profile.query_prefix)])?;
-        log::info!("[ONNX] embed() took {:?} for {} chars", started.elapsed(), text.len());
+        log::debug!("[ONNX] embed() took {:?} for {} chars", started.elapsed(), text.len());
         out.pop().ok_or_else(|| DetectionError::Internal("model returned no rows".into()))
     }
 

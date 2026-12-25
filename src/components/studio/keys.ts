@@ -2,6 +2,7 @@
  * Studio keyboard commands. One pure function turns a key press into a
  * command so the canvas and the tests agree on every shortcut.
  */
+import { isLetterKey, isTab, MOD, SHIFT } from "@/lib/keys"
 
 export type CanvasCommand =
   | { kind: "nudge"; dx: number; dy: number }
@@ -60,13 +61,11 @@ export function canvasCommand(e: KeyLike): CanvasCommand | null {
     if (e.key === "Delete" || e.key === "Backspace") return { kind: "delete" }
     if (e.key === "Escape") return { kind: "escape" }
     if (e.key === "Enter") return { kind: "edit" }
-    if (e.key === "Tab") return { kind: "cycle", back: shift }
+    if (isTab(e)) return { kind: "cycle", back: shift }
     return null
   }
   if (!mod) return null
-  // Letters match on the code too, so a non-English layout still works.
-  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key
-  const is = (letter: string) => k === letter || e.code === `Key${letter.toUpperCase()}`
+  const is = (letter: string) => isLetterKey(e, letter)
   if (is("z")) return shift ? { kind: "redo" } : { kind: "undo" }
   if (is("y")) return { kind: "redo" }
   if (is("c") && !shift) return { kind: "copy" }
@@ -76,6 +75,8 @@ export function canvasCommand(e: KeyLike): CanvasCommand | null {
   if (is("a") && !shift) return { kind: "selectAll" }
   if (is("g")) return shift ? { kind: "ungroup" } : { kind: "group" }
   if (is("l") && shift) return { kind: "lock" }
+  // By place too, for keyboards with a letter there. A German one has + there, which zooms.
+  if (e.key === "+" || e.key === "=") return null
   if (e.key === "]" || e.code === "BracketRight") return { kind: "forward" }
   if (e.key === "[" || e.code === "BracketLeft") return { kind: "backward" }
   return null
@@ -116,22 +117,27 @@ export function gridCommand(e: KeyLike, columns: number): GridCommand | null {
   if (e.key === " ") return { kind: "toggle" }
   if (e.key === "Delete" || e.key === "Backspace") return { kind: "delete" }
   if (e.key === "Escape") return { kind: "escape" }
-  if (mod && (e.key.toLowerCase() === "d" || e.code === "KeyD")) return { kind: "duplicate" }
-  if (mod && (e.key.toLowerCase() === "a" || e.code === "KeyA")) return { kind: "selectAll" }
+  if (mod && isLetterKey(e, "d")) return { kind: "duplicate" }
+  if (mod && isLetterKey(e, "a")) return { kind: "selectAll" }
   return null
 }
 
 /** Key hint text the way the hint row and menus show it. */
 export const KEY = {
-  copy: "Ctrl C",
-  paste: "Ctrl V",
-  duplicate: "Ctrl D",
+  copy: `${MOD}C`,
+  paste: `${MOD}V`,
+  duplicate: `${MOD}D`,
   delete: "Del",
-  forward: "Ctrl ]",
-  backward: "Ctrl [",
-  group: "Ctrl G",
-  ungroup: "Ctrl Shift G",
-  lock: "Ctrl Shift L",
-  undo: "Ctrl Z",
-  redo: "Ctrl Shift Z",
+  forward: `${MOD}]`,
+  backward: `${MOD}[`,
+  group: `${MOD}G`,
+  ungroup: `${MOD}${SHIFT}G`,
+  lock: `${MOD}${SHIFT}L`,
+  undo: `${MOD}Z`,
+  redo: `${MOD}${SHIFT}Z`,
+  selectAll: `${MOD}A`,
+  bold: `${MOD}B`,
+  italic: `${MOD}I`,
+  underline: `${MOD}U`,
+  zoom: `${MOD.trim()} wheel`,
 } as const

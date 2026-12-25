@@ -1,21 +1,18 @@
 /**
  * Checks for items read back from saved data files. A file can parse and
  * still hold items without the fields the panels read, from a hand edit or
- * an older build, and the first render would then throw. A loader that finds
- * one rejects, so startup reports the file and leaves it as it was.
+ * an older build, and the first render would then throw. A loader leaves such
+ * an item out and loads the rest (`soundItems` in saved-store.ts).
  */
 
 export const isObject = (x: unknown): x is Record<string, unknown> =>
   typeof x === "object" && x !== null
 
+/** A string with something in it besides spaces. */
+export const isFilled = (x: unknown): boolean => typeof x === "string" && x.trim() !== ""
+
 export const arrayOf = (x: unknown, check: (y: unknown) => boolean): boolean =>
   Array.isArray(x) && x.every(check)
-
-/** Index of the first item that fails `check`, or -1. Throws if `items` is not a list. */
-export function firstBad(items: unknown, what: string, check: (x: unknown) => boolean): number {
-  if (!Array.isArray(items)) throw new Error(`The saved ${what} are not a list`)
-  return items.findIndex((x) => !check(x))
-}
 
 const optional = (x: unknown, check: (y: unknown) => boolean) => x === undefined || check(x)
 const isString = (x: unknown) => typeof x === "string"
@@ -186,7 +183,7 @@ export const isSavedMedia = (x: unknown): boolean =>
   isObject(x) &&
   typeof x.id === "string" &&
   typeof x.name === "string" &&
-  typeof x.path === "string" &&
+  isFilled(x.path) &&
   (x.kind === "image" || x.kind === "video")
 
 /** A scripture or song theme with the parts the renderer reads without a fallback. */

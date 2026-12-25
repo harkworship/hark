@@ -104,6 +104,25 @@ describe("NewDeskDialog", () => {
   })
 })
 
+describe("the desk button's name", () => {
+  const name = () => document.querySelector("[data-desk-button]")!.getAttribute("aria-label")
+
+  it("says which desk is up and the key that brings it back", () => {
+    act(() => root.render(<DeskButton />))
+    expect(name()).toBe("Desk: Sermon, Alt+3")
+    act(() => desks.switchTo("main"))
+    expect(name()).toBe("Desk: Main, Alt+1")
+  })
+
+  it("names no key for the tenth desk, which has none", () => {
+    act(() => root.render(<DeskButton />))
+    act(() => {
+      for (let n = 4; n <= 10; n++) desks.create(`Desk ${n}`, "empty")
+    })
+    expect(name()).toBe("Desk: Desk 10")
+  })
+})
+
 describe("desk button dialogs, by keyboard", () => {
   let stopKeys: () => void
   let take: ReturnType<typeof vi.spyOn>

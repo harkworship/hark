@@ -70,6 +70,15 @@ describe("Main", () => {
       problem: true,
     })
   })
+
+  it.each(["unconfirmed", "unsure"] as const)(
+    "waits for no display that may be there (%s)",
+    (lostWhy) => {
+      const lost = { open: true, lost: "Epson", lostWhy }
+      expect(rows({ main: lost })[0].status).toBe("Check Epson")
+      expect(rows({ stage: lost })[1].status).toBe("Check Epson")
+    },
+  )
 })
 
 describe("Stage", () => {

@@ -72,10 +72,6 @@ impl SentenceBuffer {
         &self.buffer
     }
 
-    pub fn has_content(&self) -> bool {
-        !self.buffer.is_empty()
-    }
-
     fn flush(&mut self) -> String {
         self.last_append = None;
         std::mem::take(&mut self.buffer)
@@ -125,7 +121,7 @@ mod tests {
         buf.append("God so loved the world");
         let result = buf.force_flush();
         assert_eq!(result.unwrap(), "God so loved the world");
-        assert!(!buf.has_content());
+        assert_eq!(buf.pending(), "");
     }
 
     #[test]
@@ -136,10 +132,20 @@ mod tests {
     }
 
     #[test]
+    fn words_with_no_full_stop_go_out_once_the_wait_is_over() {
+        let mut buf = SentenceBuffer { flush_timeout_ms: u128::MAX, ..SentenceBuffer::new() };
+        buf.append("God so loved the world");
+        assert_eq!(buf.check_timeout(), None);
+        buf.flush_timeout_ms = 0;
+        assert_eq!(buf.check_timeout().as_deref(), Some("God so loved the world"));
+        assert_eq!(buf.check_timeout(), None, "they go out once");
+    }
+
+    #[test]
     fn whitespace_only_fragments_do_not_delay_or_pollute_the_sentence() {
         let mut buf = SentenceBuffer::new();
         assert_eq!(buf.append("   "), None);
-        assert!(!buf.has_content());
+        assert_eq!(buf.pending(), "");
         assert_eq!(buf.append(" God so loved  "), None);
         assert_eq!(buf.append("   the world.  ").as_deref(), Some("God so loved the world."));
     }
@@ -166,7 +172,7 @@ mod tests {
         // speech_final flushes even without punctuation.
         let flushed = buf.force_flush().expect("speech_final must flush");
         assert_eq!(flushed, "for God so loved");
-        assert!(!buf.has_content());
+        assert_eq!(buf.pending(), "");
         assert!(buf.append("the world.").is_some());
     }
 }

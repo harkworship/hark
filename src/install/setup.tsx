@@ -417,8 +417,9 @@ function useBeat() {
     const timer = setInterval(() => setBeat((beat) => (beat + 1) % ROUND.length), 130)
     return () => clearInterval(timer)
   }, [])
+  const scene = ROUND[beat] ?? "START"
   // Without motion the words don't light up one by one.
-  return still ? ROUND[beat].replace(/_\d+$/, "_FOUND") : ROUND[beat]
+  return still ? scene.replace(/_\d+$/, "_FOUND") : scene
 }
 
 const motion = () => matchMedia("(prefers-reduced-motion: reduce)")

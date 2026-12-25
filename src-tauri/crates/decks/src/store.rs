@@ -32,13 +32,20 @@ struct IndexFile {
     decks: Vec<IndexEntry>,
 }
 
+/// A deck folder whose deck.json couldn't be read. It is left on disk untouched.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Skipped {
+    pub id: String,
+    /// The deck's name at its last save, when the index still has it.
+    pub title: Option<String>,
+}
+
 /// What `load_all` found.
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default)]
 pub struct Loaded {
     /// Each deck's JSON as it was saved, in library order.
     pub decks: Vec<String>,
-    /// Folders whose deck.json couldn't be read. They are left on disk untouched.
-    pub skipped: Vec<String>,
+    pub skipped: Vec<Skipped>,
 }
 
 /// Index writes take turns, so two saves never read the same old index.
@@ -183,6 +190,7 @@ pub fn load_all(root: &Path) -> Result<Loaded> {
     let mut dirs: Vec<_> = read.filter_map(std::result::Result::ok).collect();
     dirs.sort_by_key(fs::DirEntry::file_name);
     let mut found: Vec<(String, IndexEntry)> = Vec::new();
+    let known = read_index(root);
     for dir in dirs {
         let name = dir.file_name().to_string_lossy().into_owned();
         // A folder with no deck.json never held a saved deck. A first save cut
@@ -195,15 +203,16 @@ pub fn load_all(root: &Path) -> Result<Loaded> {
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok().map(|v| (text, v)))
             .and_then(|(text, v)| entry_of(&v).filter(|e| e.id == name).map(|e| (text, e)));
-        match parsed {
-            Some((text, entry)) => found.push((text, entry)),
-            None => loaded.skipped.push(name),
+        if let Some(deck) = parsed {
+            found.push(deck);
+        } else {
+            let title = known.iter().find(|e| e.id == name).map(|e| e.title.clone());
+            loaded.skipped.push(Skipped { id: name, title });
         }
     }
-    let order: Vec<String> = read_index(root).into_iter().map(|e| e.id).collect();
     let (texts, entries): (Vec<_>, Vec<_>) = found.into_iter().unzip();
     let mut pairs: Vec<_> = texts.into_iter().zip(entries).collect();
-    let rank = |id: &str| order.iter().position(|o| o == id).unwrap_or(usize::MAX);
+    let rank = |id: &str| known.iter().position(|e| e.id == id).unwrap_or(usize::MAX);
     pairs.sort_by_key(|(_, e)| rank(&e.id));
     let (texts, entries): (Vec<_>, Vec<_>) = pairs.into_iter().unzip();
     loaded.decks = texts;
@@ -306,10 +315,13 @@ mod tests {
     #[test]
     fn rejects_bad_ids_and_mismatched_decks() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(matches!(write_deck(dir.path(), "../x", &deck("../x", "t", 1)), Err(DeckError::BadId)));
+        let long = "a".repeat(65);
+        for id in ["../x", "", ".", "..", "a/b", "a\\b", "C:x", "a b", &long] {
+            assert!(matches!(write_deck(dir.path(), id, &deck(id, "t", 1)), Err(DeckError::BadId)), "{id}");
+            assert!(matches!(delete_deck(dir.path(), id), Err(DeckError::BadId)), "{id}");
+        }
         assert!(matches!(write_deck(dir.path(), "a", &deck("b", "t", 1)), Err(DeckError::BadId)));
         assert!(write_deck(dir.path(), "a", "not json").is_err());
-        assert!(matches!(delete_deck(dir.path(), "a/b"), Err(DeckError::BadId)));
         assert!(!decks_dir(dir.path()).join("a").exists());
     }
 
@@ -323,6 +335,13 @@ mod tests {
         commit_index(dir.path(), Vec::new(), &[], Some(&order)).unwrap();
         let ids = |l: &Loaded| l.decks.iter().map(|t| serde_json::from_str::<Value>(t).unwrap()["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
         assert_eq!(ids(&load_all(dir.path()).unwrap()), ["c", "a", "b"]);
+        // A deck saved again keeps its place, and one the order doesn't name goes after.
+        write_deck(dir.path(), "c", &deck("c", "c", 2)).unwrap();
+        write_deck(dir.path(), "d", &deck("d", "d", 1)).unwrap();
+        commit_index(dir.path(), Vec::new(), &[], Some(&["b".to_owned(), "c".to_owned()])).unwrap();
+        assert_eq!(index(dir.path()).into_iter().map(|e| e.id).collect::<Vec<_>>(), ["b", "c", "a", "d"]);
+        assert_eq!(ids(&load_all(dir.path()).unwrap()), ["b", "c", "a", "d"]);
+        delete_deck(dir.path(), "d").unwrap();
         fs::remove_file(index_path(dir.path())).unwrap();
         assert_eq!(ids(&load_all(dir.path()).unwrap()), ["a", "b", "c"]);
         assert_eq!(index(dir.path()).len(), 3);
@@ -337,11 +356,26 @@ mod tests {
         fs::write(broken.join("deck.json"), "{oops").unwrap();
         let loaded = load_all(dir.path()).unwrap();
         assert_eq!(loaded.decks.len(), 1);
-        assert_eq!(loaded.skipped, vec!["broken".to_owned()]);
+        assert_eq!(loaded.skipped, [Skipped { id: "broken".into(), title: None }]);
         assert_eq!(fs::read_to_string(broken.join("deck.json")).unwrap(), "{oops");
         // Saving another deck leaves the broken one alone.
         write_deck(dir.path(), "b", &deck("b", "B", 1)).unwrap();
         assert_eq!(fs::read_to_string(broken.join("deck.json")).unwrap(), "{oops");
+    }
+
+    #[test]
+    fn an_unreadable_deck_keeps_its_place_in_the_order() {
+        let dir = tempfile::tempdir().unwrap();
+        for id in ["c", "b", "a"] {
+            write_deck(dir.path(), id, &deck(id, id, 1)).unwrap();
+        }
+        let order = index(dir.path());
+        assert_eq!(order.len(), 3);
+        let file = decks_dir(dir.path()).join("b").join("deck.json");
+        fs::write(&file, "{oops").unwrap();
+        // The index still knows the title, so the operator can be told which deck it is.
+        assert_eq!(load_all(dir.path()).unwrap().skipped, [Skipped { id: "b".into(), title: Some("b".into()) }]);
+        assert_eq!(index(dir.path()), order);
     }
 
     #[test]
@@ -353,7 +387,7 @@ mod tests {
         fs::write(half.join("deck.json.tmp"), "{\"id\":\"ha").unwrap();
         let loaded = load_all(dir.path()).unwrap();
         assert_eq!(loaded.decks.len(), 1);
-        assert_eq!(loaded.skipped, Vec::<String>::new());
+        assert_eq!(loaded.skipped, []);
     }
 
     #[test]

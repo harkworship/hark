@@ -8,18 +8,24 @@ use zip::ZipArchive;
 use crate::xml::{parse_xml, XmlNode};
 use crate::ConvertError;
 
-pub(crate) const MAX_COMPRESSED: u64 = 2 * 1024 * 1024 * 1024;
+/// The biggest file Hark will open. A caller can check a file's length against it before
+/// reading any of it.
+pub const MAX_COMPRESSED: u64 = 2 * 1024 * 1024 * 1024;
 pub(crate) const MAX_UNPACKED: u64 = 4 * 1024 * 1024 * 1024;
 pub(crate) const MAX_RATIO: u64 = 100;
+/// How a file starts when PowerPoint 97 to 2003 wrote it, or when it has a password:
+/// both are kept in an older container than a .pptx.
+const OLD_CONTAINER: [u8; 4] = [0xd0, 0xcf, 0x11, 0xe0];
 /// Ratio checks only apply above this size, so a tiny file that compresses well isn't refused.
 const RATIO_FLOOR: u64 = 64 * 1024 * 1024;
 pub(crate) const MAX_ENTRIES: usize = 50_000;
 pub(crate) const MAX_SLIDES: usize = 2_000;
 pub(crate) const MAX_ELEMENTS: usize = 5_000;
+/// `MAX_PIXELS` in `hark-decks` is the same number.
 pub(crate) const MAX_PIXELS: u64 = 64_000_000;
 /// One XML part, or one media file, bigger than this is refused.
 const MAX_ENTRY: u64 = 1024 * 1024 * 1024;
-const MAX_XML: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_XML: u64 = 64 * 1024 * 1024;
 
 /// A .pptx read in place, so the file isn't copied to open it.
 pub(crate) struct Package<'b> {
@@ -45,6 +51,9 @@ impl<'b> Package<'b> {
         if compressed > MAX_COMPRESSED {
             return Err(ConvertError::TooLarge);
         }
+        if bytes.starts_with(&OLD_CONTAINER) {
+            return Err(ConvertError::LockedOrOld);
+        }
         let mut archive =
             ZipArchive::new(Cursor::new(bytes)).map_err(|_| ConvertError::NotPowerPoint)?;
         if archive.len() > MAX_ENTRIES {
@@ -57,10 +66,10 @@ impl<'b> Package<'b> {
             let f = archive
                 .by_index_raw(i)
                 .map_err(|_| ConvertError::NotPowerPoint)?;
-            let name = f.name().to_string();
             if f.is_dir() {
                 continue;
             }
+            let name = f.name().map_err(|_| ConvertError::NotPowerPoint)?.into_owned();
             if !name_ok(&name) {
                 return Err(ConvertError::UnsafeNames);
             }
@@ -96,8 +105,8 @@ impl<'b> Package<'b> {
         Some(buf)
     }
 
-    /// Up to `max` bytes of a part. Every byte unpacked is taken off `budget`,
-    /// even from a part that turns out too big, whatever its header says.
+    /// Up to `max` bytes of a part, taken off `budget`. A part bigger than its
+    /// header says is refused as soon as it passes that size.
     pub(crate) fn read_capped(&self, name: &str, max: u64, budget: &mut u64) -> Option<Vec<u8>> {
         let size = *self.sizes.get(name)?;
         if size > max {
@@ -203,17 +212,31 @@ pub(crate) fn rels_path_for(part: &str) -> String {
     }
 }
 
+/// What one part of the file links to, by the ids used inside that part. The same id means
+/// something else in the next part, so an id is only ever looked up in the part it's written in.
 #[derive(Default)]
 pub(crate) struct Rels {
     by_id: HashMap<String, (String, String)>,
     external: HashSet<String>,
-    dir: String,
+    /// The part these belong to.
+    part: String,
+}
+
+/// A picture as one part of the file names it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Picture {
+    /// Where it is in the package. `None` when the part doesn't say.
+    pub path: Option<String>,
+    /// The part that names it, and the id it uses.
+    pub part: String,
+    pub id: String,
 }
 
 impl Rels {
     pub(crate) fn load(pkg: &Package, part: &str) -> Rels {
+        let dir = split_path(part).0;
         let mut rels = Rels {
-            dir: split_path(part).0.to_string(),
+            part: part.to_string(),
             ..Rels::default()
         };
         let Some(root) = pkg.read_xml(&rels_path_for(part)) else {
@@ -228,7 +251,7 @@ impl Rels {
                 rels.external.insert(id.to_string());
                 rels.by_id.insert(id.to_string(), (ty, target.to_string()));
             } else {
-                let path = pkg.entry_for(resolve_rel(&rels.dir, target));
+                let path = pkg.entry_for(resolve_rel(dir, target));
                 rels.by_id.insert(id.to_string(), (ty, path));
             }
         }
@@ -241,6 +264,19 @@ impl Rels {
             return None;
         }
         self.by_id.get(id).map(|(_, p)| p.as_str())
+    }
+
+    pub(crate) fn part(&self) -> &str {
+        &self.part
+    }
+
+    /// The picture this part calls `id`.
+    pub(crate) fn picture(&self, id: &str) -> Picture {
+        Picture {
+            path: self.path(id).map(str::to_string),
+            part: self.part.clone(),
+            id: id.to_string(),
+        }
     }
 
     /// First internal target whose type ends with `suffix`.
@@ -288,10 +324,54 @@ mod tests {
             resolve_rel("ppt/slides", "/ppt/media/i.png"),
             "ppt/media/i.png"
         );
+        assert_eq!(resolve_rel("ppt/slides", r"..\media\i.png"), "ppt/media/i.png");
+        assert_eq!(resolve_rel("ppt/slides", "./a//b.png"), "ppt/slides/a/b.png");
+        assert_eq!(resolve_rel("ppt", "../../../a.png"), "a.png");
+    }
+
+    #[test]
+    fn a_part_is_read_up_to_its_limit_and_refused_past_it() {
+        let zip = crate::tests::zip_of(&[("ppt/a.bin", vec![7; 100])]);
+        let pkg = Package::open(&zip).unwrap();
+        for (max, whole) in [(99, false), (100, true), (101, true)] {
+            let mut budget = 1_000;
+            let read = pkg.read_capped("ppt/a.bin", max, &mut budget);
+            assert_eq!(read.map(|b| b.len()), whole.then_some(100), "{max}");
+            assert_eq!(budget, if whole { 900 } else { 1_000 }, "{max}");
+        }
+    }
+
+    #[test]
+    fn a_part_is_found_whatever_way_its_name_was_written() {
+        let zip = crate::tests::zip_of(&[
+            ("ppt/media/My Photo.PNG", b"1".to_vec()),
+            ("ppt/media/a%20b.png", b"2".to_vec()),
+            ("ppt/media/a b.png", b"3".to_vec()),
+        ]);
+        let pkg = Package::open(&zip).unwrap();
+        for (asked, held) in [
+            ("ppt/media/My Photo.PNG", "ppt/media/My Photo.PNG"),
+            ("ppt/media/My%20Photo.PNG", "ppt/media/My Photo.PNG"),
+            ("ppt/media/my%20photo.png", "ppt/media/My Photo.PNG"),
+            ("PPT/Media/my photo.png", "ppt/media/My Photo.PNG"),
+            // The name as it's written comes before what it could stand for.
+            ("ppt/media/a%20b.png", "ppt/media/a%20b.png"),
+            ("ppt/media/gone.png", "ppt/media/gone.png"),
+        ] {
+            assert_eq!(pkg.entry_for(asked.into()), held, "{asked}");
+        }
+    }
+
+    #[test]
+    fn links_are_kept_beside_the_part_they_belong_to() {
+        assert_eq!(rels_path_for("ppt/slides/slide1.xml"), "ppt/slides/_rels/slide1.xml.rels");
+        assert_eq!(rels_path_for("deck.xml"), "_rels/deck.xml.rels");
+        assert_eq!(rels_path_for(""), "_rels/.rels");
     }
 
     #[test]
     fn rejects_bad_names() {
+        assert!(!name_ok(""));
         assert!(!name_ok("../evil"));
         assert!(!name_ok("ppt/../../evil"));
         assert!(!name_ok("/abs"));

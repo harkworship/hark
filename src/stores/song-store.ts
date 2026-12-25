@@ -9,6 +9,10 @@ interface SongState {
   hymnals: HymnalInfo[]
   /** The hymnal slug to scope browse/search to; null = All hymnals. */
   selectedHymnal: string | null
+  /** The words in the search field. Empty browses the whole list. */
+  query: string
+  /** The words `results` answers. It trails `query` until a search comes back. */
+  answered: string
   /** Current search/browse results. */
   results: SongSummary[]
   /**
@@ -16,6 +20,8 @@ interface SongState {
    * about the library.
    */
   listed: boolean
+  /** The last search or browse failed, which is not the same as finding nothing. */
+  failed: boolean
   /** The song the operator has opened for presentation. */
   selectedSong: Song | null
   /**
@@ -35,7 +41,10 @@ interface SongState {
 
   setHymnals: (hymnals: HymnalInfo[]) => void
   setSelectedHymnal: (slug: string | null) => void
-  setResults: (results: SongSummary[]) => void
+  setQuery: (query: string) => void
+  /** Show what the search for `answered` found. */
+  setResults: (results: SongSummary[], answered: string) => void
+  setSearchFailed: () => void
   setSelectedSong: (song: Song | null) => void
   setActiveSectionIndex: (index: number | null) => void
   setFamilySibling: (sibling: Song | null) => void
@@ -46,8 +55,11 @@ export const useSongStore = create<SongState>((set) => ({
   hymnals: [],
   // Default to the bundled SDA Hymnal until the real list loads / the operator chooses.
   selectedHymnal: "sda",
+  query: "",
+  answered: "",
   results: [],
   listed: false,
+  failed: false,
   selectedSong: null,
   activeSectionIndex: null,
   familySibling: null,
@@ -55,7 +67,9 @@ export const useSongStore = create<SongState>((set) => ({
 
   setHymnals: (hymnals) => set({ hymnals }),
   setSelectedHymnal: (selectedHymnal) => set({ selectedHymnal }),
-  setResults: (results) => set({ results, listed: true }),
+  setQuery: (query) => set({ query }),
+  setResults: (results, answered) => set({ results, answered, listed: true, failed: false }),
+  setSearchFailed: () => set({ results: [], listed: true, failed: true }),
   // Opening a different song clears the active-section highlight and the stale
   // sibling (loadSong re-fetches the correct one for the new song).
   setSelectedSong: (selectedSong) =>

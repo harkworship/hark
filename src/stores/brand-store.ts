@@ -4,7 +4,9 @@
  * brand-kit.json, apart from the themes.
  */
 import { create } from "zustand"
-import { load, type Store } from "@tauri-apps/plugin-store"
+import type { Store } from "@tauri-apps/plugin-store"
+import { notify } from "@/engine/notify"
+import { openStore, saveOrReport } from "@/lib/saved-store"
 
 export interface BrandKit {
   /** The logo as a data URL, so it survives restarts and moves with the file. */
@@ -52,21 +54,39 @@ export function isKitEmpty(kit: BrandKit): boolean {
   return !kit.logo && kit.colours.length === 0 && !kit.fonts.verse && !kit.fonts.reference
 }
 
-let store: Store | null = null
+const FILE = "brand-kit.json"
 let hydration: Promise<void> | null = null
+let file: Store | null = null
 let saveTimer: ReturnType<typeof setTimeout> | null = null
+let pendingSave: Promise<void> = Promise.resolve()
 
-async function brandFile(): Promise<Store> {
-  if (!store) store = await load("brand-kit.json", { autoSave: false, defaults: {} })
-  return store
+/**
+ * Write the kit now if a write is waiting, and wait for it. A failed write
+ * reports itself. Used before the window closes.
+ */
+export function flushBrandKit(): Promise<void> {
+  if (saveTimer) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+    pendingSave = pendingSave.then(() =>
+      saveOrReport(FILE, "brand kit", async () => {
+        await file?.set("kit", brandKit())
+        await file?.save()
+      }),
+    )
+  }
+  return pendingSave
 }
 
-/** Load the kit once, then save it a moment after each change. */
+/**
+ * Load the kit once, then save it a moment after each change. A kit that
+ * can't be read is left alone on disk, so nothing is saved over it.
+ */
 export function hydrateBrandKit(): Promise<void> {
   if (hydration) return hydration
   hydration = (async () => {
     try {
-      const file = await brandFile()
+      file = await openStore(FILE)
       const saved = (await file.get("kit")) as Partial<BrandKit> | undefined
       if (saved && typeof saved === "object") {
         useBrandStore.setState({
@@ -80,24 +100,18 @@ export function hydrateBrandKit(): Promise<void> {
           },
         })
       }
-    } catch {
-      console.warn("[brand] Failed to load the brand kit")
+    } catch (e) {
+      console.error("[brand] the kit was not loaded", e)
+      notify.error("The brand kit did not load", {
+        detail:
+          "It starts empty, and changes to it are not saved this session, so the saved copy is kept.",
+      })
+      return
     }
     useBrandStore.subscribe((s, prev) => {
       if (s.logo === prev.logo && s.colours === prev.colours && s.fonts === prev.fonts) return
       if (saveTimer) clearTimeout(saveTimer)
-      saveTimer = setTimeout(() => {
-        saveTimer = null
-        void (async () => {
-          try {
-            const file = await brandFile()
-            await file.set("kit", brandKit())
-            await file.save()
-          } catch {
-            console.warn("[brand] Failed to save the brand kit")
-          }
-        })()
-      }, 500)
+      saveTimer = setTimeout(() => void flushBrandKit(), 500)
     })
   })()
   return hydration

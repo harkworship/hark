@@ -8,20 +8,9 @@ import { useRef, type PointerEvent as ReactPointerEvent } from "react"
 import type { ImageElement } from "@/types/presentation"
 import { imageFilter } from "@/lib/element-look"
 import { CROP_RATIOS, moveRect, resizeRect } from "../crop"
-import { HANDLES, type Box, type Handle } from "../geometry"
+import { HANDLE_AT, HANDLES, type Box, type Handle } from "../geometry"
 import { track, unrotate } from "../gesture"
 import { studioUi, type CropState } from "./studio-ui"
-
-const POS: Record<Handle, [number, number]> = {
-  nw: [0, 0],
-  n: [0.5, 0],
-  ne: [1, 0],
-  e: [1, 0.5],
-  se: [1, 1],
-  s: [0.5, 1],
-  sw: [0, 1],
-  w: [0, 0.5],
-}
 
 export function CropLayer({ el, crop, k }: { el: ImageElement; crop: CropState; k: number }) {
   const windowRef = useRef<HTMLDivElement>(null)
@@ -150,7 +139,7 @@ export function CropLayer({ el, crop, k }: { el: ImageElement; crop: CropState; 
           />
         </div>
         {HANDLES.map((h) => {
-          const [fx, fy] = POS[h]
+          const [fx, fy] = HANDLE_AT[h]
           const corner = h.length === 2
           const w = corner ? hs : h === "n" || h === "s" ? hs * 1.8 : hs / 2.4
           const ht = corner ? hs : h === "n" || h === "s" ? hs / 2.4 : hs * 1.8

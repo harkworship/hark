@@ -16,7 +16,7 @@ function collect(value: unknown, data: Set<string>) {
 
 function replace<T>(value: T, map: Map<string, string>): T {
   if (typeof value === "string") return (map.get(value) ?? value) as T
-  if (Array.isArray(value)) return value.map((v) => replace(v, map)) as T
+  if (Array.isArray(value)) return value.map((v: unknown) => replace(v, map)) as T
   if (value && typeof value === "object") {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, replace(v, map)])) as T
   }
@@ -55,23 +55,6 @@ export function mediaRefsIn(value: unknown, out = new Set<string>()): Set<string
     for (const v of Object.values(value)) mediaRefsIn(v, out)
   }
   return out
-}
-
-/**
- * Put each stored picture back into `value` as a data URL, for a file that has
- * to carry its pictures with it. A ref whose file is gone stays a ref. `value`
- * is not changed.
- */
-export async function inlineMedia<T>(value: T): Promise<T> {
-  const refs = [...mediaRefsIn(value)]
-  if (refs.length === 0) return value
-  const urls = await invoke<(string | null)[]>("media_inline", { refs })
-  const map = new Map<string, string>()
-  refs.forEach((ref, i) => {
-    const url = urls[i]
-    if (url) map.set(ref, url)
-  })
-  return map.size === 0 ? value : replace(value, map)
 }
 
 /**

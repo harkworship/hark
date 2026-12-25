@@ -12,7 +12,7 @@ import {
   watchList,
   type CatalogueBible,
   type CatalogueHymnal,
-} from "@/lib/packs"
+} from "@/engine/packs"
 import { useBibleStore } from "@/stores/bible-store"
 import { useSongStore } from "@/stores/song-store"
 

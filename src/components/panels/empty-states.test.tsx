@@ -18,7 +18,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
 
-import { setup } from "@/lib/first-launch"
+import { setup } from "@/engine/first-launch"
 import { search } from "@/search/store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useMediaStore } from "@/stores/media-store"
@@ -27,6 +27,7 @@ import { useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useSongStore } from "@/stores/song-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
+import { until } from "@/test/clock"
 import type { MediaItem, VerseRenderData } from "@/types"
 import { DetectionsPanel } from "./detections-panel"
 import { MediaTab } from "./media-tab"
@@ -233,7 +234,7 @@ describe("narrow panel headers", () => {
     const items = Array.from(document.querySelectorAll('[role="menuitem"]')).map(
       (el) => el.textContent,
     )
-    expect(items).toEqual(["Start transcribing", "Turn sermon mode on"])
+    expect(items).toEqual(["Start listening", "Turn sermon mode on"])
   })
 })
 
@@ -245,7 +246,7 @@ describe("empty library", () => {
   })
 
   it("Songs offers to import a hymnal, and no Add song", async () => {
-    useSongStore.getState().setResults([])
+    useSongStore.getState().setResults([], "")
     await show(<SongsTab />)
     const e = empty()
     expect(e.title).toBe("No songs yet")
@@ -258,7 +259,7 @@ describe("empty library", () => {
     await show(<SongsTab />)
     expect(empty().el).toBeNull()
     expect(host.textContent).not.toContain("No songs yet")
-    await act(async () => useSongStore.getState().setResults([]))
+    await act(async () => useSongStore.getState().setResults([], ""))
     expect(empty().title).toBe("No songs yet")
   })
 
@@ -323,13 +324,14 @@ describe("empty library", () => {
     usePresentationStore.setState({ items: [] })
     await show(<PresentationsTab />)
     // The composer loads the first time the tab shows it.
-    await act(() => new Promise<void>((r) => setTimeout(r, 20)))
+    await until(() =>
+      expect(host.querySelector("h2")?.textContent).toBe("Make your first presentation"),
+    )
     // The big composer takes the place of a plain empty state.
     expect(empty().el).toBeNull()
-    expect(host.querySelector("h2")?.textContent).toBe("Make your first presentation")
     expect(button("Build")).toBeTruthy()
     const tiles = [...host.querySelectorAll("button")].map((b) => b.textContent ?? "")
     expect(tiles.some((t) => t.startsWith("Start blank"))).toBe(true)
-    expect(tiles.some((t) => t.startsWith("Import PowerPoint"))).toBe(true)
+    expect(tiles.some((t) => t.startsWith("Import a deck"))).toBe(true)
   })
 })

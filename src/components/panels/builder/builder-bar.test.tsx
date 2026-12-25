@@ -17,14 +17,15 @@ vi.mock("@/lib/media-move", () => ({
     Promise.resolve(paths.map((p) => (p.includes("bad") ? null : `deck-media/${p}`))),
   ),
 }))
-vi.mock("@/lib/ai-deck/run", async (orig) => ({
-  ...(await orig<typeof import("@/lib/ai-deck/run")>()),
+vi.mock("@/engine/ai-deck/run", async (orig) => ({
+  ...(await orig<typeof import("@/engine/ai-deck/run")>()),
   startJob: vi.fn(() => Promise.resolve()),
 }))
 
 import { open } from "@tauri-apps/plugin-dialog"
-import { draft, useDraft } from "@/lib/ai-deck/draft"
-import { resetJobs, startJob, useJobStore } from "@/lib/ai-deck/run"
+import { draft, MAX_PHOTOS, useDraft } from "@/engine/ai-deck/draft"
+import { resetJobs, startJob, useJobStore } from "@/engine/ai-deck/run"
+import { island } from "@/engine/island"
 import { libraryPictures } from "@/lib/media-move"
 import { useMediaStore } from "@/stores/media-store"
 import { BuilderBar } from "./builder-bar"
@@ -39,6 +40,7 @@ beforeEach(() => {
   vi.mocked(startJob).mockClear()
   draft.clear()
   resetJobs()
+  island.reset()
   host = document.body.appendChild(document.createElement("div"))
   root = createRoot(host)
 })
@@ -204,6 +206,19 @@ describe("BuilderBar", () => {
     expect(useDraft.getState().slides).toBeNull()
   })
 
+  it("ticks the picked style in the Style menu, and no other", async () => {
+    await act(async () => root.render(<BuilderBar />))
+    const ticked = () =>
+      [...document.querySelectorAll('[role="menuitemradio"][aria-checked="true"]')].map(
+        (el) => el.textContent,
+      )
+    openMenu(btn("Style: Auto"))
+    expect(ticked()).toEqual(["Auto"])
+    await act(async () => menuItem("Collage")!.click())
+    openMenu(btn("Style: Collage"))
+    expect(ticked()).toEqual(["Collage"])
+  })
+
   it("shows removable chips only when something is attached", async () => {
     await act(async () => root.render(<BuilderBar />))
     await act(async () => {
@@ -295,6 +310,41 @@ describe("BuilderBar", () => {
       ["m1", "/lib/media/cross.jpg"],
     ])
     expect(host.textContent).toContain("1 photo")
+  })
+
+  it("says why a photo can't be picked once the most are, and takes it after one is let go", async () => {
+    useMediaStore.setState({
+      items: Array.from({ length: MAX_PHOTOS + 1 }, (_, i) => ({
+        id: `m${i}`,
+        kind: "image",
+        name: `Photo ${i}`,
+        src: `asset://${i}`,
+        path: `/lib/media/${i}.jpg`,
+      })) as never,
+    })
+    await act(async () => root.render(<BuilderBar />))
+    openMenu(btn("Attach photos or notes"))
+    await act(async () => menuItem("Photos from Your photos")!.click())
+    await settle()
+    const photo = (i: number) =>
+      document.querySelector<HTMLButtonElement>(`button[title="Photo ${i}"]`)!
+    const on = (i: number) => photo(i).getAttribute("aria-pressed") === "true"
+    for (let i = 0; i < MAX_PHOTOS; i++) await act(async () => photo(i).click())
+    expect(on(MAX_PHOTOS - 1)).toBe(true)
+    expect(island.get().notice).toBeNull()
+
+    await act(async () => photo(MAX_PHOTOS).click())
+    expect(on(MAX_PHOTOS)).toBe(false)
+    expect(island.get().notice).toMatchObject({
+      title: "Hark Builder can use up to 12 photos",
+      detail: "Take one out, then pick this one.",
+    })
+
+    await act(async () => photo(0).click())
+    expect(island.get().notice).toBeNull()
+    await act(async () => photo(MAX_PHOTOS).click())
+    expect(on(MAX_PHOTOS)).toBe(true)
+    expect(island.get().notice).toBeNull()
   })
 
   it("says Building one presentation and can't be pressed while a job runs", async () => {
@@ -403,13 +453,13 @@ describe("Composer (the empty view)", () => {
     expect(startJob).toHaveBeenCalledTimes(1)
   })
 
-  it("has Start blank and Import PowerPoint tiles, with a neutral border on Start blank", async () => {
+  it("has Start blank and Import a deck tiles, with a neutral border on Start blank", async () => {
     await act(async () => root.render(<Composer {...props} />))
     const blank = [...host.querySelectorAll("button")].find((b) =>
       b.textContent?.startsWith("Start blank"),
     )!
     const imp = [...host.querySelectorAll("button")].find((b) =>
-      b.textContent?.startsWith("Import PowerPoint"),
+      b.textContent?.startsWith("Import a deck"),
     )!
     expect(blank.className).toContain("border-field-edge")
     expect(blank.className).not.toContain("border-action")

@@ -2204,6 +2204,8 @@ fn before_and_when_a_speaker_put_the_reading_off_whatever_follows() {
             "Turn to John 3:16, when we were yet without strength",
             "Turn to John 3:16, when I was a child I read it",
             "Turn to John 3:16, once we have laid aside every weight",
+            // Nor is the passage itself.
+            "Turn to John 3:16, when we finish the chapter you will see why",
         ],
         &Outcome::Auto,
     );

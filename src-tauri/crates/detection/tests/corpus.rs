@@ -68,17 +68,17 @@ fn run_case(case: &Case, timings: &mut Vec<Duration>) -> Vec<(usize, String, boo
     let mut emissions = Vec::new();
     for (i, fragment) in case.fragments.iter().enumerate() {
         let start = Instant::now();
-        let merged = merger.merge(detector.detect(fragment), vec![]);
+        let shown = merger.merge(detector.detect(fragment), vec![]);
         timings.push(start.elapsed());
-        for merged in merged {
-            emissions.push((i, format_ref(&merged.detection), merged.auto_queued));
+        for card in shown {
+            emissions.push((i, format_ref(&card.detection), card.auto_queued));
         }
     }
     // A quiet room after the last fragment sends a whole chapter no verse followed. Held
     // verses wait longer than this, so they stay held.
     let quiet = detector.release_held(Instant::now() + Duration::from_secs(2));
-    for merged in merger.merge(quiet, vec![]) {
-        emissions.push((case.fragments.len(), format_ref(&merged.detection), merged.auto_queued));
+    for card in merger.merge(quiet, vec![]) {
+        emissions.push((case.fragments.len(), format_ref(&card.detection), card.auto_queued));
     }
     emissions
 }
@@ -123,7 +123,7 @@ fn run_corpus(files: &[&str]) {
                     .expect
                     .iter()
                     .zip(&emitted)
-                    .all(|(e, (_, _, auto))| !e.auto.is_some_and(|wanted| wanted != *auto));
+                    .all(|(e, (_, _, auto))| e.auto.is_none_or(|wanted| wanted == *auto));
             if case.category.starts_with("negative/") {
                 false_positives += support::unexpected_emissions(&want, &got);
             }

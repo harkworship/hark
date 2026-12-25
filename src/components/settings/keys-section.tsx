@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { keyTail, serviceKeys, useServiceKeys, type KeyService } from "@/lib/service-keys"
 import { cn } from "@/lib/utils"
-import { keepFocus } from "@/engine/keymap"
+import { keepFocus } from "@/engine/key-focus"
 import { useSettingsStore } from "@/stores/settings-store"
 import { Card, CardHead, FieldLabel, SectionHead } from "./parts"
 import { Loader } from "@/components/ui/loader"
@@ -147,7 +147,6 @@ export function KeyField({ service, quiet = false }: { service: KeyService; quie
             variant="outline"
             size="icon"
             aria-label={shown ? "Hide key" : "Show key"}
-            aria-pressed={shown}
             onClick={() => setShown(!shown)}
           >
             {shown ? <EyeOffIcon /> : <EyeIcon />}

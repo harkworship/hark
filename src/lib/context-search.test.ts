@@ -26,15 +26,22 @@ class FakeWorker {
   static ended = 0
   static loads = 0
   private host = fuzzyHost()
+  static breaks = false
   private listeners: ((e: { data: unknown }) => void)[] = []
+  private broken: (() => void)[] = []
   constructor() {
     FakeWorker.made++
   }
   addEventListener(type: string, fn: (e: { data: unknown }) => void) {
     if (type === "message") this.listeners.push(fn)
+    if (type === "error") this.broken.push(() => fn({ data: null }))
   }
   postMessage(msg: FuzzyRequest) {
     if (msg.type === "load") FakeWorker.loads++
+    else if (FakeWorker.breaks) {
+      void Promise.resolve().then(() => this.broken.forEach((say) => say()))
+      return
+    }
     void Promise.resolve().then(() => {
       const reply = this.host(msg)
       if (reply) for (const fn of this.listeners) fn({ data: reply })
@@ -48,6 +55,7 @@ class FakeWorker {
 beforeEach(() => {
   clearContextSearchCache()
   FakeWorker.made = FakeWorker.ended = FakeWorker.loads = 0
+  FakeWorker.breaks = false
   vi.stubGlobal("Worker", FakeWorker)
   invoke.mockReset()
   invoke.mockResolvedValue(ROWS)
@@ -63,6 +71,16 @@ describe("searchContextWithFuse", () => {
     const hits = await searchContextWithFuse("lord is my shepard", 1)
     expect(hits[0]?.verse_ref).toBe("Psalms 23:1")
     expect(FakeWorker.made).toBe(1)
+  })
+
+  it("fails when the worker breaks, instead of finding nothing, and works again after", async () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {})
+    FakeWorker.breaks = true
+    await expect(searchContextWithFuse("shepard", 1)).rejects.toThrow("The search stopped")
+    quiet.mockRestore()
+
+    FakeWorker.breaks = false
+    expect((await searchContextWithFuse("shepard", 1))[0]?.verse_ref).toBe("Psalms 23:1")
   })
 
   it("loads a translation's verses once", async () => {

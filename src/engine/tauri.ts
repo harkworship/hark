@@ -28,13 +28,13 @@ export function reportListenFailures<T>(failed: (error: unknown) => void, run: (
 }
 
 /**
- * The reporter for a failed `listen` of `event`, bound to whoever is
- * collecting failures now. Call it while still inside `run`, because the
- * failure itself arrives later.
+ * A reporter bound to whoever is collecting failures now. Call it while still
+ * inside `run`, because the failure itself arrives later. `what` names what
+ * could not be done, such as "listen for live-output-changed".
  */
-export function listenFailureReporter(event: string): (error: unknown) => void {
+export function failureReporter(): (what: string, error: unknown) => void {
   const failed = report
-  return (e) => failed(new Error(`Could not listen for ${event}: ${String(e)}`))
+  return (what, e) => failed(new Error(`Could not ${what}: ${String(e)}`))
 }
 
 /**
@@ -46,12 +46,12 @@ export function listenFailureReporter(event: string): (error: unknown) => void {
  */
 export function on<T = unknown>(event: string, handler: (payload: T) => void): () => void {
   let live = true
-  const failed = listenFailureReporter(event)
+  const failed = failureReporter()
   const pending = listen<T>(event, (e) => {
     if (live) handler(e.payload)
   })
   pending.catch((e: unknown) => {
-    if (live) failed(e)
+    if (live) failed(`listen for ${event}`, e)
   })
   const off = () => {
     live = false

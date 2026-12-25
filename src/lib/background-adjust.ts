@@ -1,9 +1,11 @@
 /**
  * Photo and video adjustments for verse and song theme backgrounds. The output
  * and the Theme Studio both use these, so the photo looks the same in both.
- * The filter preset, blur, brightness and contrast are CSS filters, which the
- * canvas and a <video> both take. Darken, vignette and warmth are fills over
- * the picture, so they also work over a playing video.
+ * The filter preset, blur, brightness and contrast are CSS filters. A <video>
+ * takes them everywhere, and a canvas only on Windows: WebKit's, on macOS and
+ * Linux, draws a copy of the photo with the filter already on
+ * (verse-drawing/filtered-photo.ts). Darken, vignette and warmth are fills
+ * over the picture, so they also work over a playing video.
  */
 import type {
   BroadcastTheme,
@@ -72,15 +74,10 @@ export function placePicture(
   return { x: (w - dw) * focus.x, y: (h - dh) * focus.y, w: dw, h: dh }
 }
 
-export function isAdjusted(a: ThemeBackgroundAdjust | null | undefined): boolean {
-  if (!a) return false
-  return (Object.keys(NO_ADJUST) as (keyof ThemeBackgroundAdjust)[]).some((k) => a[k] !== 0)
-}
-
 /**
  * The canvas filter for a background image. `legacyBlur` and
  * `legacyBrightness` are the older image fields, kept so old themes look the
- * same. `scale` is the render scale. The preset comes first, as on a slide photo.
+ * same. `scale` is the canvas pixels in one of the theme's. The preset comes first, as on a slide photo.
  */
 export function imageFilter(
   legacyBlur: number,
@@ -90,7 +87,7 @@ export function imageFilter(
   preset: ThemeBackgroundFilter | null = null,
 ): string | null {
   const a = adjust ?? NO_ADJUST
-  const blur = legacyBlur + (a.blur / 100) * MAX_BLUR_PX * scale
+  const blur = (legacyBlur + (a.blur / 100) * MAX_BLUR_PX) * scale
   const brightness = (legacyBrightness / 100) * (1 + a.brightness / 200)
   const contrast = 1 + a.contrast / 200
   const parts: string[] = []

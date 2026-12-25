@@ -19,3 +19,15 @@ pub enum CommandError {
     #[error("Value out of range: {value} not in [{min}, {max}]")]
     OutOfRange { value: f32, min: f32, max: f32 },
 }
+
+impl CommandError {
+    /// A server that couldn't start, in words for the operator. `why` goes to the log.
+    pub(crate) fn no_server(why: std::fmt::Arguments<'_>) -> Self {
+        log::warn!("{why}");
+        Self::Server(
+            "This computer didn't let Hark use the network. Check its security software, \
+             restart Hark, then try again."
+                .into(),
+        )
+    }
+}

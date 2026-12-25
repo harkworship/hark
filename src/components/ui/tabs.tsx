@@ -42,7 +42,7 @@ function TabsTrigger({ className, ...props }: React.ComponentProps<typeof TabsPr
       data-slot="tabs-trigger"
       className={cn(
         "inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full border-[1.5px] border-transparent px-3.5 text-sm font-semibold tracking-[-0.005em] whitespace-nowrap text-text-dim transition-colors outline-none group-data-vertical/tabs:w-full group-data-vertical/tabs:justify-start hover:text-text focus-visible:shadow-focus disabled:pointer-events-none disabled:opacity-40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
-        "data-active:border-sel-edge data-active:bg-sel data-active:text-sel-text",
+        "data-active:border-sel-edge data-active:bg-sel data-active:text-sel-text data-active:hover:text-sel-text",
         className,
       )}
       {...props}

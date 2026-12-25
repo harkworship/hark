@@ -419,4 +419,51 @@ mod tests {
         assert!(BiblePack::from_json(twice.as_bytes()).is_err());
         assert!(BiblePack::from_json(with(r#"[{"verse":16,"text":"a"}]"#).as_bytes()).is_ok());
     }
+
+    /// A small good pack with the value at `pointer` changed, and what Hark says to it.
+    fn changed(pointer: &str, value: serde_json::Value) -> Result<(), String> {
+        let chapters = serde_json::json!([
+            {"chapter": 1, "verses": [{"verse": 1, "text": "a"}, {"verse": 2, "text": "b"}]},
+            {"chapter": 2, "verses": [{"verse": 1, "text": "c"}]}
+        ]);
+        let mut pack = serde_json::json!({
+            "format": 1, "abbreviation": "X", "title": "X", "language": "en", "license": "",
+            "books": [
+                {"number": 1, "name": "Genesis", "abbreviation": "Gen", "testament": "OT", "chapters": chapters},
+                {"number": 2, "name": "Exodus", "abbreviation": "Exo", "testament": "OT", "chapters": []}
+            ]
+        });
+        *pack.pointer_mut(pointer).unwrap() = value;
+        BiblePack::from_json(pack.to_string().as_bytes()).map(drop).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn a_name_or_number_out_of_place_is_named() {
+        let long = |letters: usize| serde_json::json!("x".repeat(letters));
+        let (chapter, verse) = ("/books/0/chapters/1/chapter", "/books/0/chapters/0/verses/1/verse");
+        for (pointer, most) in [("/abbreviation", 16), ("/title", 120), ("/language", 16)] {
+            assert_eq!(changed(pointer, long(most)), Ok(()), "{pointer}");
+            for value in [long(most + 1), "  ".into()] {
+                assert!(changed(pointer, value).unwrap_err().ends_with("its name is missing or too long"), "{pointer}");
+            }
+        }
+        for (pointer, most) in [("/books/1/name", 60), ("/books/1/abbreviation", 16)] {
+            assert_eq!(changed(pointer, long(most)), Ok(()), "{pointer}");
+            for value in [long(most + 1), "".into()] {
+                assert!(changed(pointer, value).unwrap_err().ends_with("a book name is missing or too long"), "{pointer}");
+            }
+        }
+        // The last of each is the same number twice.
+        for (pointer, most, says, bad) in [
+            ("/books/1/number", 66, "a book number", [0, 67, 1]),
+            (chapter, 200, "a chapter number", [0, 201, 1]),
+            (verse, 200, "a verse number", [0, 201, 1]),
+        ] {
+            assert_eq!(changed(pointer, most.into()), Ok(()), "{pointer}");
+            for number in bad {
+                let said = changed(pointer, number.into()).unwrap_err();
+                assert!(said.ends_with(&format!("{says} is out of place")), "{pointer} {number}: {said}");
+            }
+        }
+    }
 }

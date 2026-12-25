@@ -1,4 +1,4 @@
-import { songActions } from "@/hooks/use-songs"
+import { songActions } from "@/search/songs"
 
 /**
  * The hymnal list and the first browse list, loaded once at startup. The
@@ -8,7 +8,8 @@ import { songActions } from "@/hooks/use-songs"
 export function startSongs(): () => void {
   let stopped = false
   void songActions.loadHymnals().then(() => {
-    if (!stopped) return songActions.search("")
+    // Words typed while the hymnals loaded are searched, not dropped.
+    if (!stopped) return songActions.refresh()
   })
   return () => {
     stopped = true

@@ -1,4 +1,5 @@
-import { computeNextTarget, useStageStore, wordsOf } from "@/lib/stage-sync"
+import { computeNextTarget, useStageStore } from "@/lib/stage-sync"
+import { oneLine, slideWords, wordsOf } from "@/lib/stage-text"
 import {
   currentProgramRevision,
   isHeld,
@@ -52,6 +53,8 @@ export interface RemoteRow {
   id: string
   kind: RemoteKind
   title: string
+  /** Only on a hymn. Two hymns of one name look the same without it. */
+  number?: number
   state: "on_screen" | "preview" | null
 }
 
@@ -192,9 +195,7 @@ function onScreenFrame(b: BroadcastNow): Frame | null {
   return null
 }
 
-function slideText(slide: Slide): string {
-  return slide.elements.flatMap((e) => (e.type === "text" && e.text ? [e.text] : [])).join("   ")
-}
+const slideText = (slide: Slide): string => oneLine(slideWords(slide.elements).map((w) => w.text))
 
 /** How many slides an item has, for "3 of 8". Single-slide items say nothing. */
 function placed(
@@ -389,6 +390,7 @@ export function snapshot(): RemoteSnapshot {
     id: item.id,
     kind: kindOf(item),
     title: trim(titleOf(item)),
+    ...(item.kind === "song" && item.number !== null && { number: item.number }),
     state: frame?.source?.startsWith(`${item.id}|`)
       ? "on_screen"
       : preview && s.cuedItem?.id === item.id

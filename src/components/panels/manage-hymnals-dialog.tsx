@@ -1,7 +1,6 @@
-import { useCallback, useRef, useState } from "react"
-import { invoke } from "@tauri-apps/api/core"
-import { open } from "@tauri-apps/plugin-dialog"
+import { useCallback, useId, useRef, useState } from "react"
 import { notify } from "@/engine/notify"
+import { pickFile, pickFolder } from "@/engine/pick"
 import { CheckIcon, PencilIcon, Trash2Icon, XIcon } from "lucide-react"
 import {
   Dialog,
@@ -12,25 +11,30 @@ import {
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { Input } from "@/components/ui/input"
+import { fieldClass, Input } from "@/components/ui/input"
+import { RenameField } from "@/components/ui/rename-field"
 import { Switch } from "@/components/ui/switch"
 import { useSongStore } from "@/stores/song-store"
 import { useSettingsStore } from "@/stores/settings-store"
-import { songActions, useSongs } from "@/hooks/use-songs"
+import { songActions } from "@/search/songs"
+import { errorText } from "@/lib/error-text"
 import { numberHymnalOn } from "@/lib/hymnal-visibility"
-import { cn } from "@/lib/utils"
+import { cn, TALL_HIT } from "@/lib/utils"
 import type { HymnalInfo } from "@/types"
-import { forgetSongs } from "@/search/data"
+import {
+  deleteHymnal,
+  importHarkHymnal,
+  importOpenLyrics,
+  renameHymnal,
+  switchHymnal,
+  type Replacement,
+} from "./hymnal-actions"
+import { RemoveAsk, type Removal } from "./remove-ask"
+import { ReplaceAsk } from "./replace-ask"
 import { AddHymnalRows } from "@/components/settings/add-packs"
 import { Loader } from "@/components/ui/loader"
 
-interface ImportResult {
-  slug: string
-  name: string
-  imported: number
-  skipped: number
-  errors: string[]
-}
+const NOT_IMPORTED = "Couldn't import that hymnal"
 
 /** Turns a file stem like "open-hymnal-project" into "Open Hymnal Project". */
 function stemToTitle(stem: string): string {
@@ -46,58 +50,31 @@ function pathStem(filePath: string): string {
   return base.replace(/\.[^.]*$/, "")
 }
 
-function RenameField({
+/** The field for a hymnal's new name, with buttons for what Enter and Esc do in it. */
+function HymnalName({
   name,
-  onCommit,
-  onCancel,
+  onRename,
+  onDone,
 }: {
   name: string
-  onCommit: (name: string) => void
-  onCancel: () => void
+  onRename: (name: string) => void
+  onDone: () => void
 }) {
-  const [value, setValue] = useState(name)
-  const cancelledRef = useRef(false)
-
-  const commit = useCallback(
-    (val: string) => {
-      if (cancelledRef.current) return
-      const trimmed = val.trim()
-      if (trimmed && trimmed !== name) onCommit(trimmed)
-      else onCancel()
-    },
-    [name, onCommit, onCancel],
-  )
-
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1">
-      <Input
-        autoFocus
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        onKeyDown={(e) => {
-          e.stopPropagation()
-          if (e.key === "Enter") {
-            cancelledRef.current = false
-            commit(value)
-          } else if (e.key === "Escape") {
-            cancelledRef.current = true
-            onCancel()
-          }
-        }}
-        onFocus={(e) => {
-          cancelledRef.current = false
-          e.currentTarget.select()
-        }}
-        className="h-6 min-w-0 flex-1 text-xs"
+      <RenameField
+        name={name}
+        onRename={onRename}
+        onDone={onDone}
+        className={cn(fieldClass, "h-6 flex-1 text-xs")}
       />
       <Button
         variant="ghost"
         size="icon-xs"
         title="Confirm rename"
-        onClick={() => {
-          cancelledRef.current = false
-          commit(value)
-        }}
+        className={TALL_HIT}
+        // Leaving the field is what saves.
+        onClick={(e) => e.currentTarget.focus()}
       >
         <CheckIcon className="size-3" />
       </Button>
@@ -105,10 +82,10 @@ function RenameField({
         variant="ghost"
         size="icon-xs"
         title="Cancel"
-        onClick={() => {
-          cancelledRef.current = true
-          onCancel()
-        }}
+        className={TALL_HIT}
+        // The press must not take focus from the field, or that would save.
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={onDone}
       >
         <XIcon className="size-3" />
       </Button>
@@ -130,6 +107,7 @@ function NamePrompt({
   onCancel: () => void
 }) {
   const [value, setValue] = useState(defaultValue)
+  const id = useId()
 
   const confirm = () => {
     const trimmed = value.trim()
@@ -138,8 +116,11 @@ function NamePrompt({
 
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-hairline bg-control/30 p-3">
-      <label className="text-xs font-medium text-text-3">{label}</label>
+      <label htmlFor={id} className="text-xs font-medium text-text-3">
+        {label}
+      </label>
       <Input
+        id={id}
         autoFocus
         value={value}
         onChange={(e) => setValue(e.target.value)}
@@ -168,6 +149,8 @@ function HymnalRow({
   busy,
   off,
   numbers,
+  renaming,
+  onRenaming,
   onSwitch,
   onRename,
   onDelete,
@@ -178,42 +161,24 @@ function HymnalRow({
   off: boolean
   /** Plain hymn numbers go to this hymnal. */
   numbers: boolean
+  /** Its name is being typed. */
+  renaming: boolean
+  onRenaming: (on: boolean) => void
   onSwitch: (slug: string, on: boolean) => void
   onRename: (slug: string, name: string) => Promise<void>
-  onDelete: (slug: string, name: string) => void
+  /** Ask before deleting it. `bin` is the button pressed. */
+  onDelete: (hymnal: HymnalInfo, bin: HTMLElement) => void
 }) {
-  const [renaming, setRenaming] = useState(false)
-  const [confirmDelete, setConfirmDelete] = useState(false)
-  const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  // The delete confirmation resets after 3 seconds.
-  const startConfirmTimer = useCallback(() => {
-    if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current)
-    confirmTimerRef.current = setTimeout(() => setConfirmDelete(false), 3000)
-  }, [])
-
-  // Drop the pending reset when the row goes.
-  const dropTimer = useCallback((el: HTMLDivElement | null) => {
-    if (!el) return
-    return () => {
-      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current)
-    }
-  }, [])
-
   return (
     <div
-      ref={dropTimer}
       data-hymnal={hymnal.slug}
       className="flex items-center gap-2 rounded-lg border border-hairline bg-surface px-3 py-2"
     >
       {renaming ? (
-        <RenameField
+        <HymnalName
           name={hymnal.name}
-          onCommit={(name) => {
-            setRenaming(false)
-            void onRename(hymnal.slug, name)
-          }}
-          onCancel={() => setRenaming(false)}
+          onRename={(name) => void onRename(hymnal.slug, name)}
+          onDone={() => onRenaming(false)}
         />
       ) : (
         <div className={cn("flex min-w-0 flex-1 flex-col", off && "opacity-50")}>
@@ -241,43 +206,23 @@ function HymnalRow({
               variant="ghost"
               size="icon-xs"
               title="Rename"
+              className={TALL_HIT}
               disabled={busy}
-              onClick={() => {
-                setConfirmDelete(false)
-                setRenaming(true)
-              }}
+              onClick={() => onRenaming(true)}
             >
               <PencilIcon className="size-3" />
             </Button>
 
-            {confirmDelete ? (
-              <Button
-                variant="destructive"
-                size="xs"
-                className="h-6 gap-1 text-2xs"
-                disabled={busy}
-                onClick={() => {
-                  setConfirmDelete(false)
-                  onDelete(hymnal.slug, hymnal.name)
-                }}
-              >
-                <Trash2Icon className="size-3" />
-                Confirm
-              </Button>
-            ) : (
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                title="Delete hymnal"
-                disabled={busy}
-                onClick={() => {
-                  setConfirmDelete(true)
-                  startConfirmTimer()
-                }}
-              >
-                <Trash2Icon className="size-3" />
-              </Button>
-            )}
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              title="Delete hymnal"
+              className={TALL_HIT}
+              disabled={busy}
+              onClick={(e) => onDelete(hymnal, e.currentTarget)}
+            >
+              <Trash2Icon className="size-3" />
+            </Button>
           </div>
         )
       )}
@@ -313,30 +258,19 @@ function ImportActionsBar({
   onImportTxtFolder: (path: string, name: string) => Promise<void>
 }) {
   const pickOpenLyrics = async () => {
-    const selected = await open({
-      filters: [{ name: "OpenLyrics archive", extensions: ["zip"] }],
-    })
-    if (!selected) return
-    const filePath = Array.isArray(selected) ? selected[0] : selected
+    const filePath = await pickFile([{ name: "OpenLyrics archive", extensions: ["zip"] }])
     if (!filePath) return
     const defaultName = stemToTitle(pathStem(filePath))
     onPendingChange({ kind: "openlyrics", path: filePath, defaultName })
   }
 
   const pickJson = async () => {
-    const selected = await open({
-      filters: [{ name: "Hark Hymnal JSON", extensions: ["json"] }],
-    })
-    if (!selected) return
-    const filePath = Array.isArray(selected) ? selected[0] : selected
-    if (!filePath) return
-    await onImportJson(filePath)
+    const filePath = await pickFile([{ name: "Hark Hymnal JSON", extensions: ["json"] }])
+    if (filePath) await onImportJson(filePath)
   }
 
   const pickTxtFolder = async () => {
-    const selected = await open({ directory: true })
-    if (!selected) return
-    const folderPath = Array.isArray(selected) ? selected[0] : selected
+    const folderPath = await pickFolder()
     if (!folderPath) return
     const defaultName = stemToTitle(pathStem(folderPath))
     onPendingChange({ kind: "txt-folder", path: folderPath, defaultName })
@@ -418,204 +352,77 @@ export function ManageHymnalsDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
-  const { loadHymnals, search } = useSongs()
   const hymnals = useSongStore((s) => s.hymnals)
-  const selectedHymnal = useSongStore((s) => s.selectedHymnal)
   const hymnalsOff = useSettingsStore((s) => s.hymnalsOff)
   const numberHymnal = useSettingsStore((s) => s.numberHymnal)
   const numbersGoTo = numberHymnalOn(hymnals, numberHymnal, hymnalsOff)
   const [busy, setBusy] = useState(false)
   const [pending, setPending] = useState<PendingImport>(null)
+  /** The slug of the hymnal being renamed. */
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const [removal, setRemoval] = useState<Removal | null>(null)
+  const [replacement, setReplacement] = useState<Replacement | null>(null)
 
   // The content mounts each time the dialog opens, so this loads the list
   // then. Radix can hand the same node to the ref again, so each node loads once.
   const loadedFor = useRef<HTMLDivElement | null>(null)
-  const loadOnOpen = useCallback(
-    (node: HTMLDivElement | null) => {
-      if (!node || node === loadedFor.current) return
-      loadedFor.current = node
-      void loadHymnals()
-    },
-    [loadHymnals],
-  )
-
-  const afterImport = useCallback(
-    async (result: ImportResult) => {
-      let msg = `Imported ${result.imported} ${result.imported === 1 ? "song" : "songs"} into "${result.name}"`
-      if (result.skipped > 0) msg += `, ${result.skipped} skipped`
-
-      // One notice: a second would replace the first at once. With errors it
-      // is a warning that counts them and quotes the first.
-      const errors = result.errors.length
-      if (errors > 0) {
-        const extra = errors > 1 ? ` (+${errors - 1} more)` : ""
-        notify.warn(`${msg}. ${errors} ${errors === 1 ? "error" : "errors"}`, {
-          detail: `${result.errors[0]}${extra}`,
-        })
-      } else {
-        notify.success(msg)
-      }
-
-      // A re-imported hymnal has new sections. The finder reads them again.
-      forgetSongs()
-      // Select the new hymnal and browse it with an empty query so the song
-      // list shows it right away.
-      await loadHymnals()
-      useSongStore.getState().setSelectedHymnal(result.slug)
-      await search("")
-    },
-    [loadHymnals, search],
-  )
-
-  const handleImportOpenLyrics = useCallback(
-    async (path: string, name: string) => {
-      setBusy(true)
-      try {
-        const result = await invoke<ImportResult>("import_openlyrics", {
-          path,
-          name,
-        })
-        await afterImport(result)
-      } catch (err) {
-        notify.error(String(err))
-      } finally {
-        setBusy(false)
-      }
-    },
-    [afterImport],
-  )
-
-  const handleImportJson = useCallback(
-    async (path: string) => {
-      setBusy(true)
-      try {
-        const result = await invoke<ImportResult>("import_hark_hymnal", {
-          path,
-        })
-        await afterImport(result)
-      } catch (err) {
-        notify.error(String(err))
-      } finally {
-        setBusy(false)
-      }
-    },
-    [afterImport],
-  )
-
-  const handleImportTxtFolder = useCallback(
-    async (path: string, name: string) => {
-      setBusy(true)
-      try {
-        const result = await invoke<ImportResult>("import_hark_hymnal", {
-          path,
-          name,
-        })
-        await afterImport(result)
-      } catch (err) {
-        notify.error(String(err))
-      } finally {
-        setBusy(false)
-      }
-    },
-    [afterImport],
-  )
-
-  const handleRename = useCallback(
-    async (slug: string, name: string) => {
-      setBusy(true)
-      try {
-        await invoke("rename_hymnal", { slug, name })
-        forgetSongs()
-        notify.success(`Renamed to "${name}"`)
-        await loadHymnals()
-      } catch (err) {
-        notify.error(String(err))
-      } finally {
-        setBusy(false)
-      }
-    },
-    [loadHymnals],
-  )
-
-  // Off hymnals leave song lists, searches and detection at once. Things
-  // already chosen (schedule, Preview, On screen) keep working.
-  const handleSwitch = useCallback((slug: string, on: boolean) => {
-    const settings = useSettingsStore.getState()
-    const { hymnalsOff: before, numberHymnal: preferred } = settings
-    const after = on ? before.filter((s) => s !== slug) : [...before, slug]
-    const list = useSongStore.getState().hymnals
-    const nameOf = (s: string) => list.find((h) => h.slug === s)?.name ?? s
-
-    void settings.setHymnalsOff(after).then(
-      () => {
-        forgetSongs()
-        const from = numberHymnalOn(list, preferred, before)
-        const to = numberHymnalOn(list, preferred, after)
-        if (to === null) {
-          notify.info("Every hymnal is off", {
-            detail: "Hark won't hear hymn numbers or titles. Turn a hymnal on to search its songs.",
-          })
-        } else if (to !== from) {
-          notify.info(
-            to === preferred
-              ? `Hymn numbers go to ${nameOf(to)} again`
-              : `Hymn numbers now go to ${nameOf(to)}`,
-            from !== null && to !== preferred
-              ? { detail: `${nameOf(from)} is turned off.` }
-              : undefined,
-          )
-        }
-        // Move the song list off a hymnal that just went, then search again.
-        return songActions.loadHymnals().then(() => songActions.refresh())
-      },
-      (err: unknown) => {
-        // Put the switch back the way detection still has it.
-        useSettingsStore.setState((s) => ({
-          hymnalsOff: on
-            ? [...s.hymnalsOff.filter((x) => x !== slug), slug]
-            : s.hymnalsOff.filter((x) => x !== slug),
-        }))
-        notify.error(`Couldn't turn ${nameOf(slug)} ${on ? "on" : "off"}`, {
-          detail: `${String(err)}. Try the switch again.`,
-        })
-      },
-    )
+  const loadOnOpen = useCallback((node: HTMLDivElement | null) => {
+    if (!node || node === loadedFor.current) return
+    loadedFor.current = node
+    void songActions.loadHymnals()
   }, [])
 
-  const handleDelete = useCallback(
-    (slug: string, name: string) => {
-      void (async () => {
-        setBusy(true)
-        try {
-          await invoke("delete_hymnal", { slug })
-          forgetSongs()
-          notify.success(`Deleted "${name}"`)
-          // A deleted hymnal is no longer off.
-          const settings = useSettingsStore.getState()
-          if (settings.hymnalsOff.includes(slug)) {
-            await settings.setHymnalsOff(settings.hymnalsOff.filter((s) => s !== slug))
-          }
-          // Loading moves the selection off a deleted hymnal. Browse the new
-          // one with an empty query.
-          await loadHymnals()
-          if (selectedHymnal === slug) {
-            await search("")
-          }
-        } catch (err) {
-          notify.error(String(err))
-        } finally {
-          setBusy(false)
-        }
-      })()
-    },
-    [loadHymnals, search, selectedHymnal],
-  )
+  /** Run one change to the hymnals. The dialog's buttons wait while it runs. */
+  const run = async (work: () => Promise<void>, failed: string) => {
+    setBusy(true)
+    notify.clear("hymnals")
+    try {
+      await work()
+    } catch (err) {
+      notify.error(failed, { id: "hymnals", detail: errorText(err) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** Import a file, and ask first when the operator imported one of that name before. */
+  const importFile = (work: () => Promise<Replacement | null>) =>
+    run(async () => {
+      const found = await work()
+      if (!found || loadedFor.current?.isConnected) return setReplacement(found)
+      notify.warn(`You already have a hymnal called "${found.hymnal.name}"`, {
+        id: "hymnals",
+        detail: "Nothing was imported. Import the file again to replace it or keep both.",
+      })
+    }, NOT_IMPORTED)
+
+  const askDelete = ({ slug, name, songCount }: HymnalInfo, bin: HTMLElement) =>
+    setRemoval({
+      name,
+      body: `Its ${songCount === 1 ? "1 song goes" : `${songCount} songs go`} with it, and you can't undo this. Songs already in the schedule or on screen stay.`,
+      remove: () => void run(() => deleteHymnal(slug, name), `Couldn't delete "${name}"`),
+      // The bin leaves with its row, so after a delete focus waits on the dialog.
+      back: (gone) => (gone ? loadedFor.current : bin)?.focus(),
+    })
 
   return (
-    <Dialog open={dialogOpen} onOpenChange={onOpenChange}>
+    <Dialog
+      open={dialogOpen}
+      onOpenChange={(open) => {
+        setRenaming(null)
+        onOpenChange(open)
+      }}
+    >
       <DialogContent
         ref={loadOnOpen}
-        className="flex max-h-[80vh] max-w-lg flex-col gap-4 overflow-hidden"
+        className="flex max-h-[80vh] flex-col gap-4 overflow-hidden sm:max-w-lg"
+        // Esc first backs out of a name being typed, then closes.
+        onEscapeKeyDown={(e) => {
+          if (renaming === null && !pending) return
+          e.preventDefault()
+          setRenaming(null)
+          setPending(null)
+        }}
       >
         <DialogHeader>
           <DialogTitle>Manage hymnals</DialogTitle>
@@ -625,7 +432,7 @@ export function ManageHymnalsDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">
+        <div className="-mr-4 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto pr-4">
           {hymnals.length === 0 ? (
             <p className="p-4 text-center text-xs text-text-3">No hymnals loaded</p>
           ) : (
@@ -636,9 +443,13 @@ export function ManageHymnalsDialog({
                 busy={busy}
                 off={hymnalsOff.includes(hymnal.slug)}
                 numbers={hymnal.slug === numbersGoTo}
-                onSwitch={handleSwitch}
-                onRename={handleRename}
-                onDelete={handleDelete}
+                renaming={hymnal.slug === renaming}
+                onRenaming={(on) => setRenaming(on ? hymnal.slug : null)}
+                onSwitch={switchHymnal}
+                onRename={(slug, name) =>
+                  run(() => renameHymnal(slug, name), "Couldn't rename that hymnal")
+                }
+                onDelete={askDelete}
               />
             ))
           )}
@@ -655,12 +466,27 @@ export function ManageHymnalsDialog({
           <ImportActionsBar
             pending={pending}
             busy={busy}
-            onPendingChange={setPending}
-            onImportOpenLyrics={handleImportOpenLyrics}
-            onImportJson={handleImportJson}
-            onImportTxtFolder={handleImportTxtFolder}
+            onPendingChange={(next) => {
+              // The last failure was about another file.
+              if (next) notify.clear("hymnals")
+              setPending(next)
+            }}
+            onImportOpenLyrics={(path, name) => importFile(() => importOpenLyrics(path, name))}
+            onImportJson={(path) => importFile(() => importHarkHymnal(path))}
+            onImportTxtFolder={(path, name) => importFile(() => importHarkHymnal(path, name))}
           />
         </div>
+        <RemoveAsk removal={removal} onClose={() => setRemoval(null)} />
+        <ReplaceAsk
+          replacement={replacement}
+          onReplace={({ hymnal, replace }) =>
+            void run(replace, `Couldn't replace "${hymnal.name}"`)
+          }
+          onKeepBoth={({ keepBoth }) => void run(keepBoth, NOT_IMPORTED)}
+          onClose={() => setReplacement(null)}
+          // The button that asked waits while the import runs, so focus goes to the dialog.
+          back={() => loadedFor.current?.focus()}
+        />
       </DialogContent>
     </Dialog>
   )

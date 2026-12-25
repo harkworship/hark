@@ -9,8 +9,8 @@ import {
 import type { BroadcastTheme, VerseRenderData, MediaItem, Slide, CountdownState } from "@/types"
 import type { TransitionSpec } from "@/types/transition"
 import { mediaStyle } from "@/lib/media-frame"
-import { loopFromStart, nativeLoop, reachedOut, seekToStart, trimStart } from "@/lib/media-trim"
-import { playable } from "@/lib/playable"
+import { loopFromOut, loopFromStart, nativeLoop, reachedOut, seekToStart } from "@/lib/media-trim"
+import { pause, playable } from "@/lib/playable"
 import { useVideoSync } from "@/hooks/use-video-sync"
 import { buildStartDelaySeconds } from "@/lib/transition"
 import { adaptThemeToScreen, fitScreen, type ScreenSize } from "@/lib/screen-geometry"
@@ -50,12 +50,6 @@ interface StagePreviewProps {
   className?: string
 }
 
-/**
- * A 16:9 view of the Preview or Program stage. It shows media when there is
- * a media layer and the themed verse canvas otherwise, the same choice
- * `live-output-view` makes. The Program monitor also animates between frames
- * with {@link LayeredTransition}.
- */
 /** Operator monitors are silent: only the room window plays audio. */
 function muteTheme(theme: BroadcastTheme): BroadcastTheme {
   const video = theme.background.video
@@ -80,6 +74,12 @@ function muteSlide(slide: Slide | null): Slide | null {
   }
 }
 
+/**
+ * A 16:9 view of the Preview or Program stage. It shows media when there is
+ * a media layer and the themed verse canvas otherwise, the same choice
+ * `live-output-view` makes. The Program monitor also animates between frames
+ * with {@link LayeredTransition}.
+ */
 export function StagePreview({
   theme,
   verse,
@@ -100,9 +100,11 @@ export function StagePreview({
   )
   const silentSlide = useMemo(() => muteSlide(slide), [slide])
   const boxStyle = screenSize ? fitScreen(screenSize) : undefined
+  // isolate: a wipe or a push lifts its layer, and the monitor's tag and ring
+  // must stay in front of it.
   const frameClass = screenSize
-    ? "relative shrink-0 overflow-hidden rounded-md bg-black"
-    : "relative aspect-video w-full overflow-hidden rounded-md bg-black"
+    ? "relative isolate shrink-0 overflow-hidden rounded-md bg-black"
+    : "relative isolate aspect-video w-full overflow-hidden rounded-md bg-black"
 
   // The Program monitor mirrors the live output's transitions.
   if (transition && backgroundKey) {
@@ -141,7 +143,7 @@ export function StagePreview({
   if (silentSlide) {
     return (
       <div className={cn(frameClass, className)} style={boxStyle}>
-        <ScaledSlideView slide={silentSlide} />
+        <ScaledSlideView slide={silentSlide} videos="play" />
       </div>
     )
   }
@@ -215,7 +217,7 @@ function stageFrame({
       background: (
         <div className="absolute inset-0 overflow-hidden">
           <BackgroundMotionLayer motion={slide.background.motion}>
-            <ScaledSlideView slide={slide} layer="background" />
+            <ScaledSlideView slide={slide} videos="play" layer="background" />
           </BackgroundMotionLayer>
         </div>
       ),
@@ -223,6 +225,7 @@ function stageFrame({
         <div className="absolute inset-0">
           <ScaledSlideView
             slide={slide}
+            videos="play"
             layer="foreground"
             animateBuilds
             buildDelaySeconds={buildStartDelaySeconds(transition)}
@@ -289,8 +292,8 @@ function PreviewVideo({ media }: { media: MediaItem }) {
   const onTimeUpdate = () => {
     const v = videoRef.current
     if (!v || !reachedOut(v, media)) return
-    if (media.loop) v.currentTime = trimStart(media)
-    else v.pause()
+    if (media.loop) loopFromOut(v, media)
+    else pause(v)
   }
 
   return (

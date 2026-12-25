@@ -5,16 +5,16 @@ import {
   ListIcon,
   MicIcon,
   SearchIcon,
-  Trash2Icon,
   type LucideIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { chooseTranslation } from "@/engine/translation"
-import { languageName, packs, usePacks } from "@/lib/packs"
+import { languageName, packs, usePacks } from "@/engine/packs"
 import { cn } from "@/lib/utils"
 import { useBibleStore } from "@/stores/bible-store"
 import { AddBibleRows } from "./add-packs"
 import { Card, CardHead, SectionHead } from "./parts"
+import { RemoveDownload } from "./remove-download"
 
 const EFFECTS: [LucideIcon, string][] = [
   [MicIcon, "Newly detected verses use this version."],
@@ -70,16 +70,15 @@ export function BibleSection() {
                 ) : (
                   <div className="flex shrink-0 items-center gap-1">
                     {!t.built_in && (
-                      <Button
-                        variant="ghost"
+                      <RemoveDownload
                         size="sm"
                         aria-label={`Remove ${t.abbreviation}`}
+                        ask={`Remove ${t.abbreviation} from this computer?`}
+                        body="To use it again, Hark has to download it again, which needs the internet."
                         disabled={removing !== null}
-                        onClick={() => void packs.remove(t)}
-                      >
-                        <Trash2Icon aria-hidden />
-                        {removing === t.id ? "Removing…" : "Remove"}
-                      </Button>
+                        removing={removing === t.id}
+                        onRemove={() => void packs.remove(t)}
+                      />
                     )}
                     <Button
                       variant="outline"

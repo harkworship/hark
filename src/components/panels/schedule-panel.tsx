@@ -1,10 +1,14 @@
-import { useState } from "react"
-import { invoke } from "@tauri-apps/api/core"
+import { memo } from "react"
 import { PanelHeader, TITLE_GIVES_WAY } from "@/components/ui/panel-header"
 import { BAND_SLIM_COLUMN, PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Badge } from "@/components/ui/badge"
+import { RoomOffTag } from "@/components/ui/monitor"
+import { Reference } from "@/components/ui/reference"
 import { Button } from "@/components/ui/button"
+import { OPENS_FINDER } from "@/components/search/search-box-press"
+import { doublePress, isRepeat } from "@/lib/double-click"
+import { startDrag } from "@/lib/dragged"
 import { cn, REVEAL_IN_ROW } from "@/lib/utils"
 import {
   BookOpenIcon,
@@ -15,17 +19,24 @@ import {
   XIcon,
   PlusIcon,
   Trash2Icon,
+  EyeIcon,
 } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { search } from "@/search/store"
 import { useScheduleStore, useBroadcastStore, scheduleActions, programShows } from "@/stores"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { useBibleStore } from "@/stores/bible-store"
-import { translationAbbrev } from "@/hooks/use-broadcast"
+import { useReachesRoom } from "@/stores/reaches-room"
+import { translationAbbrev } from "@/lib/verse-item"
 import { visibleSlides } from "@/lib/presentation-migrate"
-import { summaryDeck } from "@/engine/summary-deck"
+import { pressesRow, stepOff } from "@/engine/key-focus"
+import { summaryDeck, useSummaryDeck } from "@/engine/summary-deck"
+import { clearSchedule } from "@/engine/undo-clear"
 import { useCanAddSummary, useSummaryRowMeta } from "@/hooks/use-summary-deck"
-import type { ScheduleItem, Song } from "@/types"
+import type { ScheduleItem } from "@/types"
+import { ROW_HELP, RowList } from "./row-list"
+import { useScheduleDrop } from "./schedule-drop"
+import { followSchedule } from "./schedule-follow"
 
 function itemLabel(item: ScheduleItem): string {
   if (item.kind === "scripture") return item.reference
@@ -47,69 +58,59 @@ function clock(seconds: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`
 }
 
-/** The live and heard items each schedule box last scrolled to. Kept while it is off the desk. */
-const seenBy = new WeakMap<HTMLElement, { live: string | null; heard: string | null }>()
-
 /**
- * Scroll the live item, or the item just heard, into view when it changes.
- * A return to the desk only scrolls for a change made while away, so a list
- * the operator scrolled stays put. Stable, so it binds once per showing.
+ * Put a row in Preview. A sermon summary cues the point after the one on
+ * screen, and any other row its first slide.
  */
-function followSchedule(box: HTMLDivElement | null) {
-  if (!box) return
-  let frame = 0
-  const scrollTo = (id: string | null) => {
-    if (!id) return
-    const idx = useScheduleStore.getState().items.findIndex((i) => i.id === id)
-    box
-      .querySelector(`[data-schedule-idx="${idx}"]`)
-      ?.scrollIntoView({ behavior: "smooth", block: "nearest" })
-  }
-  const check = (s: { liveItem: ScheduleItem | null; highlightedId: string | null }) => {
-    const seen = seenBy.get(box)
-    const now = { live: s.liveItem?.id ?? null, heard: s.highlightedId }
-    const live = now.live !== seen?.live
-    const heard = now.heard !== seen?.heard
-    // A queued scroll is dropped even when nothing differs from what was
-    // seen, since A to B and back to A before the frame must not show B.
-    cancelAnimationFrame(frame)
-    if (!live && !heard) return
-    // After React has painted the row. It only counts as seen once scrolled,
-    // so a box hidden before the frame scrolls when it shows again.
-    frame = requestAnimationFrame(() => {
-      if (live) scrollTo(now.live)
-      if (heard) scrollTo(now.heard)
-      seenBy.set(box, now)
-    })
-  }
-  check(useScheduleStore.getState())
-  const off = useScheduleStore.subscribe(check)
-  return () => {
-    off()
-    cancelAnimationFrame(frame)
+function cueRow(item: ScheduleItem) {
+  const deck = item.kind === "presentation" ? item.presentationId : null
+  if (deck && useSummaryDeck.getState().decks[deck]) summaryDeck.cueDeck(deck)
+  else scheduleActions.selectItem(item.id)
+}
+
+function removeRow(id: string, row: HTMLElement | null) {
+  if (row) stepOff(row)
+  useScheduleStore.getState().removeItem(id)
+}
+
+/** What the menu key, Shift F10 or a right click offers on a row. */
+function rowMenu(id: string, row: HTMLElement) {
+  const item = useScheduleStore.getState().items.find((i) => i.id === id)
+  if (!item) return null
+  return {
+    title: itemLabel(item),
+    spec: [
+      { label: "Send to Preview", icon: EyeIcon, onSelect: () => cueRow(item) },
+      "separator" as const,
+      { label: "Remove from schedule", icon: XIcon, onSelect: () => removeRow(id, row) },
+    ],
   }
 }
 
-function ScheduleRow({
+/** Memoised, since every Show and every row picked would draw the whole service again. */
+const ScheduleRow = memo(function ScheduleRow({
   item,
   index,
   isActive,
   isLive,
+  roomOff,
   isNext,
   isHighlighted,
-  onDragStart,
-  onDragOver,
-  onDrop,
+  tabStop,
+  line,
 }: {
   item: ScheduleItem
   index: number
   isActive: boolean
   isLive: boolean
+  /** Live, while no screen is on to show it. */
+  roomOff: boolean
   isNext: boolean
   isHighlighted: boolean
-  onDragStart: (i: number) => void
-  onDragOver: (e: React.DragEvent) => void
-  onDrop: (i: number) => void
+  /** The one row Tab goes to. */
+  tabStop: boolean
+  /** Which side of the row a dragged one will land. */
+  line: "above" | "below" | null
 }) {
   const Icon =
     item.kind === "song"
@@ -141,33 +142,44 @@ function ScheduleRow({
   return (
     <div
       data-schedule-idx={index}
-      data-live={isLive || undefined}
+      data-row={item.id}
+      role="group"
+      aria-label={itemLabel(item)}
+      aria-current={isActive || undefined}
+      aria-description={ROW_HELP}
+      tabIndex={tabStop ? 0 : -1}
+      data-live={(isLive && !roomOff) || undefined}
       draggable
-      onDragStart={() => onDragStart(index)}
-      onDragOver={onDragOver}
-      onDrop={() => onDrop(index)}
-      onClick={() =>
-        summary && item.kind === "presentation"
-          ? summaryDeck.cueDeck(item.presentationId)
-          : scheduleActions.selectItem(item.id)
-      }
-      onDoubleClick={() => {
-        // A summary row takes the point a click cued, never point 1 again.
-        if (summary && item.kind === "presentation") {
-          summaryDeck.cueDeck(item.presentationId)
-          scheduleActions.commitLive()
-        } else scheduleActions.takeItem(item.id)
+      onDragStart={(e) => startDrag(e, { kind: "row", id: item.id })}
+      onClick={() => cueRow(item)}
+      onDoubleClick={doublePress(() => {
+        cueRow(item)
+        scheduleActions.commitLive()
+      })}
+      onKeyDown={(e) => {
+        if (pressesRow(e)) cueRow(item)
       }}
       className={cn(
         // Figma "Schedule row": 52 tall, 6/12 padding, 12 gap, radius 14. The
         // selected and heard strokes are inset rings, so the row stays 52.
-        "group flex h-13 shrink-0 cursor-pointer items-center gap-3 rounded-md px-3 py-1.5 text-text transition-colors",
+        "group relative flex h-13 shrink-0 cursor-pointer items-center gap-3 rounded-md px-3 py-1.5 text-text transition-colors outline-none focus-visible:shadow-focus",
         isActive ? "bg-sel inset-ring-2 inset-ring-sel-edge" : "hover:bg-inset",
         // Hearing is Glacier. A heard row stays still so its text keeps full
         // contrast. Only the Glacier dot pulses.
         isHighlighted && cn("inset-ring-2 inset-ring-hear/50", !isActive && "bg-hear/15"),
       )}
     >
+      {line && (
+        <span
+          aria-hidden
+          data-slot="drop-line"
+          // It never takes the pointer, or the row it hangs from would count as under it.
+          className={cn(
+            "pointer-events-none absolute inset-x-0 h-0.5 rounded-full bg-action",
+            line === "above" ? "-top-0.5" : "-bottom-0.5",
+          )}
+        />
+      )}
       <Icon className={cn("size-5 shrink-0", isActive && "text-sel-text")} />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span
@@ -176,7 +188,7 @@ function ScheduleRow({
             isActive ? "text-sel-text" : "text-text",
           )}
         >
-          {itemTitle(item)}
+          {item.kind === "scripture" ? <Reference name={item.reference} /> : itemTitle(item)}
         </span>
         <span
           className={cn(
@@ -213,26 +225,51 @@ function ScheduleRow({
             className="mr-2 size-1.5 shrink-0 animate-pulse rounded-full bg-hear"
           />
         )}
-        {isLive ? (
-          <Badge variant="live" data-slot="on-air-tag" className="forced-color-adjust-none">
-            On air
+        {roomOff ? (
+          // Its two words take most of a row in a side column, so there it is an amber dot.
+          // Amber can't be read on the light fill of a selected row, so both get a dark edge.
+          <RoomOffTag
+            brief
+            className={cn(
+              "@max-[270px]/piece:size-2.5 @max-[270px]/piece:bg-warning @max-[270px]/piece:p-0 @max-[270px]/piece:[&>span]:sr-only",
+              isActive &&
+                "bg-control @max-[270px]/piece:size-4 @max-[270px]/piece:border-3 @max-[270px]/piece:border-control",
+            )}
+          />
+        ) : isLive ? (
+          // In a narrow piece only the red dot stays, so the title keeps its room.
+          <Badge
+            variant="live"
+            data-slot="on-air-tag"
+            title="On air"
+            className="forced-color-adjust-none piece-narrow:size-2.5 piece-narrow:p-0"
+          >
+            <span className="piece-narrow:sr-only">On air</span>
           </Badge>
         ) : (
-          isNext && <Badge data-slot="next-tag">Next</Badge>
+          // Preview says it too, and in a narrow piece the title needs the room more.
+          isNext && (
+            <Badge data-slot="next-tag" className="piece-narrow:sr-only">
+              Next
+            </Badge>
+          )
         )}
-        {/* Takes no room until the pointer or focus is in the row. */}
+        {/* Takes no room until the pointer is in the row or Tab gets to it. Only
+            then does the space around it press it too. */}
         <Button
           variant="ghost"
           size="icon-xs"
           className={cn(
-            "w-0 shrink-0 overflow-hidden group-focus-within:ml-1 group-focus-within:w-6 group-hover:ml-1 group-hover:w-6",
+            "w-0 shrink-0 overflow-hidden group-hover:ml-1 group-hover:w-6 group-hover:overflow-visible focus-visible:ml-1 focus-visible:w-6 focus-visible:overflow-visible",
             REVEAL_IN_ROW,
-            isActive && "text-sel-text",
+            isActive && "text-sel-text hover:bg-sel-text/10 active:bg-sel-text/15",
           )}
           aria-label={`Remove ${itemLabel(item)}`}
+          tabIndex={tabStop ? undefined : -1}
           onClick={(e) => {
             e.stopPropagation()
-            useScheduleStore.getState().removeItem(item.id)
+            if (isRepeat(e)) return
+            removeRow(item.id, e.currentTarget.closest<HTMLElement>("[data-row]"))
           }}
         >
           <XIcon className="size-3" />
@@ -240,7 +277,7 @@ function ScheduleRow({
       </div>
     </div>
   )
-}
+})
 
 /**
  * The row's second line (Figma "Meta"): the kind, then one fact about it,
@@ -274,6 +311,7 @@ function itemMeta(
 
 export function SchedulePanel() {
   const items = useScheduleStore((s) => s.items)
+  const drop = useScheduleDrop()
   const canAddSummary = useCanAddSummary()
   const activeItemId = useScheduleStore((s) => s.activeItemId)
   const liveItemId = useScheduleStore((s) => s.liveItem?.id ?? null)
@@ -285,6 +323,7 @@ export function SchedulePanel() {
   const liveRowOnAir = useBroadcastStore((s) =>
     programShows(s, liveRow, liveSlideIndex, gapSlideId),
   )
+  const reachesRoom = useReachesRoom()
   const highlightedId = useScheduleStore((s) => s.highlightedId)
   // "Next" marks the row loaded in Preview. Clear preview empties the frame
   // and keeps the cue, so it counts only while Preview holds something.
@@ -292,48 +331,6 @@ export function SchedulePanel() {
   const previewHolds = useBroadcastStore(
     (s) => s.preview !== null || s.previewMedia !== null || s.previewSlide !== null,
   )
-  const [dragIndex, setDragIndex] = useState<number | null>(null)
-
-  const handleDrop = (toIndex: number) => {
-    if (dragIndex !== null && dragIndex !== toIndex) {
-      useScheduleStore.getState().reorderItems(dragIndex, toIndex)
-    }
-    setDragIndex(null)
-  }
-
-  // Accept a verse dragged in from the Book or Context results.
-  const handleExternalDrop = (e: React.DragEvent) => {
-    const raw = e.dataTransfer.getData("application/json")
-    if (!raw) return
-    e.preventDefault()
-    try {
-      const p = JSON.parse(raw)
-      if (p.kind === "scripture" && p.verse) {
-        useScheduleStore
-          .getState()
-          .addScripture(
-            [p.verse],
-            p.reference ?? `${p.verse.book_name} ${p.verse.chapter}:${p.verse.verse}`,
-            { source: "manual" },
-          )
-      } else if (p.kind === "media" && p.media) {
-        useScheduleStore.getState().addMedia(p.media)
-      } else if (p.kind === "song" && p.id != null) {
-        // The library list only has a summary, so fetch the full song. get_song
-        // needs a hymnal slug, and payloads without one default to "sda".
-        void invoke<Song | null>("get_song", { hymnal: p.hymnal ?? "sda", id: p.id })
-          .then((song) => {
-            if (song) useScheduleStore.getState().addSong(song)
-          })
-          .catch(() => {})
-      } else if (p.kind === "presentation" && p.presentationId) {
-        const pres = usePresentationStore.getState().items.find((i) => i.id === p.presentationId)
-        if (pres) useScheduleStore.getState().addPresentation(pres)
-      }
-    } catch {
-      /* ignore malformed payloads */
-    }
-  }
 
   return (
     <div data-slot="schedule-panel" className={cn(PIECE_SHELL, BAND_SLIM_COLUMN)}>
@@ -354,10 +351,7 @@ export function SchedulePanel() {
                 Add sermon summary
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem
-              disabled={items.length === 0}
-              onSelect={() => useScheduleStore.getState().clearSchedule()}
-            >
+            <DropdownMenuItem disabled={items.length === 0} onSelect={clearSchedule}>
               <Trash2Icon />
               Clear schedule
             </DropdownMenuItem>
@@ -368,12 +362,13 @@ export function SchedulePanel() {
       {/* A tiny band still has room under the header for a row or Add item. */}
       <div
         ref={followSchedule}
-        className="min-h-0 flex-1 overflow-y-auto piece-band:piece-tiny:block!"
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={handleExternalDrop}
+        // The margin and padding leave room for the ring around a focused row, and
+        // on the right for the scroll bar, which would cover the row's ×.
+        className="-m-1 -mr-3 min-h-0 flex-1 fade-edges overflow-y-auto p-1 pr-3 piece-band:piece-tiny:block!"
+        {...drop.handlers}
       >
-        <div className={cn("flex flex-col gap-0.5", items.length === 0 && "h-full")}>
-          {items.length === 0 && (
+        {items.length === 0 ? (
+          <div className="flex h-full flex-col">
             <EmptyState
               object="schedule"
               title="Nothing planned yet"
@@ -381,6 +376,7 @@ export function SchedulePanel() {
             >
               {/* Beside the header in a strip under 304px wide, only the plus fits. */}
               <Button
+                {...OPENS_FINDER}
                 onClick={() => search.openFinder()}
                 className="[@container_piece_(max-height:104px)_and_(max-width:304px)]:aspect-square [@container_piece_(max-height:104px)_and_(max-width:304px)]:px-0!"
               >
@@ -390,22 +386,38 @@ export function SchedulePanel() {
                 </span>
               </Button>
             </EmptyState>
-          )}
-          {items.map((item, idx) => (
-            <ScheduleRow
-              key={item.id}
-              item={item}
-              index={idx}
-              isActive={item.id === activeItemId}
-              isLive={liveRowOnAir && item === liveRow}
-              isNext={previewHolds && item.id === cuedId && !(liveRowOnAir && item === liveRow)}
-              isHighlighted={item.id === highlightedId}
-              onDragStart={setDragIndex}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={handleDrop}
-            />
-          ))}
-        </div>
+          </div>
+        ) : (
+          <RowList
+            ids={items.map((i) => i.id)}
+            picked={activeItemId}
+            menu={rowMenu}
+            className="flex flex-col gap-0.5"
+          >
+            {(stop) =>
+              items.map((item, idx) => (
+                <ScheduleRow
+                  key={item.id}
+                  item={item}
+                  index={idx}
+                  isActive={item.id === activeItemId}
+                  isLive={liveRowOnAir && item === liveRow}
+                  roomOff={!reachesRoom && liveRowOnAir && item === liveRow}
+                  isNext={previewHolds && item.id === cuedId && !(liveRowOnAir && item === liveRow)}
+                  isHighlighted={item.id === highlightedId}
+                  tabStop={item.id === stop}
+                  line={
+                    drop.gap === idx
+                      ? "above"
+                      : drop.gap === items.length && idx === items.length - 1
+                        ? "below"
+                        : null
+                  }
+                />
+              ))
+            }
+          </RowList>
+        )}
       </div>
     </div>
   )

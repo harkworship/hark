@@ -405,6 +405,8 @@ export interface ChartSeries {
   name: string
   values: (number | null)[]
   color: string
+  /** The slices or bars with a colour of their own, one entry per value. The rest take the usual colour. */
+  pointColors?: (string | null)[]
   /** Scatter x values. */
   x?: (number | null)[]
   labels?: boolean
@@ -518,6 +520,11 @@ export interface PptxSource {
   path: string
   /** On-disk paths of the rendered slide PNGs, in order. */
   slidePaths: string[]
+  /**
+   * PowerPoint's own id for each slide, in order. A slide keeps its id when it
+   * moves. Missing or empty when Hark couldn't read them.
+   */
+  slideIds?: number[]
   renderedAt: number
 }
 

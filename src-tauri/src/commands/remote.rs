@@ -1,9 +1,10 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex};
 
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Runtime, State};
 
 use crate::commands::picture;
+use crate::state::lock_or_recover;
 
 use hark_api::{
     CodeInfo, CommandError, CommandSink, HttpConfig, HttpHandle, Hub, Notice, Notify, OscConfig,
@@ -44,13 +45,13 @@ pub struct RemoteStart {
 
 /// Emits remote commands as Tauri events, tagged with the server run they
 /// came through.
-struct TauriSink {
-    app: AppHandle,
+struct TauriSink<R: Runtime> {
+    app: AppHandle<R>,
     transport: Transport,
     generation: u64,
 }
 
-impl CommandSink for TauriSink {
+impl<R: Runtime> CommandSink for TauriSink<R> {
     fn emit(&self, event: &str, payload: &str, source: Source) -> Result<(), CommandError> {
         let tagged = RemoteEvent {
             transport: self.transport,
@@ -93,12 +94,12 @@ impl Default for OscRuntime {
 /// Start the OSC listener on the given port, or on a free port the OS picks
 /// when that one is taken. Returns the port it listens on and the run's number.
 #[tauri::command]
-pub async fn start_osc(
-    app: AppHandle,
+pub async fn start_osc<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, Mutex<OscRuntime>>,
     port: Option<u16>,
 ) -> Result<RemoteStart, String> {
-    let mut runtime = state.lock().map_err(|e| e.to_string())?;
+    let mut runtime = lock_or_recover(&state);
 
     if runtime.handle.is_some() {
         return Err("OSC listener is already running".into());
@@ -114,8 +115,8 @@ pub async fn start_osc(
     let sink = Arc::new(TauriSink { app, transport: Transport::Osc, generation });
     let result = match start_osc_listener(config.clone(), sink.clone()) {
         Ok(result) => result,
-        Err(e) if config.port != 0 => {
-            log::warn!("{e}. Trying a free port instead.");
+        Err(_) if config.port != 0 => {
+            log::warn!("Trying a free port instead.");
             start_osc_listener(OscConfig { port: 0, ..config }, sink).map_err(|e| e.to_string())?
         }
         Err(e) => return Err(e.to_string()),
@@ -142,7 +143,7 @@ pub async fn stop_osc(state: State<'_, Mutex<OscRuntime>>) -> Result<(), String>
 
 async fn stop_osc_runtime(state: &Mutex<OscRuntime>) -> Result<(), String> {
     let mut handle = {
-        let mut runtime = state.lock().map_err(|e| e.to_string())?;
+        let mut runtime = lock_or_recover(state);
         let Some(handle) = runtime.handle.take() else {
             return Err("OSC listener is not running".into());
         };
@@ -153,25 +154,6 @@ async fn stop_osc_runtime(state: &Mutex<OscRuntime>) -> Result<(), String> {
         .await
         .map_err(|e| e.to_string())?;
     Ok(())
-}
-
-/// Get the current OSC listener status.
-#[tauri::command]
-pub async fn get_osc_status(
-    state: State<'_, Mutex<OscRuntime>>,
-) -> Result<OscStatus, String> {
-    let runtime = state.lock().map_err(|e| e.to_string())?;
-
-    Ok(OscStatus {
-        running: runtime.handle.as_ref().is_some_and(hark_api::OscHandle::is_active),
-        port: runtime.bound_port,
-    })
-}
-
-#[derive(serde::Serialize)]
-pub struct OscStatus {
-    pub running: bool,
-    pub port: Option<u16>,
 }
 
 // --- HTTP Runtime ---
@@ -256,12 +238,12 @@ impl Default for HttpRuntime {
 /// picks when that one is taken. Each start makes a new key, which the phone
 /// link carries. Returns the port it listens on and the run's number.
 #[tauri::command]
-pub async fn start_http(
-    app: AppHandle,
+pub async fn start_http<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, Mutex<HttpRuntime>>,
     port: Option<u16>,
 ) -> Result<RemoteStart, String> {
-    let (start, status) = state.lock().map_err(|e| e.to_string())?.reserve()?;
+    let (start, status) = lock_or_recover(&state).reserve()?;
 
     let config = HttpConfig {
         port: port.unwrap_or(8080),
@@ -283,8 +265,8 @@ pub async fn start_http(
     let sink = Arc::new(TauriSink { app, transport: Transport::Http, generation: start });
     let started = match start_http_server(config.clone(), sink.clone(), status.clone(), notify.clone()).await {
         Ok(result) => Ok(result),
-        Err(e) if config.port != 0 => {
-            log::warn!("{e}. Trying a free port instead.");
+        Err(_) if config.port != 0 => {
+            log::warn!("Trying a free port instead.");
             start_http_server(HttpConfig { port: 0, ..config }, sink, status, notify)
                 .await
                 .map_err(|e| e.to_string())
@@ -293,7 +275,7 @@ pub async fn start_http(
     };
 
     let bound_port = {
-        let mut runtime = state.lock().map_err(|e| e.to_string())?;
+        let mut runtime = lock_or_recover(&state);
         let wanted = runtime.finish(start);
         let mut result = started?;
         if !wanted {
@@ -326,7 +308,7 @@ pub async fn start_http(
 #[tauri::command]
 pub async fn stop_http(state: State<'_, Mutex<HttpRuntime>>) -> Result<(), String> {
     let relay = {
-        let mut runtime = state.lock().map_err(|e| e.to_string())?;
+        let mut runtime = lock_or_recover(&state);
         match runtime.handle.take() {
             Some(mut handle) => {
                 handle.stop();
@@ -354,7 +336,7 @@ pub async fn stop_http(state: State<'_, Mutex<HttpRuntime>>) -> Result<(), Strin
 /// says how it goes. Does nothing when it is already on.
 #[tauri::command]
 pub async fn start_relay(state: State<'_, Mutex<HttpRuntime>>) -> Result<(), String> {
-    let mut runtime = state.lock().map_err(|e| e.to_string())?;
+    let mut runtime = lock_or_recover(&state);
     let Some(hub) = runtime.hub() else {
         return Err("Turn on the phone remote first".into());
     };
@@ -369,7 +351,7 @@ pub async fn start_relay(state: State<'_, Mutex<HttpRuntime>>) -> Result<(), Str
 /// when it is already off.
 #[tauri::command]
 pub async fn stop_relay(state: State<'_, Mutex<HttpRuntime>>) -> Result<(), String> {
-    let relay = state.lock().map_err(|e| e.to_string())?.relay.take();
+    let relay = lock_or_recover(&state).relay.take();
     // Waits for the link to say bye and end, then writes Off for its own run.
     if let Some(mut relay) = relay {
         relay.stop().await;
@@ -385,7 +367,7 @@ pub async fn new_remote_code(
     role: Role,
 ) -> Result<CodeInfo, String> {
     let (hub, ask) = {
-        let runtime = state.lock().map_err(|e| e.to_string())?;
+        let runtime = lock_or_recover(&state);
         let hub = runtime.hub().ok_or("Turn on the phone remote first")?;
         let ask = runtime.relay.as_ref().filter(|r| r.is_active()).map(RelayHandle::code_ask);
         (hub, ask)
@@ -405,26 +387,11 @@ pub async fn new_remote_code(
 /// Phones have to pair again.
 #[tauri::command]
 pub async fn remote_disconnect_all(state: State<'_, Mutex<HttpRuntime>>) -> Result<(), String> {
-    let hub = state
-        .lock()
-        .map_err(|e| e.to_string())?
+    let hub = lock_or_recover(&state)
         .hub()
         .ok_or("Turn on the phone remote first")?;
     hub.disconnect_all();
     Ok(())
-}
-
-/// Get the current HTTP API server status.
-#[tauri::command]
-pub async fn get_http_status(
-    state: State<'_, Mutex<HttpRuntime>>,
-) -> Result<HttpStatus, String> {
-    let runtime = state.lock().map_err(|e| e.to_string())?;
-
-    Ok(HttpStatus {
-        running: runtime.handle.as_ref().is_some_and(hark_api::HttpHandle::is_active),
-        port: runtime.bound_port,
-    })
 }
 
 /// Replace the status snapshot with the one the frontend sends. Every field is
@@ -435,15 +402,9 @@ pub async fn update_remote_status(
     state: State<'_, Mutex<HttpRuntime>>,
     status: StatusSnapshot,
 ) -> Result<(), String> {
-    let shared = state.lock().map_err(|e| e.to_string())?.shared_status();
+    let shared = lock_or_recover(&state).shared_status();
     push_status(&shared, status);
     Ok(())
-}
-
-#[derive(serde::Serialize)]
-pub struct HttpStatus {
-    pub running: bool,
-    pub port: Option<u16>,
 }
 
 /// How one role's phones reach Hark: the links carry that role's key, so
@@ -482,10 +443,11 @@ pub struct RemoteAddress {
 /// Find the local network address and, while the HTTP server runs, build each
 /// role's phone link with its port and key, and its QR code. Control pads need
 /// only the address, so it comes back with the phone server off too.
-#[tauri::command]
-pub fn get_remote_address(state: State<'_, Mutex<HttpRuntime>>) -> Result<RemoteAddress, String> {
+#[tauri::command(async)]
+#[expect(clippy::needless_pass_by_value, reason = "Tauri command extractors require pass-by-value")]
+pub fn get_remote_address(state: State<'_, Mutex<HttpRuntime>>) -> RemoteAddress {
     let (port, hub) = {
-        let runtime = state.lock().map_err(|e| e.to_string())?;
+        let runtime = lock_or_recover(&state);
         (runtime.bound_port, runtime.hub())
     };
     let ip = local_ip();
@@ -494,14 +456,14 @@ pub fn get_remote_address(state: State<'_, Mutex<HttpRuntime>>) -> Result<Remote
     let preacher = hub.is_some().then(|| link(Role::Preacher));
     let base = relay_base();
     let relay_host = base.split_once("://").map_or(base.as_str(), |(_, host)| host).to_string();
-    Ok(RemoteAddress {
+    RemoteAddress {
         ip,
         phone_url: operator.phone_url,
         relay_url: operator.relay_url,
         relay_host,
         qr_svg: operator.qr_svg,
         preacher,
-    })
+    }
 }
 
 /// `role`'s links, built from its key now, since Disconnect all changes it.
@@ -568,7 +530,7 @@ fn interface_addrs() -> Vec<InterfaceAddr> {
     // SAFETY: getifaddrs fills `head` with a list that only freeifaddrs
     // releases, and every entry is read before that.
     unsafe {
-        if libc::getifaddrs(&mut head) != 0 {
+        if libc::getifaddrs(&raw mut head) != 0 {
             return list;
         }
         let mut entry = head;
@@ -655,7 +617,7 @@ mod osc_stop_tests {
     use hark_api::{start_osc_listener, CommandError, CommandSink, OscConfig, Source};
     use std::sync::{Arc, Mutex};
 
-    struct Quiet;
+    pub(super) struct Quiet;
     impl CommandSink for Quiet {
         fn emit(&self, _: &str, _: &str, _: Source) -> Result<(), CommandError> {
             Ok(())
@@ -767,10 +729,14 @@ mod start_tests {
 
 #[cfg(test)]
 mod address_tests {
+    use super::osc_stop_tests::Quiet;
     use super::{
-        by_adapter, first_private_ipv4, new_key, phone_url, pick_ip, qr_svg, InterfaceAddr, Role,
+        by_adapter, first_private_ipv4, get_remote_address, new_key, new_shared_status, phone_url,
+        pick_ip, qr_svg, start_http_server, HttpConfig, HttpRuntime, InterfaceAddr, Role,
     };
     use std::net::{IpAddr, Ipv4Addr};
+    use std::sync::{Arc, Mutex};
+    use tauri::Manager;
 
     fn addr(up: bool, loopback: bool, ip: &str) -> InterfaceAddr {
         InterfaceAddr {
@@ -885,6 +851,27 @@ mod address_tests {
         );
     }
 
+    /// The preacher's link must never carry the operator's key.
+    #[test]
+    fn each_role_gets_a_link_with_its_own_key() {
+        let config = HttpConfig { port: 0, host: "127.0.0.1".into(), key: new_key(), search: None };
+        let start = start_http_server(config, Arc::new(Quiet), new_shared_status(), Arc::new(|_| {}));
+        let started = tauri::async_runtime::block_on(start).unwrap();
+        let (hub, port) = (started.handle.hub(), started.bound_port);
+        let mut runtime = HttpRuntime::new();
+        runtime.handle = Some(started.handle);
+        runtime.bound_port = Some(port);
+        let app = crate::test_app::hark();
+        app.manage(Mutex::new(runtime));
+
+        let got = get_remote_address(app.state());
+
+        // A computer on no network has no address, so no link.
+        let link = |role| got.ip.as_deref().map(|ip| phone_url(ip, port, &hub.key_for(role), role));
+        assert_eq!(got.phone_url, link(Role::Operator));
+        assert_eq!(got.preacher.unwrap().phone_url, link(Role::Preacher));
+    }
+
     #[test]
     fn each_key_is_new_and_long_enough() {
         let (a, b) = (new_key(), new_key());
@@ -906,3 +893,6 @@ mod address_tests {
         assert!(svg.contains("#000000"));
     }
 }
+
+#[cfg(test)]
+mod tests;

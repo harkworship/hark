@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { ImageElement } from "@/types/presentation"
-import { flipPatch, imageCropStyle } from "./element-look"
+import { flipPatch, imageCropStyle, imageFilter, textEffectStyle } from "./element-look"
 
 type Look = Pick<ImageElement, "crop" | "fit" | "flipX" | "flipY">
 
@@ -28,5 +28,48 @@ describe("flipPatch", () => {
 
   it("leaves an uncropped photo's crop alone", () => {
     expect(flipPatch({ crop: null }, "x")).toEqual({ flipX: true })
+  })
+})
+
+describe("imageCropStyle", () => {
+  it.each([
+    ["cover", "cover"],
+    ["contain", "contain"],
+    ["stretch", "fill"],
+  ] as const)("fills the box with an uncropped photo set to %s", (fit, objectFit) => {
+    const box = { width: "100%", height: "100%", objectFit }
+    expect(imageCropStyle({ fit })).toMatchObject(box)
+    expect(imageCropStyle({ fit, crop: { x: 0, y: 0, w: 1, h: 1 }, flipX: true })).toMatchObject({
+      ...box,
+      transform: "scale(-1, 1)",
+    })
+  })
+})
+
+describe("imageFilter", () => {
+  it.each([
+    ["brightness", 40, "brightness(1.4)"],
+    ["brightness", -40, "brightness(0.6)"],
+    ["contrast", 40, "contrast(1.4)"],
+    ["contrast", -40, "contrast(0.6)"],
+  ] as const)("turns a photo's %s the way its slider goes, at %d", (name, at, css) => {
+    const adjust = { brightness: 0, contrast: 0, blur: 0, vignette: 0, [name]: at }
+    expect(imageFilter({ adjust })).toBe(css)
+  })
+})
+
+describe("textEffectStyle", () => {
+  it("drops a lifted word's shadow lower and softer the higher it is lifted", () => {
+    const shadow = (intensity: number) =>
+      String(textEffectStyle({ type: "lift", intensity }, "#ffffff", 72).textShadow)
+        .split(" ")
+        .slice(1, 3)
+        .map(parseFloat)
+    const [low, half, high] = [0, 50, 100].map(shadow)
+    expect(low).toEqual([6, 16])
+    expect(half[0]).toBeGreaterThan(low[0])
+    expect(half[1]).toBeGreaterThan(low[1])
+    expect(high[0]).toBeGreaterThan(half[0])
+    expect(high[1]).toBeGreaterThan(half[1])
   })
 })

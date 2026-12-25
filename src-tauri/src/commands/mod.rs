@@ -23,5 +23,6 @@ pub mod saved_data;
 pub mod song_detection;
 pub mod songs;
 pub mod stt;
+pub mod upload;
 pub mod whisper_model;
 pub mod window_mode;

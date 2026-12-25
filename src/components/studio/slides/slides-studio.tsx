@@ -3,38 +3,32 @@
  * bar, the library rail and drawer, the stage with its floating toolbar and
  * page strip, and a side panel for deep settings.
  */
-import { useCallback, useState } from "react"
+import { useCallback, useLayoutEffect, useRef, useState } from "react"
 import { Dialog as DialogPrimitive } from "radix-ui"
 import {
   ImageIcon,
   LayersIcon,
   LayoutTemplateIcon,
-  ScanIcon,
   ShapesIcon,
   TypeIcon,
   UploadIcon,
 } from "lucide-react"
-import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { DialogNotices, FLOATING_NOTICES } from "@/components/shell/notices"
-import { flushPresentations, usePresentationStore } from "@/stores/presentation-store"
+import { usePresentationStore } from "@/stores/presentation-store"
 import { useLiveOnAir, useScheduleStore } from "@/stores/schedule-store"
-import { saveBeforeLeaving } from "@/lib/save-on-close"
-import { Tip, HintRow, StudioRail, StudioTopBar, type RailTab } from "../shell"
-import { KEY } from "../keys"
-import { SlidesCanvas } from "./canvas"
-import { ContextToolbar } from "./toolbars"
+import { giveKeysBack } from "../focus"
+import { StudioRail, StudioTopBar, type RailTab } from "../shell"
+import { saveAndClose, startStudio } from "./session"
+import { Stage } from "./stage"
 import { StudioSidePanel } from "./panels"
 import { StudioLibrary } from "./library"
-import { keepTemplate, leaveTemplate } from "./template-preview"
-import { PageStrip } from "./page-strip"
-import { SummaryBar } from "../pres-theme/summary-bar"
-import { act, redo, refocusIfLost, undo } from "./actions"
+import { leaveTemplate } from "./template-preview"
+import { act, focusWork, redo, refocusIfLost, undo } from "./actions"
 import { endEditOnFocus, studioKey } from "./studio-keys"
 import { SlideGrid } from "./grid"
 import { DeckPreview } from "./preview"
-import { useFirstSelectedType, useThemeMode } from "./hooks"
-import { studioUi, useStudioUi, type LibraryTab, type SidePanel } from "./studio-ui"
+import { studioUi, useStudioUi, type LibraryTab } from "./studio-ui"
 
 const ps = () => usePresentationStore.getState()
 
@@ -46,91 +40,6 @@ const TABS: RailTab<LibraryTab>[] = [
   { id: "background", label: "Background", icon: ImageIcon },
   { id: "layers", label: "Layers", icon: LayersIcon },
 ]
-
-/** How long the deck must sit still before it saves. */
-const SAVE_AFTER_MS = 600
-
-/**
- * Save the deck a moment after each change. The bar says Saved only once the
- * write is on disk. A template on trial is not in the deck, so it never
- * saves; any change to the deck or a move to another slide ends the trial,
- * and ends an open crop too.
- * Runs while the studio is open and starts a pending save on close.
- */
-function startStudio(): () => void {
-  studioUi.reset()
-  let timer: ReturnType<typeof setTimeout> | null = null
-  // Bumped on every change, so a write that finishes late can't claim a newer change.
-  let edits = 0
-  const save = () => {
-    if (timer) clearTimeout(timer)
-    timer = null
-    const mine = edits
-    ps().saveEditor()
-    void flushPresentations().then((ok) => {
-      if (mine === edits) studioUi.set({ saveState: ok ? "saved" : "failed" })
-    })
-  }
-  const unsubDeck = usePresentationStore.subscribe((s, prev) => {
-    // Undo can take slides away, so the slide selection keeps only those still here.
-    if (s.draft?.slides !== prev.draft?.slides) {
-      const sel = studioUi.get().slideSel
-      const kept = sel.filter((id) => s.draft?.slides.some((x) => x.id === id))
-      if (kept.length !== sel.length) studioUi.set({ slideSel: kept })
-    }
-    const trial = studioUi.get().templatePreview
-    if (trial && (s.draft !== prev.draft || s.activeSlideId !== trial.slideId || s.masterMode))
-      leaveTemplate()
-    // A crop holds the photo's place from when it opened. Undo, redo or a move
-    // to another slide would apply it to a photo that has moved or gone, so
-    // they end it.
-    if (
-      studioUi.get().crop &&
-      (s.draft !== prev.draft ||
-        s.activeSlideId !== prev.activeSlideId ||
-        s.masterMode !== prev.masterMode)
-    )
-      studioUi.set({ crop: null })
-    if (s.draft && prev.draft && s.draft !== prev.draft) {
-      edits++
-      studioUi.set({ saveState: "saving" })
-      if (timer) clearTimeout(timer)
-      timer = setTimeout(save, SAVE_AFTER_MS)
-    }
-  })
-  // A new deck goes into the library when the studio closes, even untouched,
-  // so it saves now and the bar says Saving until it is on disk.
-  const { draft, items } = ps()
-  if (draft && !items.some((p) => p.id === draft.id)) {
-    studioUi.set({ saveState: "saving" })
-    save()
-  }
-  return () => {
-    unsubDeck()
-    if (timer) save()
-  }
-}
-
-/** True while Done waits on the disk or on the question, so a second press waits too. */
-let leaving = false
-
-/**
- * Save the latest deck and wait for the disk before the studio closes. If the
- * write fails, ask before closing; Keep editing leaves the studio open with
- * the changes.
- */
-async function saveAndClose() {
-  if (leaving || !ps().isEditorOpen) return
-  leaving = true
-  try {
-    studioUi.set({ saveState: "saving" })
-    const saved = await saveBeforeLeaving("studio")
-    if (saved) ps().closeEditor()
-    else studioUi.set({ saveState: "failed" })
-  } finally {
-    leaving = false
-  }
-}
 
 /**
  * Esc backs out one step at a time: a template on trial, then a crop, then
@@ -149,179 +58,6 @@ function backOut(): boolean {
 }
 
 const onStudioKey = studioKey(backOut)
-
-type Hint = [string, string]
-
-const PANEL_HINTS: Partial<Record<SidePanel, Hint[]>> = {
-  animate: [
-    ["Click", "Choose a preset"],
-    ["Esc", "Close"],
-  ],
-  transition: [
-    ["Click", "Choose a transition"],
-    ["Esc", "Close"],
-  ],
-  filters: [
-    ["Click", "Apply this look"],
-    ["Esc", "Close"],
-  ],
-  position: [
-    ["Shift", "Free resize"],
-    ["Alt", "From centre"],
-    ["Arrow keys", "Nudge 1 px"],
-  ],
-}
-
-/** The hint row under the slide: what the keys and mouse do right now. */
-function useHints(): Hint[] {
-  const crop = useStudioUi((s) => !!s.crop)
-  const preview = useStudioUi((s) => !!s.templatePreview)
-  const editing = useStudioUi((s) => !!s.editingTextId)
-  const menuOpen = useStudioUi((s) => s.menuOpen)
-  const panel = useStudioUi((s) => s.panel)
-  const picked = usePresentationStore((s) => s.selectedIds.length)
-  const firstType = useFirstSelectedType()
-  const slideNo = usePresentationStore(
-    (s) => (s.draft?.slides.findIndex((x) => x.id === s.activeSlideId) ?? -1) + 1,
-  )
-  if (menuOpen) return [["Esc", "Close"]]
-  if (crop)
-    return [
-      ["Enter", "Apply crop"],
-      ["Esc", "Cancel crop"],
-      ["Drag", "Resize from corners"],
-    ]
-  if (preview)
-    return [
-      ["Click", `Use on slide ${slideNo}`],
-      ["Shift-click", "Add as new slide"],
-      ["Esc", "Go back"],
-    ]
-  if (editing)
-    return [
-      ["Ctrl B", "Bold"],
-      ["Ctrl I", "Italic"],
-      ["Esc", "Stop typing"],
-    ]
-  if (panel && PANEL_HINTS[panel]) return PANEL_HINTS[panel]
-  if (picked > 1)
-    return [
-      ["Shift-click", "Add to selection"],
-      [KEY.group, "Group"],
-      ["Esc", "Clear selection"],
-    ]
-  if (picked === 1)
-    return [
-      firstType === "text"
-        ? ["Double-click", "Edit text"]
-        : firstType === "image"
-          ? ["Double-click", "Crop photo"]
-          : [KEY.duplicate, "Duplicate"],
-      ["Arrow keys", "Nudge 1 px"],
-      ["Right-click", "More options"],
-    ]
-  return [
-    ["Shift-click", "Add to selection"],
-    ["Drag", "Select several"],
-    ["Right-click", "More options"],
-  ]
-}
-
-/** Its own component so a change of hint doesn't re-render the stage. */
-export function StageHints() {
-  return <HintRow hints={useHints()} />
-}
-
-/** The bar that replaces the toolbar while a template is on trial. */
-function TemplateBar() {
-  const preview = useStudioUi((s) => s.templatePreview)
-  const slideNo = usePresentationStore(
-    (s) => (s.draft?.slides.findIndex((x) => x.id === preview?.slideId) ?? -1) + 1,
-  )
-  if (!preview) return null
-  return (
-    <div
-      role="toolbar"
-      aria-label="Template preview"
-      className="pointer-events-auto flex h-14 items-center gap-2 rounded-full bg-control py-1.5 pr-1.5 pl-5 shadow-lifted"
-    >
-      <span className="text-[14px] text-text">
-        Previewing · <span className="font-semibold">{preview.name}</span>
-      </span>
-      <Button
-        className="ml-3"
-        onClick={() => {
-          keepTemplate()
-          refocusIfLost()
-        }}
-      >
-        Use on slide {slideNo}
-      </Button>
-      <Button
-        variant="ghost"
-        onClick={() => {
-          leaveTemplate()
-          refocusIfLost()
-        }}
-      >
-        Go back
-      </Button>
-    </div>
-  )
-}
-
-/** The slide, its toolbar and hints. The theme Studio has no page strip: its slide is the master. */
-export function Stage() {
-  const themeMode = useThemeMode()
-  const edgeGuide = useStudioUi((s) => s.edgeGuide)
-  const masterMode = usePresentationStore((s) => s.masterMode)
-  const count = usePresentationStore((s) => s.draft?.slides.length ?? 0)
-  const index = usePresentationStore(
-    (s) => s.draft?.slides.findIndex((x) => x.id === s.activeSlideId) ?? -1,
-  )
-  const previewing = useStudioUi((s) => !!s.templatePreview)
-  const summaryTheme = usePresentationStore((s) => s.themeDraftKind === "summary" && themeMode)
-  return (
-    <main
-      aria-label={themeMode ? "Theme master" : "Slide"}
-      className="@container/stage flex min-w-0 flex-1 flex-col overflow-hidden rounded-card bg-surface"
-    >
-      {/* The label column never shrinks below its text, so the toolbar gives way
-          instead. On a narrow stage the label takes its short form. */}
-      <div className="grid h-[72px] shrink-0 grid-cols-[minmax(max-content,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-4">
-        <span data-stage-label className="pl-2 text-compact whitespace-nowrap text-text-2">
-          <span className="@max-[800px]/stage:sr-only">
-            {masterMode ? "Master · behind every slide" : `Slide ${index + 1} of ${count}`}
-          </span>
-          <span aria-hidden className="hidden @max-[800px]/stage:inline">
-            {masterMode ? "Master" : `${index + 1} / ${count}`}
-          </span>
-        </span>
-        {previewing ? <TemplateBar /> : <ContextToolbar />}
-      </div>
-      <SlidesCanvas />
-      <div className="flex h-9 shrink-0 items-center px-6">
-        <div className="min-w-0 flex-1 overflow-hidden">
-          <StageHints />
-        </div>
-        <Tip label="Screen edge guide · Snap to the 5% margin">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="size-9 aria-pressed:bg-chalk aria-pressed:text-ink"
-            aria-label="Screen edge guide"
-            aria-pressed={edgeGuide}
-            onClick={() => studioUi.set({ edgeGuide: !edgeGuide })}
-          >
-            <ScanIcon />
-          </Button>
-        </Tip>
-      </div>
-      {!themeMode && <PageStrip />}
-      {summaryTheme && <SummaryBar />}
-    </main>
-  )
-}
 
 function statusLine(slides: { hidden?: boolean }[], masterMode: boolean): string {
   const n = slides.length
@@ -361,6 +97,13 @@ export function SlidesStudio() {
   const previewing = useStudioUi((s) => !!s.templatePreview)
   const [playing, setPlaying] = useState(false)
 
+  // The canvas takes focus before the dialog looks at who had it, so the dialog
+  // can't give it back when it closes.
+  const openedFrom = useRef<Element | null>(null)
+  useLayoutEffect(() => {
+    if (isOpen) openedFrom.current = document.activeElement
+  }, [isOpen])
+
   const contentRef = useCallback((node: HTMLDivElement | null) => {
     if (!node) return
     return startStudio()
@@ -389,6 +132,10 @@ export function SlidesStudio() {
           className="fixed inset-0 z-50 flex flex-col bg-canvas text-text outline-none"
           // The canvas takes focus once it is measured. See attachPage in canvas.tsx.
           onOpenAutoFocus={(e) => e.preventDefault()}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault()
+            giveKeysBack(openedFrom.current)
+          }}
           onFocusCapture={endEditOnFocus}
           onEscapeKeyDown={(e) => e.preventDefault()}
           onKeyDown={onStudioKey}
@@ -419,6 +166,7 @@ export function SlidesStudio() {
               value={tab}
               open={drawerOpen && !panel}
               onSelect={(t) => studioUi.openTab(t)}
+              keysBack={focusWork}
             />
             {drawerOpen && !panel && <StudioLibrary />}
             {view === "grid" ? (

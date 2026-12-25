@@ -30,9 +30,3 @@ export interface Verse {
   verse: number
   text: string
 }
-
-export interface CrossReference {
-  from_ref: string
-  to_ref: string
-  votes: number
-}

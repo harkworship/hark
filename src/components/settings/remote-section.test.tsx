@@ -14,6 +14,7 @@ import { chooseRemoteRole, startRemote } from "@/engine/remote"
 import { NOT_RUNNING } from "@/engine/not-running"
 import { NO_CODES, NO_HOLD, SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
 import { useSettingsStore } from "@/stores/settings-store"
+import { pass } from "@/test/clock"
 import { RemoteSection } from "./remote-section"
 
 declare global {
@@ -30,7 +31,7 @@ beforeAll(() => {
 })
 
 beforeEach(() => {
-  useSettingsStore.setState({ remoteControl: false, oscControl: false })
+  useSettingsStore.setState({ remoteControl: false, oscControl: false, remoteRelay: false })
   useRemoteStore.setState({
     servers: SERVERS_OFF,
     role: "preacher",
@@ -324,6 +325,53 @@ it("says the copy failed when the clipboard refuses, and clears its timer on unm
   root = createRoot(document.body.appendChild(document.createElement("div")))
 })
 
+it("says Copied for the whole time after a second copy, not until the first one's time is up", async () => {
+  backend()
+  const writeText = vi.fn(() => Promise.resolve())
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true })
+  stopRemote = startRemote()
+  act(() => root.render(<RemoteSection />))
+  act(() => useSettingsStore.getState().setRemoteControl(true))
+  await settle()
+  act(() =>
+    useRemoteStore.setState({
+      codes: { preacher: { code: "482917", expiresAt: Date.now() + 120_000 }, operator: null },
+    }),
+  )
+  const copy = document.querySelector<HTMLElement>('button[title="Copy code"]')!
+  vi.useFakeTimers()
+  try {
+    await act(async () => copy.click())
+    expect(copy.title).toBe("Copied")
+    await pass(1000)
+    await act(async () => copy.click())
+    await pass(1000)
+    expect(copy.title).toBe("Copied")
+    await pass(1000)
+    expect(copy.title).toBe("Copy code")
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it("turns the relay on only while the phone remote runs", async () => {
+  backend()
+  stopRemote = startRemote()
+  act(() => root.render(<RemoteSection />))
+  const relay = () => document.getElementById("remote-relay")!
+  const on = () => useSettingsStore.getState().remoteRelay
+  expect(relay().getAttribute("aria-disabled")).toBe("true")
+  clickAndPress(relay(), () => expect(on()).toBe(false))
+
+  act(() => useSettingsStore.getState().setRemoteControl(true))
+  await settle()
+  act(() => relay().click())
+  expect(on()).toBe(true)
+  expect(relay().getAttribute("aria-checked")).toBe("true")
+  act(() => relay().click())
+  expect(on()).toBe(false)
+})
+
 it("says why there is no code when Hark stopped it or couldn't make one", async () => {
   invoke.mockImplementation((cmd: string) => {
     if (cmd === "start_http") return Promise.resolve({ port: 8080, generation: 1 })
@@ -425,6 +473,7 @@ async function withRoles() {
 it("shows the Preacher code first, and each role's own code, QR and words when chosen", async () => {
   await withRoles()
   const alt = () => document.querySelector("img")!.getAttribute("alt")
+  const picture = () => decodeURIComponent(document.querySelector("img")!.src)
   expect(tab("Preacher").getAttribute("aria-selected")).toBe("true")
   expect(document.body.textContent).toContain("111 222")
   expect(document.body.textContent).not.toContain("333 444")
@@ -432,6 +481,8 @@ it("shows the Preacher code first, and each role's own code, QR and words when c
   expect(document.body.textContent).toContain("Scan it, or type this Preacher code")
   expect(alt()).toContain("Preacher phones")
   expect(alt()).toContain("key=pr&role=preacher")
+  // The code a phone scans, which must never be the one that gives full control.
+  expect(picture()).toContain("id='pr'")
 
   act(() => chooseRemoteRole("operator"))
   expect(tab("Operator").getAttribute("aria-selected")).toBe("true")
@@ -441,6 +492,7 @@ it("shows the Preacher code first, and each role's own code, QR and words when c
   expect(document.body.textContent).toContain("Give this code only to whoever runs the screens.")
   expect(document.body.textContent).toContain("Scan it, or type this Operator code")
   expect(alt()).toContain("key=op&role=operator")
+  expect(picture()).toContain("id='op'")
 })
 
 it("picks the role from the control, and New code asks for that role only", async () => {

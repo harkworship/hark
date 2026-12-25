@@ -51,7 +51,7 @@ Edit mode is visibly different from normal operation:
 - A dashed Glacier outline surrounds the work area.
 - The top island shows "Editing" followed by the desk name, with Undo alongside it.
 - Add piece and Done appear in the top bar.
-- A hint reads "Drag to move · pull an edge to resize · Esc cancels".
+- A hint reads "Drag to move · pull an edge to resize · Esc cancels a drag or leaves".
 
 Drag a piece to move it. Pull an edge or corner to resize it. Use Undo to reverse a layout change, Done to save the layout, or Escape to cancel the edit.
 
@@ -61,7 +61,7 @@ Blank screen remains available during layout editing so the operator can blank t
 
 ## Responsive behavior and visual rules
 
-Pieces use a minimum text size of 13px. When a piece becomes narrow, it switches to a compact layout and drops secondary information before reducing the amount of primary content.
+The words an operator reads in a piece are at least 13px. Small labels beside them, such as times, counts and badges, are 11px. When a piece becomes narrow, it switches to a compact layout and drops secondary information before reducing the amount of primary content.
 
 Desks follow the Mono design system:
 

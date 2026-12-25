@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react"
 import { notify } from "@/engine/notify"
-import { draft } from "@/lib/ai-deck/draft"
-import { pickNotes } from "@/lib/ai-deck/drop"
+import { draft } from "@/engine/ai-deck/draft"
+import { pickNotes } from "@/engine/ai-deck/drop"
 import { PhotoPicker } from "./attach"
 
 /** The photo and notes buttons share this: what they do, and the picker they open. */

@@ -35,7 +35,7 @@ export function parseMarked(source: string): Marked {
   let m: RegExpExecArray | null
   while ((m = re.exec(source))) {
     text += source.slice(at, m.index)
-    keys.push([text.length, text.length + m[1].length])
+    keys.push([text.length, text.length + m[1]!.length])
     text += m[1]
     at = m.index + m[0].length
   }

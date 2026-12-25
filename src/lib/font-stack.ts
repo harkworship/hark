@@ -47,9 +47,9 @@ export function fontStack(family: string): string {
   const parts = family.split(",")
   // A PowerPoint import names its generic when the file declares one: keep
   // it, and still add the fonts with the same letter widths.
-  const declared = parts.length === 2 && GENERICS.has(parts[1].trim()) ? parts[1].trim() : null
+  const declared = parts.length === 2 && GENERICS.has(parts[1]!.trim()) ? parts[1]!.trim() : null
   if (parts.length > 1 && !declared) return family
-  const first = unquote(parts[0])
+  const first = unquote(parts[0]!)
   if (!first) return family
   const name = `"${first.replace(/["\\]/g, "")}"`
   return [name, ...substitutesFor(first).map(quote), declared ?? genericFamily(first)].join(", ")

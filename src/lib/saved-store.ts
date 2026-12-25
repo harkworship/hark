@@ -14,23 +14,51 @@ export async function openStore(name: string): Promise<Store> {
 }
 
 /**
+ * The items of a saved list that pass `check`, and how many didn't. One bad
+ * item doesn't cost the operator the rest of the list. The list is written
+ * without it from then on, so a copy of the file is kept first. Rejects when
+ * that copy can't be made or `items` is not a list, and startup then leaves
+ * the file alone.
+ */
+export async function soundItems<T>(
+  name: string,
+  what: string,
+  items: unknown,
+  check: (x: unknown) => boolean,
+): Promise<{ sound: T[]; leftOut: number }> {
+  if (!Array.isArray(items)) throw new Error(`The saved ${what} are not a list`)
+  const sound = items.filter((x: unknown): x is T => check(x))
+  const leftOut = items.length - sound.length
+  if (leftOut > 0) await invoke("keep_saved_copy", { name })
+  return { sound, leftOut }
+}
+
+/** The files whose last save failed. Their messages go once a save works. */
+const unsaved = new Set<string>()
+
+/**
  * Run a save of the saved data file `name` and tell the operator if it fails,
  * for example on a full disk. Each file has one message, so repeated failures
- * replace it instead of stacking. `what` names the data as the operator
- * knows it. The next change tries the save again.
+ * replace it instead of stacking, and a save that works takes it away. `what`
+ * names the data as the operator knows it. The next change tries the save again.
  */
 export async function saveOrReport(
   name: string,
   what: string,
   save: () => Promise<unknown>,
 ): Promise<void> {
+  const id = `save-failed:${name}`
   try {
     await save()
+    if (unsaved.delete(name)) notify.clear(id)
   } catch (e) {
+    unsaved.add(name)
     console.error(`[saved-data] ${name} was not saved`, e)
-    notify.error(`Could not save the ${what}`, {
-      id: `save-failed:${name}`,
-      detail: `${String(e)}. Recent changes are not on disk and are lost if Hark closes before a save works. Hark tries again on the next change.`,
+    // Some reasons are whole sentences and some are not.
+    const reason = String(e).replace(/\.$/, "")
+    notify.error(`Couldn't save the ${what}`, {
+      id,
+      detail: `${reason}. Recent changes are not on disk and are lost if Hark closes before a save works. Hark tries again on the next change.`,
     })
   }
 }

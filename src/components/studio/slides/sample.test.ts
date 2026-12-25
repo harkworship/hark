@@ -352,6 +352,25 @@ describe("reading the Slides page", () => {
     read.mockRestore()
   })
 
+  it("reads a video's own frame, and looks past the box where the video isn't", () => {
+    show([{ id: "v1", type: "video", rotation: 0, src: "a.mp4", fit: "cover" } as SlideElement])
+    const wrap = document.createElement("div")
+    wrap.dataset.eid = "v1"
+    const video = document.createElement("video")
+    wrap.appendChild(video)
+    page.appendChild(wrap)
+    const read = vi.spyOn(dropper, "videoHexAt").mockReturnValue("#a1b2c3")
+    elementsFromPoint = () => [video, wrap, page]
+    expect(sampleSlide(5, 5)).toBe("#a1b2c3")
+    elementsFromPoint = () => [wrap, page]
+    expect(sampleSlide(5, 5)).toBe("#123456")
+    // One still loading can't be read, and the colour behind it would be wrong.
+    read.mockReturnValue(false)
+    elementsFromPoint = () => [video, wrap, page]
+    expect(sampleSlide(5, 5)).toBe(false)
+    read.mockRestore()
+  })
+
   it("looks past a text box where it has no words", () => {
     show([{ id: "t1", type: "text", rotation: 0, opacity: 1 } as SlideElement])
     const { wrap, run } = textBox("data-eid", "t1", "rgb(255, 255, 255)")

@@ -108,7 +108,7 @@ export function hydrateSermonSummary(): Promise<void> {
     const restored: EarlierSummary[] = []
     if (saved !== undefined && saved !== null) {
       if (!isObject(saved)) throw new Error("The saved sermon summary draft is not a record")
-      const list = [...(Array.isArray(saved.earlier) ? saved.earlier : [])]
+      const list: unknown[] = Array.isArray(saved.earlier) ? saved.earlier : []
       if (saved.earlier !== undefined && !Array.isArray(saved.earlier))
         throw new Error("The earlier summaries in the saved draft are not a list")
       for (const [i, item] of list.entries()) {

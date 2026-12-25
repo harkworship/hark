@@ -1,7 +1,7 @@
 import { AlertCircleIcon, CheckIcon, InfoIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Loader } from "@/components/ui/loader"
-import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
+import { focusHoldsKeys, keepFocus } from "@/engine/key-focus"
 import { island, useIsland, type Notice } from "@/engine/island"
 import { cn } from "@/lib/utils"
 
@@ -19,16 +19,19 @@ const ERRORS_SHOWN = 3
 /**
  * Errors, then the latest short or busy notice, in full. The island shows
  * them under its status row, and every dialog shows them in its own slot.
- * `inDialog` is the copy in a dialog's slot.
+ * `inDialog` is the copy in a dialog's slot. That slot is short, so there the
+ * latest notice comes first and older errors scroll under it.
  */
 export function Notices({ inDialog = false }: { inDialog?: boolean }) {
   const errors = useIsland((s) => s.errors)
   const notice = useIsland((s) => s.notice)
   if (errors.length === 0 && !notice) return null
   const older = errors.length - ERRORS_SHOWN
+  const latest = notice && <NoticeLine key={notice.id} notice={notice} inDialog={inDialog} />
 
   return (
     <div className={cn(inDialog && "[&>*:first-child]:border-t-0")}>
+      {inDialog && latest}
       {errors.slice(0, ERRORS_SHOWN).map((n) => (
         <NoticeLine key={n.id} notice={n} inDialog={inDialog} />
       ))}
@@ -40,10 +43,14 @@ export function Notices({ inDialog = false }: { inDialog?: boolean }) {
           </Button>
         </div>
       )}
-      {notice && <NoticeLine key={notice.id} notice={notice} inDialog={inDialog} />}
+      {!inDialog && latest}
     </div>
   )
 }
+
+/** Floats the slot over a full-screen editor, under its 56 px toolbar. */
+export const FLOATING_NOTICES =
+  "absolute top-16 left-1/2 max-h-[calc(100%-72px)] w-[min(640px,calc(100%-16px))] -translate-x-1/2 shadow-[0_8px_24px_#0000004d]"
 
 /**
  * A dialog covers the island, notices and all, and its focus trap keeps Tab
@@ -56,10 +63,6 @@ export function Notices({ inDialog = false }: { inDialog?: boolean }) {
  * it never covers their form. The full-screen editors float it under their
  * toolbar with FLOATING_NOTICES.
  */
-/** Floats the slot over a full-screen editor, under its 56 px toolbar. */
-export const FLOATING_NOTICES =
-  "absolute top-16 left-1/2 max-h-[calc(100%-72px)] w-[min(640px,calc(100%-16px))] -translate-x-1/2 shadow-[0_8px_24px_#0000004d]"
-
 export function DialogNotices({ className }: { className?: string }) {
   const has = useIsland((s) => s.errors.length > 0 || s.notice !== null)
   if (!has) return null
@@ -143,22 +146,25 @@ function NoticeLine({ notice, inDialog }: { notice: Notice; inDialog?: boolean }
 
   return (
     // The island's live lines read notices out, so this one stays quiet.
-    <div data-slot="notice" className="mx-4 flex items-start gap-3 border-t border-hairline py-3">
-      {notice.tone === "busy" ? (
-        <Loader className="mt-0.5" />
-      ) : (
-        <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", alarm && "text-warning")} />
-      )}
-      <div className="min-w-0 flex-1 select-text">
-        <p className={cn("text-sm font-semibold break-words", alarm && !plain && "text-warning")}>
-          {notice.title}
-        </p>
-        {detail && (
-          <p className="line-clamp-4 text-sm break-words text-text-2" title={detail}>
-            {detail}
-          </p>
+    <div data-slot="notice" className="mx-4 flex items-center gap-3 border-t border-hairline py-3">
+      {/* The icon goes with the title's line, and the buttons with the middle of the words. */}
+      <div className="flex min-w-0 flex-1 items-start gap-3">
+        {notice.tone === "busy" ? (
+          <Loader className="mt-0.5" />
+        ) : (
+          <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", alarm && "text-warning")} />
         )}
-        {bar !== undefined && <NoticeBar value={bar} label={notice.title} />}
+        <div className="min-w-0 flex-1 select-text">
+          <p className={cn("text-sm font-semibold break-words", alarm && !plain && "text-warning")}>
+            {notice.title}
+          </p>
+          {detail && (
+            <p className="line-clamp-4 text-sm break-words text-text-2" title={detail}>
+              {detail}
+            </p>
+          )}
+          {bar !== undefined && <NoticeBar value={bar} label={notice.title} />}
+        </div>
       </div>
       {buttons.map((action) => (
         <Button
@@ -179,6 +185,8 @@ function NoticeLine({ notice, inDialog }: { notice: Notice; inDialog?: boolean }
           variant="ghost"
           size="icon-xs"
           aria-label="Dismiss"
+          // Pressed over 36 px, in the empty space around it.
+          className="relative after:absolute after:-inset-1.5"
           onClick={() => {
             island.clearNotice(notice.id)
             notice.onDismiss?.()

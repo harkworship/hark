@@ -12,7 +12,7 @@ interface HasId {
 export function dropIndex(slides: HasId[], ids: string[], at: number): number {
   const want = new Set(ids)
   let above = 0
-  for (let i = 0; i < Math.min(at, slides.length); i++) if (want.has(slides[i].id)) above++
+  for (let i = 0; i < Math.min(at, slides.length); i++) if (want.has(slides[i]!.id)) above++
   return at - above
 }
 

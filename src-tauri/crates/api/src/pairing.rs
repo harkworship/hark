@@ -6,7 +6,7 @@ use serde::Serialize;
 use crate::command::{ByRole, Role};
 
 /// How long a code works.
-pub const CODE_LIFE: Duration = Duration::from_mins(5);
+pub const CODE_LIFE: Duration = Duration::from_secs(5 * 60);
 /// Wrong codes from one address before it is locked out.
 const ADDRESS_FAILS: u32 = 5;
 /// How long an address stays locked out.
@@ -271,6 +271,20 @@ mod tests {
         let long = store.install(OP, "333333".into(), now, 1_000, 1_000 + 3_600_000);
         assert_eq!(long.expires_at, 1_000 + 300_000);
         assert!(store.current(OP, now + CODE_LIFE).is_none());
+        // One already over when it comes never works.
+        store.install(OP, "444444".into(), now, 1_000, 500);
+        assert_eq!(store.attempt(now, "c", "444444"), wrong());
+    }
+
+    #[test]
+    fn an_installed_code_is_for_its_own_role_and_never_comes_straight_back() {
+        let now = Instant::now();
+        let mut store = store_with("111111", now);
+        store.install(PR, "222222".into(), now, 0, 60_000);
+        assert_eq!(store.attempt(now, "a", "222222"), Attempt::Paired(PR));
+        assert_eq!(store.attempt(now, "a", "111111"), Attempt::Paired(OP));
+        store.retire(PR);
+        assert_eq!(store.issue_from(PR, now, 0, || "222222".into()).code, "222223");
     }
 
     #[test]
@@ -306,6 +320,8 @@ mod tests {
         assert_eq!(store.attempt(now, "a", "111111"), Attempt::TooMany { retry_after: 61 });
         // Another address is not affected.
         assert_eq!(store.attempt(now + T0, "b", "111111"), Attempt::Paired(OP));
+        // The wait is over, so another slip is only one miss, and the right code works.
+        assert_eq!(store.attempt(now + LOCKOUT, "a", "000000"), wrong());
         assert_eq!(store.attempt(now + LOCKOUT, "a", "111111"), Attempt::Paired(OP));
     }
 
@@ -362,6 +378,20 @@ mod tests {
     }
 
     #[test]
+    fn a_flood_of_addresses_does_not_let_a_locked_one_back_in() {
+        let now = Instant::now();
+        let mut store = CodeStore::new();
+        for _ in 0..5 {
+            store.attempt(now, "guesser", "000000");
+        }
+        for i in 0..=MAX_ADDRESSES {
+            store.attempt(now, &format!("flood-{i}"), "000000");
+        }
+        store.issue_from(OP, now, 0, || "111111".into());
+        assert_eq!(store.attempt(now, "guesser", "111111"), Attempt::TooMany { retry_after: 61 });
+    }
+
+    #[test]
     fn each_code_pairs_only_its_own_role_and_the_other_stays_valid() {
         let now = Instant::now();
         let mut store = CodeStore::new();
@@ -415,5 +445,19 @@ mod tests {
         }
         assert_eq!(last, Attempt::Wrong { retired: ByRole { preacher: true, operator: true } });
         assert!(store.current(PR, now).is_none() && store.current(OP, now).is_none());
+    }
+
+    #[test]
+    fn wrong_tries_retire_only_a_code_that_still_works() {
+        let now = Instant::now();
+        let mut store = CodeStore::new();
+        store.issue_from(OP, now, 0, || "222222".into());
+        let later = now + CODE_LIFE;
+        store.issue_from(PR, later, 0, || "111111".into());
+        let mut last = Attempt::Paired(PR);
+        for i in 0..20 {
+            last = store.attempt(later, &format!("10.0.0.{i}"), "000000");
+        }
+        assert_eq!(last, Attempt::Wrong { retired: ByRole { preacher: true, operator: false } });
     }
 }

@@ -56,7 +56,7 @@ export function filterCss(type: ImageFilterType, strength: number): string {
   if (type === "none" || strength <= 0) return ""
   const t = Math.min(1, strength / 100)
   return Object.entries(FILTERS[type])
-    .map(([name, full]) => step(name, NEUTRAL[name] + (full - NEUTRAL[name]) * t))
+    .map(([name, full]) => step(name, NEUTRAL[name]! + (full - NEUTRAL[name]!) * t))
     .join(" ")
 }
 

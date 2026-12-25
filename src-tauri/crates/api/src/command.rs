@@ -328,7 +328,7 @@ mod tests {
         }
     }
 
-        #[test]
+    #[test]
     fn json_shape_is_command_and_value() {
         let cases = [
             (RemoteCommand::Next, json!({"command": "next"})),
@@ -386,6 +386,7 @@ mod tests {
             (RemoteCommand::Hide, "remote:hide", "{}"),
             (RemoteCommand::Theme("Dark \"Mode\"".into()), "remote:theme", r#"{"name":"Dark \"Mode\""}"#),
             (RemoteCommand::OnAir(true), "remote:on_air", r#"{"active":true}"#),
+            (RemoteCommand::OnAir(false), "remote:on_air", r#"{"active":false}"#),
             (RemoteCommand::Confidence(0.75), "remote:confidence", r#"{"value":0.75}"#),
             (RemoteCommand::Blank(None), "remote:blank", r#"{"value":null}"#),
             (RemoteCommand::Blank(Some(true)), "remote:blank", r#"{"value":true}"#),
@@ -404,27 +405,9 @@ mod tests {
         }
     }
 
-    /// The frontend listens for `remote:<key>` for each key of its `commands`
-    /// map and reads the payload fields as `p.<field>`, so a renamed key or
-    /// field on either side would drop that command silently.
-    #[test]
-    fn the_frontend_listens_for_every_command() {
-        /// The key a line of the `commands` map starts, if it starts one.
-        fn key_of(line: &str) -> Option<&str> {
-            let (key, _) = line.strip_prefix("  ")?.split_once(':')?;
-            let plain = !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c == '_');
-            plain.then_some(key)
-        }
-        // Built into the test, so it also runs when the binary is copied to
-        // another machine, and moving the file breaks the build instead of
-        // skipping. A Windows checkout may have CRLF line endings.
-        let source = include_str!("../../../../src/engine/remote.ts").replace("\r\n", "\n");
-        let start = source.find("const commands").expect("a commands map in remote.ts");
-        let block = &source[start..start + source[start..].find("\n}\n").expect("its end")];
-        let lines: Vec<&str> = block.lines().collect();
-        let mut keys: Vec<&str> = lines.iter().filter_map(|line| key_of(line)).collect();
-        keys.sort_unstable();
-        let all = [
+    /// One of each command.
+    fn every_command() -> [RemoteCommand; 16] {
+        [
             RemoteCommand::Next,
             RemoteCommand::Prev,
             RemoteCommand::Show(None),
@@ -441,7 +424,30 @@ mod tests {
             RemoteCommand::SermonStart,
             RemoteCommand::SermonEnd,
             RemoteCommand::SermonResume,
-        ];
+        ]
+    }
+
+    /// The frontend listens for `remote:<key>` for each key of its `commands`
+    /// map and reads the payload fields as `p.<field>`, so a renamed key or
+    /// field on either side would drop that command silently.
+    #[test]
+    fn the_frontend_listens_for_every_command() {
+        /// The key a line of the `commands` map starts, if it starts one.
+        fn key_of(line: &str) -> Option<&str> {
+            let (key, _) = line.strip_prefix("  ")?.split_once(':')?;
+            let plain = !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+            plain.then_some(key)
+        }
+        // Built into the test, so it also runs when the binary is copied to
+        // another machine, and moving the file breaks the build instead of
+        // skipping. A Windows checkout may have CRLF line endings.
+        let source = include_str!("../../../../src/engine/remote/commands.ts").replace("\r\n", "\n");
+        let start = source.find("const commands").expect("a commands map in remote/commands.ts");
+        let block = &source[start..start + source[start..].find("\n}\n").expect("its end")];
+        let lines: Vec<&str> = block.lines().collect();
+        let mut keys: Vec<&str> = lines.iter().filter_map(|line| key_of(line)).collect();
+        keys.sort_unstable();
+        let all = every_command();
         let mut events: Vec<&str> = all
             .iter()
             .map(|cmd| cmd.event().unwrap().0.strip_prefix("remote:").unwrap())
@@ -479,6 +485,7 @@ mod tests {
     fn a_non_finite_confidence_is_refused() {
         assert!(RemoteCommand::Confidence(f32::NAN).event().is_err());
         assert!(RemoteCommand::Confidence(f32::INFINITY).event().is_err());
+        assert!(RemoteCommand::Confidence(f32::NEG_INFINITY).event().is_err());
     }
 
     struct Failing;
@@ -528,18 +535,7 @@ mod tests {
 
     #[test]
     fn the_operator_may_send_everything() {
-        for cmd in [
-            RemoteCommand::Show(None),
-            RemoteCommand::Blank(None),
-            RemoteCommand::CueItem("a".into()),
-            RemoteCommand::PreviewHeard("a".into()),
-            RemoteCommand::ShowHeard("a".into()),
-            RemoteCommand::CueSong("sda:1".into()),
-            RemoteCommand::CueVerse("1:43:3:16".into()),
-            RemoteCommand::SermonStart,
-            RemoteCommand::SermonEnd,
-            RemoteCommand::SermonResume,
-        ] {
+        for cmd in every_command() {
             assert!(allowed(Role::Operator, Policy::default(), &cmd), "{cmd:?}");
         }
     }
@@ -549,7 +545,22 @@ mod tests {
         assert_eq!(Role::parse("preacher"), Some(Role::Preacher));
         assert_eq!(Role::parse("operator"), Some(Role::Operator));
         assert_eq!(Role::parse("Operator"), None);
-        assert_eq!(Role::Preacher.source(), Source::Preacher);
-        assert_eq!(serde_json::to_string(&Source::Pad).unwrap(), "\"pad\"");
+        for role in Role::BOTH {
+            assert_eq!(Role::parse(role.as_str()), Some(role));
+            assert_eq!(serde_json::to_value(role).unwrap(), role.as_str());
+        }
+        assert_eq!(Role::BOTH, [Role::Preacher, Role::Operator]);
+        assert_eq!(Role::BOTH.map(Role::other), [Role::Operator, Role::Preacher]);
+        assert_eq!(Role::BOTH.map(Role::source), [Source::Preacher, Source::Operator]);
+    }
+
+    /// The frontend and the log name a source by the same word.
+    #[test]
+    fn every_source_has_its_own_word() {
+        let words = [Source::Preacher, Source::Operator, Source::Api, Source::Pad].map(|source| {
+            assert_eq!(serde_json::to_value(source).unwrap(), source.as_str());
+            source.as_str()
+        });
+        assert_eq!(words, ["preacher", "operator", "api", "pad"]);
     }
 }

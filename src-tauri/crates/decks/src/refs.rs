@@ -53,15 +53,17 @@ mod tests {
 
     #[test]
     fn finds_refs_in_json() {
-        let json = r#"{"src":"deck-media/0123456789abcdef.png","bad":"deck-media/xyz.png","short":"deck-media/0123.png","lib":"media/0123456789abcdef.png","kit":"kit:linocut/wheat.webp"}"#;
+        let json = r#"{"src":"deck-media/0123456789abcdef.png","again":"deck-media/0123456789abcdef.png","next":"deck-media/fedcba9876543210.jpg","bad":"deck-media/xyz.png","short":"deck-media/0123.png","lib":"media/0123456789abcdef.png","kit":"kit:linocut/wheat.webp"}"#;
         let refs = named_refs(json);
-        assert_eq!(refs.len(), 1);
-        assert!(refs.contains("deck-media/0123456789abcdef.png"));
+        assert_eq!(
+            refs,
+            HashSet::from(["deck-media/0123456789abcdef.png", "deck-media/fedcba9876543210.jpg"].map(String::from))
+        );
     }
 
     #[test]
     fn videos_are_refs_too() {
-        for ext in ["mp4", "webm", "mov", "m4v", "mkv", "ogv"] {
+        for ext in ["mp4", "webm", "mov", "m4v", "mkv", "ogv", "mp3", "m4a"] {
             let name = format!("deck-media/0123456789abcdef.{ext}");
             assert!(is_media_ref(&name), "{name}");
             assert!(named_refs(&format!(r#"{{"path":"{name}"}}"#)).contains(&name));

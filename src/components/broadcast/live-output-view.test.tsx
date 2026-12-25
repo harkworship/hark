@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 const { handlers, emitted } = vi.hoisted(() => ({
   handlers: new Map<string, (e: { payload: unknown }) => void>(),
@@ -9,7 +9,10 @@ const { handlers, emitted } = vi.hoisted(() => ({
   emitted: [] as { event: string; payload: unknown; images: string[] }[],
 }))
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(() => Promise.resolve(null)),
+  convertFileSrc: (path: string) => path,
+}))
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn((event: string, handler: (e: { payload: unknown }) => void) => {
     handlers.set(event, handler)
@@ -20,14 +23,27 @@ vi.mock("@tauri-apps/api/event", () => ({
     return Promise.resolve()
   }),
 }))
+// Reads the canvas for the feed, over and over. What is drawn on it is tested here.
+vi.mock("@/lib/ndi-capture", () => ({
+  NdiCanvasCapturer: class {
+    running = false
+    start = () => (this.running = true)
+    stop = () => (this.running = false)
+  },
+}))
 
 import { MotionGlobalConfig } from "motion"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import type { MediaItem } from "@/types/media"
-import type { Slide } from "@/types"
-import { emit } from "@tauri-apps/api/event"
-import { MEDIA_ENDED, MEDIA_STARTED } from "@/lib/screens"
+import type { BroadcastTheme, Slide } from "@/types"
+import { invoke } from "@tauri-apps/api/core"
+import { emit, listen } from "@tauri-apps/api/event"
+import { ASK_MS, MEDIA_ENDED, MEDIA_STARTED, ROOM_ANSWERED } from "@/lib/screens"
+import { clipsLoaded, setMediaState } from "@/test/media-element"
+import { pass, until } from "@/test/clock"
 import { LiveOutputView } from "./live-output-view"
+import { PICTURE_WAIT_MS } from "./slide-picture"
+import { StageDisplayView } from "./stage-display-view"
 
 const images = () => [...document.querySelectorAll("img")].map((i) => i.getAttribute("src")!)
 
@@ -51,6 +67,18 @@ const push = (payload: Record<string, unknown>) =>
       payload: { theme: BUILTIN_THEMES[0], verse: null, transition: crossfade, ...payload },
     }),
   )
+
+/** Turn the NDI feeds on or off, as the operator does under Screens. */
+const feeds = async (active: boolean) => {
+  vi.mocked(invoke).mockImplementation((command) =>
+    Promise.resolve(
+      command === "get_ndi_status"
+        ? { active, width: 1920, height: 1080, fps: 30, seeThrough: false }
+        : null,
+    ),
+  )
+  await act(async () => handlers.get("ndi-config-changed")!({ payload: null }))
+}
 
 /**
  * Put a frame up with nothing going out, as one on air for a while is. A cut
@@ -123,6 +151,36 @@ describe("the room window", () => {
     expect(emitted).toEqual([])
     // The old frame is still going out.
     expect(images()).toContain("old.png")
+  })
+})
+
+describe("the answer that says the room is still going", () => {
+  it("names the newest frame, including the one the page found as it started", async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => {
+      vi.useRealTimers()
+      vi.mocked(invoke).mockImplementation(() => Promise.resolve(null))
+    })
+    const answers = () => emitted.filter((e) => e.event === ROOM_ANSWERED).map((e) => e.payload)
+    push({ media: image("one"), backgroundKey: "one", push: 1 })
+    push({ media: image("two"), backgroundKey: "two", push: 2 })
+    await pass(1000)
+    expect(answers()).toEqual([2])
+
+    // The page is started again, and reads what is on screen from the backend.
+    act(() => root.unmount())
+    vi.mocked(invoke).mockImplementation((command) =>
+      Promise.resolve(
+        command === "get_live_output"
+          ? { theme: BUILTIN_THEMES[0], verse: null, media: image("two"), push: 2 }
+          : null,
+      ),
+    )
+    root = createRoot(host)
+    await act(async () => root.render(<LiveOutputView />))
+    expect(images()).toEqual(["two.png"])
+    await pass(1000)
+    expect(answers()).toEqual([2, 2])
   })
 })
 
@@ -211,9 +269,8 @@ describe("a cut to the frame a push without a cut just brought", () => {
     try {
       settle({ verse: verse("old"), backgroundKey: "bg", foregroundKey: "old" })
       push({ verse: verse("new"), backgroundKey: "bg", foregroundKey: "new" })
-      await act(() => new Promise((r) => setTimeout(r, 50)))
+      await until(() => expect(canvases()).toHaveLength(3))
       const before = canvases()
-      expect(before).toHaveLength(3)
       push({ verse: verse("new"), backgroundKey: "bg", foregroundKey: "new", cut: 22 })
       expect(canvases().every((c, i) => c === before[i])).toBe(true)
     } finally {
@@ -227,8 +284,7 @@ describe("a cut to the frame a push without a cut just brought", () => {
     try {
       push({ media: image("old"), backgroundKey: "old" })
       push({ media: image("new"), backgroundKey: "new" })
-      await act(() => new Promise((r) => setTimeout(r, 50)))
-      expect(images()).toEqual(["new.png"])
+      await until(() => expect(images()).toEqual(["new.png"]))
       const before = document.querySelector("img")
 
       push({ media: image("new"), backgroundKey: "new", cut: 16 })
@@ -280,7 +336,8 @@ describe("a cut while a video is on air", () => {
       const verse = { reference: "John 3:16", segments: [{ verse: 16, text: "For God" }] }
       settle({ verse, backgroundKey: "bg", foregroundKey: "john" })
       push({ media: video("intro"), backgroundKey: "intro" })
-      await act(() => new Promise((r) => setTimeout(r, 50)))
+      // Only the NDI canvas is left, so the verse has gone.
+      await until(() => expect(document.querySelectorAll("canvas")).toHaveLength(1))
       const before = videoEl()
       expect(before).not.toBeNull()
 
@@ -354,6 +411,82 @@ describe("a cut on a slide over a video background", () => {
   })
 })
 
+describe("a verse over its theme's video", () => {
+  type ThemeVideo = NonNullable<BroadcastTheme["background"]["video"]>
+  const loop: ThemeVideo = { path: "/media/loop.mp4", fit: "cover", loop: true, mute: true }
+  const verse = { reference: "John 3:16", segments: [{ verse: 16, text: "For God" }] }
+  /** Put the verse in the room over this video, and give back the player. */
+  const show = (video: Partial<ThemeVideo> = {}, more: Partial<BroadcastTheme> = {}) => {
+    const [base] = BUILTIN_THEMES
+    const background = { ...base.background, type: "video", video: { ...loop, ...video } }
+    settle({
+      theme: { ...base, background, ...more },
+      verse,
+      backgroundKey: "bg",
+      foregroundKey: "john",
+    })
+    return document.querySelector("video")!
+  }
+  const at = (v: HTMLVideoElement, seconds: number, event: string) => {
+    v.currentTime = seconds
+    act(() => void v.dispatchEvent(new Event(event)))
+  }
+  const play = () => vi.mocked(HTMLMediaElement.prototype.play)
+  const pause = () => vi.mocked(HTMLMediaElement.prototype.pause)
+
+  beforeEach(() => {
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue()
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {})
+    clipsLoaded()
+  })
+
+  it.each([
+    ["cover", "cover"],
+    ["contain", "contain"],
+    ["stretch", "fill"],
+  ] as const)("fits it as the theme asks, %s", (fit, drawn) => {
+    const v = show({ fit })
+    expect(v.getAttribute("src")).toBe("/media/loop.mp4")
+    expect(v.style.objectFit).toBe(drawn)
+  })
+
+  it("plays only the part between its in and out points, round and round", () => {
+    const v = show({ inPoint: 2, outPoint: 6 })
+    // The browser's own loop would play the whole file.
+    expect(v.loop).toBe(false)
+    at(v, 0, "loadedmetadata")
+    expect(v.currentTime).toBe(2)
+    at(v, 5.9, "timeupdate")
+    expect(v.currentTime).toBe(5.9)
+    at(v, 6, "timeupdate")
+    expect(v.currentTime).toBe(2)
+    expect(pause()).not.toHaveBeenCalled()
+    // An out point past the end of the file is never reached.
+    at(v, 5, "ended")
+    expect(v.currentTime).toBe(2)
+    expect(play()).toHaveBeenCalled()
+  })
+
+  it("stands still at its out point, or its end, when it doesn't loop", () => {
+    const v = show({ loop: false, inPoint: 2, outPoint: 6 })
+    expect(v.loop).toBe(false)
+    at(v, 6, "timeupdate")
+    expect(pause()).toHaveBeenCalled()
+    expect(v.currentTime).toBe(6)
+    at(v, 6, "ended")
+    expect(v.currentTime).toBe(6)
+    expect(play()).not.toHaveBeenCalled()
+  })
+
+  it("lets the browser loop a video that plays whole, which has no gap", () => {
+    expect(show().loop).toBe(true)
+  })
+
+  it("keeps a background the operator hid out of the room", () => {
+    expect(show({}, { layers: { background: { hidden: true } } })).toBeNull()
+  })
+})
+
 const clip: MediaItem = {
   id: "v1",
   kind: "video",
@@ -393,6 +526,7 @@ describe("live output media", () => {
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue()
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {})
     vi.mocked(emit).mockClear()
+    clipsLoaded()
   })
 
   it("tells the main window once when a take of a clip starts playing", async () => {
@@ -405,6 +539,68 @@ describe("live output media", () => {
     await pushClip({ ...clip, src: "asset://other.mp4" }, 8)
     playing()
     expect(emit).toHaveBeenLastCalledWith(MEDIA_STARTED, { id: "v1", take: 8, rev: 0, at: 0 })
+  })
+
+  // WebKitGTK stands still for good, while it says it plays, once a seek was set too early.
+  it("makes no seek before the clip has loaded", async () => {
+    clipsLoaded(false)
+    await pushClip({ ...clip, seekToken: 1, seekTime: 6 }, 1)
+    const v = document.querySelector("video")!
+    expect(v.currentTime).toBe(0)
+    // A new take of the same clip, before it has loaded, goes to its start then too.
+    await pushClip({ ...clip, inPoint: 3 }, 2)
+    expect(v.currentTime).toBe(0)
+    clipsLoaded()
+    v.dispatchEvent(new Event("loadedmetadata"))
+    expect(v.currentTime).toBe(3)
+  })
+
+  it("keeps the first picture from the room until the clip is where it was", async () => {
+    await pushClip({ ...clip, seekToken: 1, seekTime: 6 }, 1)
+    const v = document.querySelector("video")!
+    // The player can draw its first picture before it says that it has loaded.
+    v.dispatchEvent(new Event("loadstart"))
+    expect(v.style.visibility).toBe("hidden")
+    v.dispatchEvent(new Event("loadedmetadata"))
+    expect(v.currentTime).toBe(6)
+    expect(v.style.visibility).toBe("hidden")
+    // The operator turns the volume down while the seek is on its way.
+    await pushClip({ ...clip, seekToken: 1, seekTime: 6, volume: 0.5 }, 1)
+    expect(v.style.visibility).toBe("hidden")
+    v.dispatchEvent(new Event("seeked"))
+    expect(v.style.visibility).toBe("")
+  })
+
+  it("shows a clip that starts at its first picture at once", async () => {
+    await pushClip(clip, 1)
+    const v = document.querySelector("video")!
+    v.dispatchEvent(new Event("loadstart"))
+    expect(v.style.visibility).toBe("")
+    v.style.visibility = "hidden"
+    v.dispatchEvent(new Event("loadedmetadata"))
+    expect(v.style.visibility).toBe("")
+  })
+
+  it("frees a clip that stands still in the room for as long as it plays", async () => {
+    vi.stubGlobal("__HARK_MEDIA__", "http://127.0.0.1:1/t")
+    vi.useFakeTimers()
+    try {
+      await pushClip(clip, 1)
+      const v = document.querySelector("video")!
+      setMediaState(v, { paused: false })
+      playing()
+      const pause = vi.mocked(HTMLMediaElement.prototype.pause)
+      for (let second = 0; second < 20; second++) {
+        v.currentTime++
+        vi.advanceTimersByTime(1000)
+      }
+      expect(pause).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1000)
+      expect(pause).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
   })
 
   it("waits for a seek to land before telling the main window a take started", async () => {
@@ -450,5 +646,304 @@ describe("live output media", () => {
     v.dispatchEvent(new Event("timeupdate"))
     expect(v.currentTime).toBe(5)
     expect(ended()).toEqual([[MEDIA_ENDED, { id: "v1", take: 5, rev: 0 }]])
+  })
+})
+
+it("says the service is starting when a countdown with no end message runs out", async () => {
+  // The clock stands still, or a slow computer reads 0:59.
+  vi.setSystemTime(Date.now())
+  onTestFinished(() => void vi.useRealTimers())
+  const countdown = { endsAtEpochMs: Date.now() + 60_000, message: "Welcome", onZero: "message" }
+  await push({ countdown })
+  expect(host.textContent).toContain("Welcome")
+
+  await push({ countdown: { ...countdown, endsAtEpochMs: Date.now() - 1000 } })
+  expect(host.textContent).toBe("Starting now")
+
+  // The next countdown counts. It doesn't open on the last one's end message.
+  await push({ countdown })
+  expect(host.textContent).not.toContain("Starting now")
+  expect(host.textContent).toContain("1:00")
+})
+
+describe("a slide with a picture behind it", () => {
+  /** The pictures the window has asked for, newest last. */
+  let asked: HTMLImageElement[]
+  const drawn = (name: string) => ({
+    slide: {
+      id: name,
+      background: { type: "image", image: { src: `${name}.png`, fit: "contain" } },
+      elements: [],
+    } as unknown as Slide,
+    backgroundKey: `slidebg:${name}`,
+    foregroundKey: `slidefg:${name}`,
+  })
+  /** The slides up, and the one still going out. */
+  const up = () =>
+    [...host.querySelectorAll<HTMLElement>('[data-frame-layer="foreground"]')].map((el) =>
+      el.dataset.frameKey!.replace("slidefg:", ""),
+    )
+  const finish = (how: "load" | "error", img = asked.at(-1)!) =>
+    act(async () => img.dispatchEvent(new Event(how)))
+  const missing = () =>
+    emitted.filter((e) => e.event === "screen-trouble").map((e) => e.payload as { what: string })
+
+  beforeEach(() => {
+    asked = []
+    vi.useFakeTimers()
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    vi.stubGlobal("Image", function () {
+      const img = document.createElement("img")
+      asked.push(img)
+      return img
+    })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it("keeps the slide before it up until its picture is ready, so the room sees no black", async () => {
+    push(drawn("one"))
+    await finish("load")
+    expect(up()).toEqual(["one"])
+
+    push(drawn("two"))
+    expect(asked.map((img) => img.getAttribute("src"))).toEqual(["one.png", "two.png"])
+    expect(up()).toEqual(["one"])
+    await finish("load")
+    expect(up()).toContain("two")
+  })
+
+  it("waits for a picture laid over the whole slide just the same", async () => {
+    const laid = (name: string) => {
+      const { slide } = drawn(name)
+      const whole = { id: "p", type: "image", src: `${name}.png`, fit: "cover", zIndex: 1 }
+      const box = { x: 0, y: 0, w: 1920, h: 1080, rotation: 0, opacity: 1 }
+      const background = { type: "solid", color: "#ffffff" }
+      return {
+        ...drawn(name),
+        slide: { ...slide, background, elements: [{ ...whole, ...box }] } as Slide,
+      }
+    }
+    push(laid("one"))
+    await finish("load")
+    expect(up()).toEqual(["one"])
+
+    push(laid("two"))
+    expect(up()).toEqual(["one"])
+    await finish("load")
+    expect(up()).toContain("two")
+  })
+
+  it("takes a slow picture's slide to the room anyway after a moment", async () => {
+    push(drawn("one"))
+    await pass(PICTURE_WAIT_MS - 1)
+    expect(up()).toEqual([])
+    await pass(1)
+    expect(up()).toEqual(["one"])
+    // Its next build has waited long enough already.
+    push({ ...drawn("one"), foregroundKey: "slidefg:one again" })
+    expect(up()).toContain("one again")
+  })
+
+  it("shows the next build of a slide whose picture is up at once", async () => {
+    push(drawn("one"))
+    await finish("load")
+    push({ ...drawn("one"), foregroundKey: "slidefg:one again" })
+    expect(up()).toContain("one again")
+    expect(asked).toHaveLength(1)
+  })
+
+  it("lets Blank and anything newer win over a slide still waiting", async () => {
+    push({ media: image("clip"), backgroundKey: "clip" })
+    push(drawn("one"))
+    push({ backgroundKey: "__black__", foregroundKey: null })
+    await finish("load")
+    await pass(PICTURE_WAIT_MS)
+    expect(up()).toEqual([])
+
+    push(drawn("two"))
+    push(drawn("three"))
+    await finish("load", asked[1])
+    expect(up()).toEqual([])
+    await finish("load", asked[2])
+    expect(up()).toEqual(["three"])
+  })
+
+  it("never waits when the window is about to be shown", () => {
+    push({ ...drawn("one"), cut: 3 })
+    expect(up()).toEqual(["one"])
+    expect(emitted.map((e) => e.payload)).toEqual([3])
+  })
+
+  it("has the main window say when the picture won't load, once for each slide", async () => {
+    push(drawn("one"))
+    await finish("error")
+    // The words still go up.
+    expect(up()).toEqual(["one"])
+    expect(missing()).toEqual([{ screen: "live", what: "media" }])
+
+    // Its next build is not news. The next slide on the same picture is, as
+    // the main window has let the first notice go by then.
+    push({ ...drawn("one"), buildStep: 1 })
+    await act(async () => {})
+    expect(missing()).toHaveLength(1)
+    push({ ...drawn("one"), foregroundKey: "slidefg:two" })
+    await finish("error")
+    expect(missing()).toHaveLength(2)
+  })
+
+  it("says nothing about a picture that fails once its slide has gone", async () => {
+    push(drawn("one"))
+    push({ backgroundKey: "__black__", foregroundKey: null })
+    await finish("error")
+    expect(missing()).toEqual([])
+
+    // Shown again, it is tried again.
+    push(drawn("one"))
+    await finish("error")
+    expect(missing()).toEqual([{ screen: "live", what: "media" }])
+  })
+})
+
+describe("a screen window that can't get what it should show", () => {
+  const troubles = (what: "content" | "media" | "theme" | "ndi" = "content") =>
+    emitted
+      .filter((e) => e.event === "screen-trouble")
+      .map((e) => e.payload)
+      .filter((p) => (p as { what: string }).what === what)
+
+  beforeEach(() => {
+    act(() => root.unmount())
+    emitted.length = 0
+    vi.spyOn(console, "error").mockImplementation(() => {})
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.mocked(invoke).mockImplementation(() => Promise.resolve(null))
+  })
+
+  const views = [
+    ["live", <LiveOutputView />],
+    ["stage", <StageDisplayView />],
+  ] as const
+
+  it.each(views)(
+    "has the main window say so for the %s screen, and shows nothing",
+    async (screen, view) => {
+      vi.mocked(invoke).mockImplementation(() => Promise.reject("no answer"))
+      root = createRoot(host)
+      await act(async () => root.render(view))
+      expect(troubles()[0]).toEqual({ screen, what: "content" })
+      expect(host.textContent).not.toMatch(/no answer|error/i)
+    },
+  )
+
+  it("has the main window say so when a theme's own picture won't load", async () => {
+    const pictures: HTMLImageElement[] = []
+    vi.stubGlobal("Image", function () {
+      const img = document.createElement("img")
+      pictures.push(img)
+      return img
+    })
+    const [base] = BUILTIN_THEMES
+    const theme = {
+      ...base,
+      background: {
+        ...base.background,
+        type: "image",
+        image: { url: "asset://localhost/gone.jpg" },
+      },
+    }
+    const verse = { reference: "John 3:16", segments: [{ text: "For God so loved" }] }
+    root = createRoot(host)
+    await act(async () => root.render(<LiveOutputView />))
+    // A clip covers the theme, so its picture is not missed yet.
+    await act(async () => push({ theme, media: image("Baptism"), backgroundKey: "m" }))
+    expect(pictures).not.toHaveLength(0)
+
+    await act(async () =>
+      pictures.forEach((img) => {
+        Object.defineProperty(img, "complete", { value: true })
+        img.dispatchEvent(new Event("error"))
+      }),
+    )
+    expect(troubles("theme")).toEqual([])
+
+    await act(async () => push({ theme, verse, backgroundKey: "a", foregroundKey: "b" }))
+    expect(troubles("theme")).toEqual([{ screen: "live", what: "theme" }])
+
+    // The next verse in the same look is not news.
+    await act(async () => push({ theme, verse, backgroundKey: "a", foregroundKey: "c" }))
+    expect(troubles("theme")).toHaveLength(1)
+
+    // A verse in another look lets the main window's notice go, so it is news again after one.
+    await act(async () => push({ theme: base, verse, backgroundKey: "d", foregroundKey: "c" }))
+    await act(async () => push({ theme, verse, backgroundKey: "a", foregroundKey: "c" }))
+    expect(troubles("theme")).toHaveLength(2)
+  })
+
+  it.each(views)("asks for changes when the %s screen can't listen for them", async (_, view) => {
+    vi.useFakeTimers()
+    const works = vi.mocked(listen).getMockImplementation()!
+    vi.mocked(listen).mockImplementation((event, handler) =>
+      event === "live-output-changed" ? Promise.reject("no event bus") : works(event, handler),
+    )
+    const shown = { theme: BUILTIN_THEMES[0], verse: null, media: image("Baptism") }
+    root = createRoot(host)
+    await act(async () => root.render(view))
+    vi.mocked(listen).mockImplementation(works)
+    expect(host.innerHTML).not.toContain("Baptism")
+    vi.mocked(invoke).mockImplementation((command) =>
+      Promise.resolve(command === "get_live_output" ? shown : null),
+    )
+    await act(async () => vi.advanceTimersByTimeAsync(ASK_MS))
+    expect(host.innerHTML).toContain("Baptism")
+    expect(troubles()).toEqual([])
+    vi.useRealTimers()
+  })
+
+  it.each(views)(
+    "blames NDI, once, when only the %s picture for NDI can't be drawn",
+    async (screen, view) => {
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => {
+        throw new Error("no memory for a canvas")
+      })
+      root = createRoot(host)
+      await act(async () => root.render(view))
+      await feeds(true)
+      push({ media: image("first"), backgroundKey: "first" })
+      push({ media: image("next"), backgroundKey: "next" })
+      expect(troubles("ndi")).toEqual([{ screen, what: "ndi" }])
+      expect(troubles()).toEqual([])
+    },
+  )
+
+  it.each(views)("draws the %s picture for NDI only while a feed is on", async (_, view) => {
+    // The canvas a feed reads is the hidden one.
+    let drawn = 0
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (
+      this: HTMLCanvasElement,
+    ) {
+      if (this.getAttribute("aria-hidden")) drawn++
+      return null
+    })
+    const change = () => push({ media: image("next"), backgroundKey: "next" })
+    root = createRoot(host)
+    await act(async () => root.render(view))
+    change()
+    expect(drawn).toBe(0)
+
+    await feeds(true)
+    // At once, not at the next change.
+    expect(drawn).toBe(1)
+    change()
+    expect(drawn).toBeGreaterThan(1)
+
+    await feeds(false)
+    drawn = 0
+    change()
+    expect(drawn).toBe(0)
   })
 })

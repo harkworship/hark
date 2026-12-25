@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { flushSync } from "react-dom"
-import { emit, listen } from "@tauri-apps/api/event"
+import { emit } from "@tauri-apps/api/event"
 import { renderVerse } from "@/lib/verse-renderer"
-import { ensureThemeImages } from "@/lib/theme-images"
+import { brokenThemeImage, collectThemeImageUrls, ensureThemeImages } from "@/lib/theme-images"
 import { ensureThemeFonts } from "@/lib/theme-fonts"
 import type { BroadcastTheme, VerseRenderData, CountdownState } from "@/types/broadcast"
 import type { MediaItem, Slide } from "@/types"
@@ -12,30 +12,36 @@ import { adaptThemeToScreen, WIDE, type ScreenSize } from "@/lib/screen-geometry
 import { mediaStyle } from "@/lib/media-frame"
 import {
   atEnd,
+  hideUntilPlaced,
+  loopFromOut,
   loopFromStart,
   nativeLoop,
   reachedOut,
-  seekToStart,
+  startAt,
   syncVideo,
   trimStart,
 } from "@/lib/media-trim"
 import {
+  answerFrames,
   FRAME_APPLIED,
   followState,
-  hideSelf,
   MEDIA_ENDED,
   MEDIA_STARTED,
   type MediaEnded,
+  ndiDrawing,
+  tellOperator,
   type MediaStarted,
 } from "@/lib/screens"
+import { reportListenFailures } from "@/engine/tauri"
 import { slideLayers } from "@/components/broadcast/slide-layers"
+import { slidePictures } from "@/components/broadcast/slide-picture"
 import { CountdownView } from "@/components/broadcast/countdown-view"
 import { IdentifyBadge } from "@/components/broadcast/identify-badge"
 import { LayeredTransition, BlackFrame } from "@/components/broadcast/transition-compositor"
 import { verseFrames } from "@/components/broadcast/verse-frames"
-import { NdiCanvasCapturer } from "@/lib/ndi-capture"
-import { getNdiStatus, NDI_CONFIG_EVENT, NDI_OUTPUT_IDS } from "@/lib/ndi-status"
-import { playable } from "@/lib/playable"
+import { useNdiCapture } from "@/hooks/use-ndi-capture"
+import { NDI_OUTPUT_IDS } from "@/lib/ndi-status"
+import { goTo, keepMoving, pause, play, playable, playFrom } from "@/lib/playable"
 
 interface LivePayload {
   theme: BroadcastTheme
@@ -59,6 +65,8 @@ interface LivePayload {
    * the window says so with `FRAME_APPLIED`, so no old frame shows.
    */
   cut?: number
+  /** Counts the frames sent. The newest one is answered with `ROOM_ANSWERED`. */
+  push?: number
 }
 
 /** The key of the frame's foreground layer, or null when it has none. */
@@ -113,37 +121,72 @@ export function LiveOutputView() {
   const payloadRef = useRef<LivePayload | null>(null)
   const ndiCanvasRef = useRef<HTMLCanvasElement>(null)
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map())
+  /** The theme picture the operator has been told about. */
+  const brokenRef = useRef<string>(undefined)
   /** Bumped on every NDI canvas draw, so a still picture is read only once. */
   const ndiVersionRef = useRef(0)
   /** See-through NDI: the verse goes out keyed, with no theme background. */
   const seeThroughRef = useRef(false)
+  const [ndi] = useState(() => ndiDrawing("live"))
+  const [answer] = useState(answerFrames)
+  const [withPicture] = useState(() =>
+    slidePictures((src) => tellOperator({ screen: "live", what: "media" }, src)),
+  )
 
   // Paint the current verse into the hidden NDI canvas, or clear it when no
   // verse is live. Clear goes out black on an opaque feed and fully keyed out
   // on an alpha feed. A see-through feed gets the words and their box without
   // the theme background, for keying over a camera. Slides and media are DOM,
   // so NDI only gets the verse layer.
-  const drawNdi = useCallback((p: LivePayload | null) => {
-    const canvas = ndiCanvasRef.current
-    if (!canvas) return
-    const ctx = canvas.getContext("2d")
-    if (!ctx) return
-    ndiVersionRef.current += 1
-    canvas.width = p?.theme?.resolution.width ?? 1920
-    canvas.height = p?.theme?.resolution.height ?? 1080
-    if (!isVerseLive(p) || !p?.theme) return
-    const result = renderVerse(ctx, p.theme, p.verse, {
-      scale: 1,
-      imageCache: imageCacheRef.current,
-      layer: seeThroughRef.current ? "foreground" : "all",
-    })
-    if (!result) ctx.clearRect(0, 0, canvas.width, canvas.height)
+  const drawNdi = useCallback(
+    (p: LivePayload | null) => {
+      const canvas = ndiCanvasRef.current
+      if (!canvas || !ndi.feedOn()) return
+      const ctx = canvas.getContext("2d")
+      if (!ctx) return
+      ndiVersionRef.current += 1
+      canvas.width = p?.theme?.resolution.width ?? 1920
+      canvas.height = p?.theme?.resolution.height ?? 1080
+      if (!isVerseLive(p) || !p?.theme) return
+      const result = renderVerse(ctx, p.theme, p.verse, {
+        scale: 1,
+        imageCache: imageCacheRef.current,
+        layer: seeThroughRef.current ? "foreground" : "all",
+      })
+      if (!result) ctx.clearRect(0, 0, canvas.width, canvas.height)
+    },
+    [ndi],
+  )
+
+  const redrawNdi = useCallback(() => ndi.run(() => drawNdi(payloadRef.current)), [drawNdi, ndi])
+
+  /**
+   * Say so when a picture of the theme's own won't load, once until a verse
+   * airs without that picture. It isn't in the page, so `mountScreen` can't see
+   * it fail. Every frame brings a theme, but only a verse draws it.
+   */
+  const checkThemeImage = useCallback(() => {
+    const p = payloadRef.current
+    if (!p?.theme || !isVerseLive(p)) return
+    const told = brokenRef.current
+    if (told && !collectThemeImageUrls(p.theme).includes(told)) brokenRef.current = undefined
+    const broken = brokenThemeImage(p.theme, imageCacheRef.current)
+    // One being tried again isn't broken until that fails too, and was told already.
+    if (!broken || broken === brokenRef.current) return
+    brokenRef.current = broken
+    tellOperator({ screen: "live", what: "theme" }, broken)
   }, [])
+
+  const themeImageCame = useCallback(() => {
+    redrawNdi()
+    checkThemeImage()
+  }, [checkThemeImage, redrawNdi])
 
   const apply = useCallback(
     (p: LivePayload | null) => {
       payloadRef.current = p
       const cut = p?.cut
+      const keys = `${p?.backgroundKey}|${p?.foregroundKey}`
       if (cut !== undefined) {
         // A cut to the frame already up alone keeps it mounted, so a video on
         // air plays on rather than restart from its in-point. With anything
@@ -154,30 +197,35 @@ export function LiveOutputView() {
           if (!keep) setCuts((n) => n + 1)
         })
         void emit(FRAME_APPLIED, cut).catch(() => {})
+        withPicture(p?.slide, keys, () => {})
       } else {
-        setPayload(p)
+        withPicture(p?.slide, keys, () => setPayload(p))
       }
-      if (p?.theme) {
-        const redraw = () => drawNdi(payloadRef.current)
-        ensureThemeImages(p.theme, imageCacheRef.current, redraw)
-        ensureThemeFonts(p.theme, redraw)
-      }
-      drawNdi(p)
+      answer(p?.push)
+      ndi.run(() => {
+        if (p?.theme) {
+          ensureThemeImages(p.theme, imageCacheRef.current, themeImageCame)
+          ensureThemeFonts(p.theme, redrawNdi)
+          checkThemeImage()
+        }
+        drawNdi(p)
+      })
     },
-    [drawNdi],
+    [answer, checkThemeImage, drawNdi, ndi, redrawNdi, themeImageCame, withPicture],
   )
 
+  useEffect(
+    () =>
+      reportListenFailures(
+        (e) => tellOperator({ screen: "live", what: "content" }, e),
+        () => followState<LivePayload>("live-output-changed", "get_live_output", apply),
+      ),
+    [apply],
+  )
+
+  // Follow the projector window's real shape so verses and songs fill square
+  // or 4:3 displays without letterboxing.
   useEffect(() => {
-    const unfollow = followState<LivePayload>("live-output-changed", "get_live_output", apply)
-
-    // Esc hides the output, for when it covers the operator's only screen.
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") hideSelf("live")
-    }
-    window.addEventListener("keydown", onKey)
-
-    // Follow the projector window's real shape so verses and songs fill square
-    // or 4:3 displays without letterboxing.
     const node = rootRef.current
     const updateSize = (width: number, height: number) => {
       if (width <= 0 || height <= 0) return
@@ -191,52 +239,20 @@ export function LiveOutputView() {
     const ro =
       node && typeof ResizeObserver !== "undefined"
         ? new ResizeObserver(([entry]) => {
-            updateSize(entry.contentRect.width, entry.contentRect.height)
+            updateSize(entry!.contentRect.width, entry!.contentRect.height)
           })
         : null
     if (node) ro?.observe(node)
+    return () => ro?.disconnect()
+  }, [])
 
-    return () => {
-      unfollow()
-      window.removeEventListener("keydown", onKey)
-      ro?.disconnect()
-    }
-  }, [apply])
-
-  // Stream the verse canvas to the audience NDI output while its session is
-  // live. The Rust NdiRuntime decides that, so check on mount and on every
-  // ndi-config-changed. Frames keep going when nothing is live, so receivers
-  // see the clear canvas instead of holding the last verse.
-  useEffect(() => {
-    const capturer = new NdiCanvasCapturer()
-    let cancelled = false
-    const reconcile = async () => {
-      const status = await getNdiStatus(NDI_OUTPUT_IDS.audience)
-      if (cancelled) return
-      if (status?.active) {
-        if (seeThroughRef.current !== status.seeThrough) {
-          seeThroughRef.current = status.seeThrough
-          drawNdi(payloadRef.current)
-        }
-        capturer.start(() => ndiCanvasRef.current, {
-          outputId: NDI_OUTPUT_IDS.audience,
-          width: status.width,
-          height: status.height,
-          fps: status.fps,
-          version: () => ndiVersionRef.current,
-        })
-      } else {
-        capturer.stop()
-      }
-    }
-    void reconcile()
-    const unlisten = listen(NDI_CONFIG_EVENT, () => void reconcile())
-    return () => {
-      cancelled = true
-      capturer.stop()
-      void unlisten.then((fn) => fn())
-    }
-  }, [drawNdi])
+  useNdiCapture(NDI_OUTPUT_IDS.audience, {
+    canvas: ndiCanvasRef,
+    version: ndiVersionRef,
+    seeThrough: seeThroughRef,
+    drawing: ndi,
+    redraw: redrawNdi,
+  })
 
   const frame = renderFrame(payload, viewport)
   return (
@@ -346,16 +362,6 @@ function tellEnded(id: string, take: number | undefined, rev: number) {
 }
 
 /**
- * Put a player that has just loaded its clip where the take is. A seek that
- * reached the output is always this take's (the store strips older ones), and
- * a webview may drop a seek set before the clip loaded, so set it again here.
- */
-function startAt(v: HTMLVideoElement, media: MediaItem): void {
-  if (media.seekToken !== undefined && media.seekTime !== undefined) v.currentTime = media.seekTime
-  else seekToStart(v, media)
-}
-
-/**
  * Fullscreen image or video layer. The media settings drive playback
  * imperatively. `paused` toggles playback and `restartToken` seeks to 0, so
  * the operator's controls steer the live video without remounting it.
@@ -395,10 +401,11 @@ function OutputMedia({ media, take, rev = 0 }: { media: MediaItem; take?: number
     if (take !== syncedTake.current) {
       syncedTake.current = take
       applied.current = null
-      v.currentTime = trimStart(media)
       // `ended` can stay true until the rewind lands, and syncVideo does not
-      // play a player at its end.
-      if (!media.paused) void v.play().catch(() => {})
+      // play a player at its end. A clip Blank brings back comes with a seek,
+      // which syncVideo makes.
+      if (media.paused) goTo(v, trimStart(media))
+      else playFrom(v, trimStart(media))
     }
     const seeked = media.seekToken !== undefined && media.seekToken !== applied.current?.seekToken
     const restarted =
@@ -408,7 +415,9 @@ function OutputMedia({ media, take, rev = 0 }: { media: MediaItem; take?: number
     syncedRev.current = rev
     // A clip that held its last frame paused itself there. A seek back plays
     // it again unless the operator paused it.
-    if (seeked && !media.paused && v.paused) void v.play().catch(() => {})
+    if (seeked && !media.paused && v.paused) {
+      play(v)
+    }
     // Resumed at its end or out-point, the player stays there with nothing
     // left to play, so this is its end. A seek or restart moves it, though
     // `ended` can stay true until that seek lands.
@@ -417,10 +426,7 @@ function OutputMedia({ media, take, rev = 0 }: { media: MediaItem; take?: number
     // Loop is on and this player stopped at its end, for example it got there
     // just before the Loop frame did. Wrap it, as the main window's copy does.
     // A clip the operator paused stays put until Play.
-    else if (media.loop && !media.paused && !resumed && !restarted && atEnd(v, media)) {
-      v.currentTime = trimStart(media)
-      void v.play().catch(() => {})
-    }
+    else if (!media.paused && !resumed && !restarted && atEnd(v, media)) loopFromStart(v, media)
   }, [media, take, rev])
 
   // Keep playback inside [inPoint, outPoint] and loop the trimmed segment by hand.
@@ -429,13 +435,10 @@ function OutputMedia({ media, take, rev = 0 }: { media: MediaItem; take?: number
   const onTimeUpdate = () => {
     const v = videoRef.current
     if (!v || !reachedOut(v, media)) return
-    if (media.loop) {
-      v.currentTime = trimStart(media)
-      return
-    }
+    if (media.loop) return loopFromOut(v, media)
     const playing = !v.paused
-    v.pause()
-    if (media.outPoint != null && v.currentTime > media.outPoint) v.currentTime = media.outPoint
+    pause(v)
+    if (media.outPoint != null && v.currentTime > media.outPoint) goTo(v, media.outPoint)
     if (playing) tellEnded(media.id, take, syncedRev.current)
   }
 
@@ -457,9 +460,13 @@ function OutputMedia({ media, take, rev = 0 }: { media: MediaItem; take?: number
       loop={nativeLoop(media)}
       muted={media.mute}
       playsInline
+      onLoadStart={(e) => hideUntilPlaced(e.currentTarget, media)}
       onLoadedMetadata={(e) => startAt(e.currentTarget, media)}
       onTimeUpdate={onTimeUpdate}
-      onPlaying={(e) => report(e.currentTarget, true)}
+      onPlaying={(e) => {
+        report(e.currentTarget, true)
+        keepMoving(e.currentTarget)
+      }}
       onSeeked={(e) => report(e.currentTarget, false)}
       onEnded={(e) => {
         if (!loopFromStart(e.currentTarget, media)) tellEnded(media.id, take, syncedRev.current)

@@ -18,7 +18,7 @@ const EN_DASH = "–"
 export function formatPassageReference(verses: Verse[]): string {
   if (verses.length === 0) return ""
   const sorted = [...verses].sort((a, b) => a.verse - b.verse)
-  const { book_name, chapter } = sorted[0]
+  const { book_name, chapter } = sorted[0]!
 
   const runs: Array<[number, number]> = []
   for (const { verse } of sorted) {

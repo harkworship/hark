@@ -2,7 +2,15 @@
  * The page strip under the canvas, plus the slide thumbnail and zoom control
  * the grid view shares with it.
  */
-import { memo, useCallback, useMemo, useRef, useState, type KeyboardEvent } from "react"
+import {
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react"
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -14,15 +22,20 @@ import {
   PlusIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { cn } from "@/lib/utils"
+import { startMove } from "@/lib/dragged"
+import { ALT } from "@/lib/keys"
+import { scrollBehavior } from "@/lib/motion"
+import { cn, SKIP_OUT_OF_VIEW } from "@/lib/utils"
 import { flattenForDisplay } from "@/lib/flatten-slide"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { Slide, SlideMaster } from "@/types/presentation"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
-import { StudioMenu, Tip, type MenuSpec } from "../shell"
+import { StudioContextMenu, StudioMenu, Tip, type MenuSpec } from "../shell"
+import { deleteSlides, refocusIfLost } from "./actions"
 import { TRANSITION_PRESETS, slideMenu, slideMenuTitle } from "./menus"
-import { slideTitle } from "./ops"
+import { slideTitle } from "@/lib/slide-title"
 import { dropIndex, gapAt, shiftIndex } from "./slide-order"
+import { useSlidesMenu } from "./slides-menu"
 import { ZOOM_STEPS, stepZoom, studioUi, useStudioUi } from "./studio-ui"
 
 const ps = () => usePresentationStore.getState()
@@ -38,7 +51,13 @@ export const SlideThumb = memo(function SlideThumb({
   size?: { w: number; h: number }
 }) {
   const flat = useMemo(() => flattenForDisplay(slide, master, size), [slide, master, size])
-  return <ScaledSlideView slide={flat} className="absolute inset-0" />
+  return (
+    <ScaledSlideView
+      slide={flat}
+      videos="still"
+      className={cn("absolute inset-0", SKIP_OUT_OF_VIEW)}
+    />
+  )
 })
 
 /** The small "Fade" style mark on a slide with its own transition. */
@@ -65,8 +84,22 @@ export function HiddenBadge() {
 }
 
 /** The "…" on a slide, with the shared slide menu. */
-export function SlideMenuButton({ slideId, className }: { slideId: string; className?: string }) {
-  const spec = useCallback((): MenuSpec => slideMenu(slideId), [slideId])
+export const SlideMenuButton = memo(function SlideMenuButton({
+  slideId,
+  index,
+  tabbable,
+  hints,
+  className,
+}: {
+  slideId: string
+  index: number
+  /** Only the slide Tab lands on has a menu Tab stops at, so a long deck isn't a hundred stops. */
+  tabbable: boolean
+  /** Name the keys that do the same, for where a slide has them. */
+  hints?: boolean
+  className?: string
+}) {
+  const spec = useCallback((): MenuSpec => slideMenu(slideId, hints), [slideId, hints])
   const [open, setOpen] = useState(false)
   return (
     <StudioMenu
@@ -80,9 +113,10 @@ export function SlideMenuButton({ slideId, className }: { slideId: string; class
       trigger={
         <button
           type="button"
-          aria-label="Slide options"
+          tabIndex={tabbable ? 0 : -1}
+          aria-label={`Slide ${index + 1} options`}
           className={cn(
-            "flex size-7 items-center justify-center rounded-full bg-ink/85 text-text outline-none hover:bg-control focus-visible:shadow-focus data-[state=open]:bg-chalk data-[state=open]:text-ink",
+            "relative flex size-7 items-center justify-center rounded-full bg-ink/85 text-text outline-none after:absolute after:-inset-1 hover:bg-control focus-visible:shadow-focus data-[state=open]:bg-chalk data-[state=open]:text-ink",
             className,
           )}
         >
@@ -91,7 +125,10 @@ export function SlideMenuButton({ slideId, className }: { slideId: string; class
       }
     />
   )
-}
+})
+
+/** On a narrow stage the sizes in the menu do the zooming, and the slides get the room. */
+const ZOOM_STEP = "rounded-full @max-[640px]/stage:hidden"
 
 /** − Fit + with a menu of fixed sizes on the middle label. */
 export function ZoomControl({
@@ -119,7 +156,7 @@ export function ZoomControl({
         <Button
           variant="ghost"
           size="icon-sm"
-          className="rounded-full"
+          className={ZOOM_STEP}
           aria-label="Zoom out"
           onClick={onOut}
           disabled={!canOut}
@@ -135,7 +172,7 @@ export function ZoomControl({
           <button
             type="button"
             aria-label={`Zoom ${label}. Pick a size`}
-            className="h-8 min-w-14 rounded-full px-2 text-[14px] font-medium text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"
+            className="relative z-1 h-8 min-w-14 rounded-full px-2 text-[14px] font-medium text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"
           >
             {label}
           </button>
@@ -145,7 +182,7 @@ export function ZoomControl({
         <Button
           variant="ghost"
           size="icon-sm"
-          className="rounded-full"
+          className={ZOOM_STEP}
           aria-label="Zoom in"
           onClick={onIn}
           disabled={!canIn}
@@ -175,14 +212,14 @@ export function CanvasZoom() {
       label={zoom === null ? "Fit" : `${Math.round(zoom * 100)}%`}
       onOut={() => studioUi.set({ zoom: stepZoom(cur, -1) })}
       onIn={() => studioUi.set({ zoom: stepZoom(cur, 1) })}
-      canOut={cur > ZOOM_STEPS[0] + 0.001}
-      canIn={cur < ZOOM_STEPS[ZOOM_STEPS.length - 1] - 0.001}
+      canOut={cur > ZOOM_STEPS[0]! + 0.001}
+      canIn={cur < ZOOM_STEPS[ZOOM_STEPS.length - 1]! - 0.001}
       menu={menu}
     />
   )
 }
 
-function StripThumb({
+const StripThumb = memo(function StripThumb({
   slide,
   index,
   master,
@@ -220,7 +257,7 @@ function StripThumb({
         data-strip-button={slide.id}
         tabIndex={tabbable ? 0 : -1}
         aria-current={active ? "page" : undefined}
-        aria-label={`Slide ${index + 1}, ${title}${slide.hidden ? ", hidden" : ""}. Alt and arrows move it.`}
+        aria-label={`Slide ${index + 1}, ${title}${slide.hidden ? ", hidden" : ""}. ${ALT.trim()} and arrows move it.`}
         onClick={() => {
           studioUi.set({ templatePreview: null, slideSel: [slide.id] })
           ps().setActiveSlide(slide.id)
@@ -239,6 +276,8 @@ function StripThumb({
       </button>
       <SlideMenuButton
         slideId={slide.id}
+        index={index}
+        tabbable={tabbable}
         className={cn(
           "absolute top-1.5 right-1.5",
           !active &&
@@ -253,6 +292,26 @@ function StripThumb({
       </div>
     </div>
   )
+})
+
+/** Show each scroll arrow only when there is more to see that way. */
+function showArrows(list: HTMLElement) {
+  const arrow = (way: string) =>
+    list.parentElement?.querySelector<HTMLElement>(`[data-strip-${way}]`)
+  const left = arrow("left")
+  const right = arrow("right")
+  if (left) left.hidden = list.scrollLeft <= 2
+  if (right) right.hidden = list.scrollLeft + list.clientWidth >= list.scrollWidth - 2
+}
+
+/** Scroll until the whole slide shows. */
+function bringIn(list: HTMLElement, id: string | null) {
+  const tile = id && list.querySelector(`[data-strip-slide="${id}"]`)
+  // An arrow that comes or goes changes the strip's width, so look again after.
+  for (let i = 0; i < 2; i++) {
+    if (tile) tile.scrollIntoView({ block: "nearest", inline: "nearest" })
+    showArrows(list)
+  }
 }
 
 /** Thumbnails of every slide, Add slide, Master, Grid view and zoom. */
@@ -265,20 +324,22 @@ export function PageStrip() {
   const scroller = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState<string | null>(null)
   const [gap, setGap] = useState<number | null>(null)
-  const [edges, setEdges] = useState({ left: false, right: false })
   const [said, setSaid] = useState("")
+  const { menu, aim } = useSlidesMenu()
 
-  // Show the scroll arrows only when there is more to see that way.
   const scrollRef = useCallback((node: HTMLDivElement | null) => {
     scroller.current = node
     if (!node) return
-    const check = () =>
-      setEdges({
-        left: node.scrollLeft > 2,
-        right: node.scrollLeft + node.clientWidth < node.scrollWidth - 2,
-      })
-    const ro = new ResizeObserver(check)
+    const row = node.parentElement!
+    const check = () => showArrows(node)
+    // The row keeps its size when an arrow comes or goes, so slides scrolled to
+    // by hand stay put. A drawer or the window takes room from the row itself.
+    const ro = new ResizeObserver((sized) => {
+      if (!sized.some((s) => s.target === row)) return check()
+      bringIn(node, ps().masterMode ? null : ps().activeSlideId)
+    })
     ro.observe(node)
+    ro.observe(row)
     node.addEventListener("scroll", check, { passive: true })
     return () => {
       ro.disconnect()
@@ -286,13 +347,25 @@ export function PageStrip() {
     }
   }, [])
 
+  const count = slides?.length
+  useLayoutEffect(() => {
+    const list = scroller.current
+    if (!list) return
+    const current = masterMode ? null : activeSlideId
+    bringIn(list, current)
+    // Undo can bring back another slide than the one with the keys, and Delete
+    // must take the one on the canvas.
+    if (current && list.contains(document.activeElement?.closest("[data-strip-button]") ?? null)) {
+      list.querySelector<HTMLElement>(`[data-strip-button="${current}"]`)?.focus()
+    }
+  }, [activeSlideId, masterMode, count, size])
+
   if (!slides || !master) return null
 
   const focusSlide = (id: string) =>
     requestAnimationFrame(() => {
-      const b = document.querySelector<HTMLElement>(`[data-strip-button="${id}"]`)
-      b?.focus()
-      b?.scrollIntoView({ block: "nearest", inline: "nearest" })
+      document.querySelector<HTMLElement>(`[data-strip-button="${id}"]`)?.focus()
+      if (scroller.current) bringIn(scroller.current, id)
     })
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -318,14 +391,27 @@ export function PageStrip() {
       }
     } else if (e.key === "Home" || e.key === "End") {
       e.preventDefault()
-      const next = e.key === "Home" ? slides[0] : slides[slides.length - 1]
+      const next = e.key === "Home" ? slides[0]! : slides[slides.length - 1]!
       ps().setActiveSlide(next.id)
       focusSlide(next.id)
+    } else if (e.key === "Delete" || e.key === "Backspace") {
+      e.preventDefault()
+      if (!deleteSlides([id])) return
+      studioUi.set({ templatePreview: null, slideSel: [] })
+      setSaid("Slide deleted")
+      // The slide that moved up into the place of this one.
+      focusSlide((slides[i + 1] ?? slides[i - 1])!.id)
     }
   }
 
+  const addSlide = () => {
+    ps().insertSlide(masterMode ? null : activeSlideId)
+    const added = ps().activeSlideId
+    if (added) focusSlide(added)
+  }
+
   const scrollBy = (dir: number) =>
-    scroller.current?.scrollBy({ left: dir * 300, behavior: "smooth" })
+    scroller.current?.scrollBy({ left: dir * 300, behavior: scrollBehavior() })
 
   return (
     <div className="flex h-[112px] shrink-0 items-center gap-2 px-4">
@@ -343,85 +429,100 @@ export function PageStrip() {
           Master
         </button>
       </Tip>
-      {edges.left && (
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Scroll slides left"
-          onClick={() => scrollBy(-1)}
-        >
-          <ChevronLeftIcon />
-        </Button>
-      )}
-      <div
-        ref={scrollRef}
-        role="group"
-        aria-label="Slides. Arrows go between them."
-        onKeyDown={onKeyDown}
-        className="flex min-w-0 flex-1 gap-3.5 overflow-x-auto px-2 pt-2 [scrollbar-width:none]"
-        onDragOver={(e) => {
-          if (!drag) return
-          const tile = (e.target as HTMLElement).closest<HTMLElement>("[data-strip-slide]")
-          if (!tile) return
-          e.preventDefault()
-          const i = slides.findIndex((s) => s.id === tile.dataset.stripSlide)
-          const r = tile.getBoundingClientRect()
-          setGap(gapAt(i, e.clientX, r.left, r.right))
-        }}
-        onDrop={(e) => {
-          e.preventDefault()
-          if (drag && gap !== null) ps().moveSlides([drag], dropIndex(slides, [drag], gap))
-          setDrag(null)
-          setGap(null)
-        }}
-        onDragStart={(e) => {
-          const id = (e.target as HTMLElement).dataset.stripButton
-          if (!id) return
-          setDrag(id)
-          e.dataTransfer.effectAllowed = "move"
-        }}
-        onDragEnd={() => {
-          setDrag(null)
-          setGap(null)
-        }}
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        data-strip-left
+        hidden
+        aria-label="Scroll slides left"
+        onClick={() => scrollBy(-1)}
       >
-        {slides.map((s, i) => (
-          <StripThumb
-            key={s.id}
-            slide={s}
-            index={i}
-            master={master}
-            size={size}
-            active={!masterMode && s.id === activeSlideId}
-            tabbable={masterMode ? i === 0 : s.id === activeSlideId}
-            gap={gap === i ? "before" : gap === i + 1 && i === slides.length - 1 ? "after" : null}
-          />
-        ))}
-      </div>
-      {edges.right && (
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Scroll slides right"
-          onClick={() => scrollBy(1)}
+        <ChevronLeftIcon />
+      </Button>
+      <StudioContextMenu {...menu}>
+        <div
+          ref={scrollRef}
+          role="group"
+          aria-label="Slides. Arrows go between them, Delete takes one off."
+          onKeyDown={onKeyDown}
+          {...aim}
+          className="flex min-w-0 flex-1 scroll-px-2 gap-3.5 overflow-x-auto px-2 pt-2 [scrollbar-width:none]"
+          onDragOver={(e) => {
+            if (!drag) return
+            const tile = (e.target as HTMLElement).closest<HTMLElement>("[data-strip-slide]")
+            // The landing line sits between thumbs, so letting go on it counts too.
+            if (tile || gap !== null) e.preventDefault()
+            if (!tile) return
+            const i = slides.findIndex((s) => s.id === tile.dataset.stripSlide)
+            const r = tile.getBoundingClientRect()
+            setGap(gapAt(i, e.clientX, r.left, r.right))
+          }}
+          onDrop={(e) => {
+            e.preventDefault()
+            if (drag && gap !== null) ps().moveSlides([drag], dropIndex(slides, [drag], gap))
+            setDrag(null)
+            setGap(null)
+          }}
+          onDragStart={(e) => {
+            const id = (e.target as HTMLElement).dataset.stripButton
+            if (!id) return
+            setDrag(id)
+            startMove(e)
+          }}
+          onDragEnd={() => {
+            setDrag(null)
+            setGap(null)
+          }}
         >
-          <ChevronRightIcon />
-        </Button>
-      )}
+          {slides.map((s, i) => (
+            <StripThumb
+              key={s.id}
+              slide={s}
+              index={i}
+              master={master}
+              size={size}
+              active={!masterMode && s.id === activeSlideId}
+              tabbable={masterMode ? i === 0 : s.id === activeSlideId}
+              gap={gap === i ? "before" : gap === i + 1 && i === slides.length - 1 ? "after" : null}
+            />
+          ))}
+        </div>
+      </StudioContextMenu>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        data-strip-right
+        hidden
+        aria-label="Scroll slides right"
+        onClick={() => scrollBy(1)}
+      >
+        <ChevronRightIcon />
+      </Button>
       <Tip label="Add a blank slide after this one">
         <button
           type="button"
-          onClick={() => ps().insertSlide(masterMode ? null : activeSlideId)}
+          onClick={addSlide}
           className="flex h-[74px] w-[74px] shrink-0 flex-col items-center justify-center gap-1 rounded-sm border border-dashed border-control-line text-xs text-text-2 outline-none hover:bg-control focus-visible:shadow-focus"
         >
           <PlusIcon className="size-4" aria-hidden />
           Add slide
         </button>
       </Tip>
-      <Button variant="secondary" size="sm" onClick={() => studioUi.set({ view: "grid" })}>
-        <LayoutGridIcon />
-        Grid view
-      </Button>
+      <Tip label="See every slide at once">
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => {
+            // A side panel has nothing to set in the grid. The grid opens on the
+            // slide on the canvas, not on one picked before it.
+            studioUi.set({ view: "grid", panel: null, slideSel: [] })
+            refocusIfLost()
+          }}
+        >
+          <LayoutGridIcon />
+          <span className="@max-[640px]/stage:sr-only">Grid view</span>
+        </Button>
+      </Tip>
       <CanvasZoom />
       <span className="sr-only" role="status">
         {said}

@@ -12,7 +12,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { island, type LostScreen } from "@/engine/island"
 import { crashDetails } from "@/lib/crash"
-import { emptyScheduleKeepingCopy, noteCrash, saveBeforeReload } from "@/lib/crash-recovery"
+import { emptyScheduleKeepingCopy, noteCrash, saveBeforeReload } from "@/engine/crash-recovery"
 import { cn } from "@/lib/utils"
 import { useOutputStore } from "@/stores/output-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
@@ -46,15 +46,15 @@ function lostLine({ name, why }: Pick<LostScreen, "name" | "why">): string {
   return `${name} was disconnected before this, ${sees}`
 }
 
-/**
- * What the control window shows when it hits a render error: a calm card with
- * Reload and the details to send on.
- */
 /** A ref callback that does not change, so a re-render does not pull focus back. */
 function focusOnce(el: HTMLElement | null) {
   el?.focus()
 }
 
+/**
+ * What the control window shows when it hits a render error: a calm card with
+ * Reload and the details to send on.
+ */
 export function CrashCard({
   error,
   componentStack,
@@ -151,7 +151,7 @@ export function CrashCard({
           )}
           <Fact icon={SaveIcon} title="Your work">
             {lost
-              ? "Some recent changes could not be saved, and Reload Hark will lose them."
+              ? "Some recent changes couldn't be saved, and Reload Hark will lose them."
               : "Hark saves your schedule, songs and sermon summary just before it reloads."}
           </Fact>
           {still.listening && (
@@ -188,9 +188,9 @@ export function CrashCard({
         {looping && (
           <p role="status" className="text-compact text-text-2">
             {resetFailed === "save"
-              ? "Hark could not save your latest changes first, so the schedule was left as it is. Try again, or reload."
+              ? "Hark couldn't save your latest changes first, so the schedule was left as it is. Try again, or reload."
               : resetFailed === "empty"
-                ? "Hark could not empty the schedule. Reload again, or send the details."
+                ? "Hark couldn't empty the schedule. Reload again, or send the details."
                 : "Hark has crashed twice in a row. Starting with an empty schedule first keeps a copy of the old one in schedule.json, under a name that starts with items-backup and ends with the date and time."}
           </p>
         )}

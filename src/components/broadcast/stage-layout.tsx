@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react"
 import { fitFontSize } from "@/lib/song-style"
-import type { StageCurrent, StageNext } from "@/lib/stage-sync"
+import { nextLine, type StageCurrent, type StageData } from "@/lib/stage-text"
 
 /** The surrounding box owns its size. Only remeasure when it or its text changes. */
 function StageText({ text, className }: { text: string; className: string }) {
@@ -42,14 +42,16 @@ function StageText({ text, className }: { text: string; className: string }) {
 export function StageLayout({
   current,
   clock,
-  next,
+  coming,
   message,
 }: {
   current: StageCurrent
   clock: string
-  next: StageNext | null
+  coming: Pick<StageData, "next" | "planOver"> | null
   message: string
 }) {
+  const next = coming?.next
+  const line = nextLine(coming)
   return (
     <div className="absolute inset-0 flex flex-col gap-[2cqmin] overflow-hidden p-[4cqmin] font-sans text-white">
       <div className="flex shrink-0 items-center justify-between gap-[3cqmin]">
@@ -70,17 +72,19 @@ export function StageLayout({
         text={current.text}
         className="flex min-h-0 flex-1 items-center overflow-hidden text-[7cqmin] font-semibold"
       />
-      <div className="shrink-0 border-t border-white/20 pt-[2cqmin]">
-        <div className="truncate text-[2.5cqmin] font-semibold tracking-widest text-white/40 uppercase">
-          {next ? `Next: ${next.label}` : "End of plan"}
+      {line && (
+        <div className="shrink-0 border-t border-white/20 pt-[2cqmin]">
+          <div className="truncate text-[2.5cqmin] font-semibold tracking-widest text-white/40 uppercase">
+            {line}
+          </div>
+          {next?.text && (
+            <StageText
+              text={next.text}
+              className="mt-[1cqmin] h-[14cqmin] overflow-hidden text-[4cqmin] text-white/70"
+            />
+          )}
         </div>
-        {next?.text && (
-          <StageText
-            text={next.text}
-            className="mt-[1cqmin] h-[14cqmin] overflow-hidden text-[4cqmin] text-white/70"
-          />
-        )}
-      </div>
+      )}
     </div>
   )
 }

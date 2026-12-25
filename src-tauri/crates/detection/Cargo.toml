@@ -2,6 +2,7 @@
 name = "hark-detection"
 version = "0.1.0"
 edition = "2021"
+publish = false
 
 [lints]
 workspace = true
@@ -12,7 +13,6 @@ serde_json.workspace = true
 log.workspace = true
 thiserror.workspace = true
 aho-corasick = "1"
-lru = "0.12"
 hark-bible = { path = "../bible" }
 
 # Optional heavy dependencies for real embedding / vector search

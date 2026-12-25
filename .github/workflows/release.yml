@@ -5,6 +5,11 @@
 #   git tag v0.2.0 && git push origin v0.2.0       # the version in tauri.conf.json
 #   git tag v0.2.0-rc.1 && git push origin v0.2.0-rc.1   # a test build, marked pre-release
 #
+# To find out whether every installer still builds without making a release,
+# press Run workflow on the Actions page. That builds and checks all five,
+# keeps them on the run for 3 days and touches no release. The same trial runs
+# by itself every night that main holds something it hasn't built yet.
+#
 # Set the repository variable NDI_ACCEPT_LICENSE to yes after accepting the
 # NDI SDK licence. Never accept it on behalf of a maintainer.
 # Secrets on harkworship/hark:
@@ -22,6 +27,9 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+  schedule:
+    - cron: "37 1 * * *"
 
 permissions:
   contents: read
@@ -39,17 +47,53 @@ env:
   ORT_INTEL_SHA256: af3588c0eda4d392fea17e635efe47f77348801ed667687e1007afe8a16d1186
 
 jobs:
+  news:
+    name: Look for something new to build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      build: ${{ steps.look.outputs.build }}
+    steps:
+      # A tag or a press of the button always builds.
+      - name: Skip a night when this commit already built
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          good=0
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            good="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=1" --jq .total_count)"
+          fi
+          if [ "$good" = 0 ]; then build=true; else build=false; fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
   checks:
+    needs: news
+    if: needs.news.outputs.build == 'true'
     uses: ./.github/workflows/checks.yml
+
+  dependencies:
+    needs: news
+    if: needs.news.outputs.build == 'true'
+    uses: ./.github/workflows/dependencies.yml
+    with:
+      shipped-only: true
 
   preflight:
     name: Check release inputs
+    needs: news
+    if: needs.news.outputs.build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
 
       - name: Check the tag matches the app version
+        if: github.event_name == 'push'
         run: |
           version="${GITHUB_REF_NAME#v}"
           base="${version%%-*}"
@@ -70,6 +114,7 @@ jobs:
           exit 1
 
       - name: Check the releases token is set
+        if: github.event_name == 'push'
         env:
           RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
@@ -80,7 +125,7 @@ jobs:
 
   build:
     name: ${{ matrix.name }}
-    needs: [preflight, checks]
+    needs: [preflight, checks, dependencies]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
@@ -104,15 +149,15 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v5
-
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          bun-version: 1.4.5
+          persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/javascript
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/rust
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri -> target
           key: ${{ matrix.os }}
@@ -123,11 +168,8 @@ jobs:
       - name: Install Linux build tools
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2t64 \
-            libasound2-dev libssl-dev cmake clang libclang-dev file \
-            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+          bash scripts/ci-linux-packages.sh patchelf libfuse2t64 file \
+            gstreamer1.0-plugins-{base,good,bad} gstreamer1.0-libav
 
       # whisper-rs-sys runs bindgen, which needs libclang. The runner has LLVM
       # but doesn't put it on LIBCLANG_PATH.
@@ -153,7 +195,8 @@ jobs:
               tools="$(mktemp -d)"
               curl --retry 3 -fsSL https://constexpr.org/innoextract/files/innoextract-1.9-windows.zip -o "$tools/inno.zip"
               echo "6989342c9b026a00a72a38f23b62a8e6a22cc5de69805cf47d68ac2fec993065  $tools/inno.zip" | sha256sum -c
-              unzip -q "$tools/inno.zip" innoextract.exe -d "$tools"
+              # Git's bash on the runner has no unzip. 7-Zip comes with the image.
+              (cd "$tools" && 7z x inno.zip innoextract.exe > /dev/null)
               export PATH="$tools:$PATH"
               ;;
             macOS)
@@ -180,6 +223,12 @@ jobs:
           test -f "${dir}/${ORT_INTEL_RELEASE}/libonnxruntime.a"
           echo "ORT_LIB_LOCATION=${dir}/${ORT_INTEL_RELEASE}" >> "$GITHUB_ENV"
 
+      - name: Fetch the AppImage tools
+        if: runner.os == 'Linux'
+        run: |
+          runtime="$(bash scripts/fetch-appimage-tools.sh)"
+          echo "$runtime" >> "$GITHUB_ENV"
+
       # sdk/ndi/macos/libndi.dylib is universal (~27 MB x86_64 + ~4 MB arm64).
       # Keep only the slice this single-arch Mac installer runs on.
       - name: Thin libndi.dylib to this Mac architecture
@@ -198,6 +247,8 @@ jobs:
           API_KEY: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY || '' }}
           API_ISSUER: ${{ runner.os == 'macOS' && secrets.APPLE_API_ISSUER || '' }}
           API_KEY_P8: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY_P8 || '' }}
+          # Without this Tauri leaves the disk image's picture and icon places out on CI.
+          TAURI_BUNDLER_DMG_IGNORE_CI: "true"
         run: |
           if [ "$RUNNER_OS" = macOS ]; then
             if [ -n "$CERT" ] && [ -n "$CERT_PASSWORD" ] && [ -n "$IDENTITY" ] && [ -n "$API_KEY" ] && [ -n "$API_ISSUER" ] && [ -n "$API_KEY_P8" ]; then
@@ -273,8 +324,33 @@ jobs:
           diff -qr sdk/ndi/bundle "$resources/ndi"
           test -s "$resources/ndi/libndi.so.6"
 
+      # Everything above can pass on a Hark that shows an empty window, so each
+      # one is installed and opened the way a church would.
+      - name: Open the AppImage and the Debian installer
+        if: runner.os == 'Linux'
+        run: |
+          bundle="$PWD/src-tauri/target/release/bundle"
+          # Opened without this, a new AppImage shows its installer window first.
+          xvfb-run --auto-servernum bash scripts/ci-start-installed.sh "$bundle"/appimage/*.AppImage --open-in-place
+          sudo apt-get install -y --no-install-recommends "$bundle"/deb/*.deb
+          xvfb-run --auto-servernum bash scripts/ci-start-installed.sh /usr/bin/Hark
+
+      - name: Install and open the Windows installer
+        if: runner.os == 'Windows'
+        run: |
+          MSYS_NO_PATHCONV=1 src-tauri/target/release/bundle/nsis/*-setup.exe /S
+          bash scripts/ci-start-installed.sh "$(cygpath "$LOCALAPPDATA")/Hark/Hark.exe"
+
+      - name: Open the Mac application from its disk image
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" src-tauri/target/release/bundle/dmg/*.dmg
+          cp -R "$RUNNER_TEMP/dmg/Hark.app" "$RUNNER_TEMP/"
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          bash scripts/ci-start-installed.sh "$RUNNER_TEMP/Hark.app/Contents/MacOS/Hark"
+
       - name: Save this platform's installers
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: installers-${{ matrix.os }}
           if-no-files-found: error
@@ -289,10 +365,11 @@ jobs:
   draft:
     name: Draft release
     needs: build
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: installers-*
           path: installers
@@ -315,13 +392,18 @@ jobs:
           tag="$GITHUB_REF_NAME"
           version="${tag#v}"
           base="${version%%-*}"
-          if prior=$(gh release view "$tag" --repo "$RELEASES_REPO" --json isDraft,body); then
+          if prior=$(gh release view "$tag" --repo "$RELEASES_REPO" --json isDraft,body 2> why.txt); then
             jq -e --arg sha "$GITHUB_SHA" '.isDraft and (.body | contains($sha))' <<< "$prior" > /dev/null || {
               echo "::error::Refusing to change a published release or a draft from a different commit."
               exit 1
             }
             echo "Release ${tag} already exists on ${RELEASES_REPO}. New files will replace old ones."
             exit 0
+          elif [ "$(cat why.txt)" != "release not found" ]; then
+            # A lost connection or an expired token says nothing about whether
+            # there is a release already.
+            echo "::error::Couldn't look for an earlier release: $(cat why.txt)"
+            exit 1
           fi
           flags=(--draft --title "Hark ${version}")
           case "$tag" in *-*) flags+=(--prerelease) ;; esac
@@ -342,4 +424,13 @@ jobs:
       - name: Attach verified installers and checksums
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
-        run: gh release upload "$GITHUB_REF_NAME" files/* --repo "$RELEASES_REPO" --clobber
+        run: |
+          gh release upload "$GITHUB_REF_NAME" files/* --repo "$RELEASES_REPO" --clobber
+          # A draft with a file missing or cut short looks ready to publish.
+          (cd files && stat -c '%n %s' ./* | sed 's|^\./||' | sort) > sent.txt
+          gh release view "$GITHUB_REF_NAME" --repo "$RELEASES_REPO" --json assets \
+            --jq '.assets[] | "\(.name) \(.size)"' | sort > held.txt
+          diff sent.txt held.txt || {
+            echo "::error::The draft doesn't hold the files this run made. Don't publish it."
+            exit 1
+          }

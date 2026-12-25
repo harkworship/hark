@@ -5,6 +5,7 @@
  * (dropper-overlay.tsx).
  */
 import type { SlideGradient } from "@/types/presentation"
+import { filterPixels, filterSteps } from "@/lib/css-filter"
 import { colourAt } from "./gradient"
 
 /**
@@ -61,12 +62,10 @@ export function sampleSlideAt(x: number, y: number): Sample {
   return sampler ? sampler(x, y) : null
 }
 
-const hex2 = (n: number) => Math.round(n).toString(16).padStart(2, "0")
+/** One pixel as a canvas gives it. */
+type Rgba = [number, number, number, number]
 
-/** `rgb()` or `rgba()` as the browser computes it, as hex. Null when it is see-through. */
-export function cssColourHex(css: string): string | null {
-  return cssColour(css)?.hex ?? null
-}
+const hex2 = (n: number) => Math.round(n).toString(16).padStart(2, "0")
 
 /** A computed CSS colour and how opaque it is, or null when it's fully clear. */
 export function cssColour(css: string): { hex: string; alpha: number } | null {
@@ -76,7 +75,7 @@ export function cssColour(css: string): { hex: string; alpha: number } | null {
   if (!m) return null
   const a = m[4] === undefined ? 1 : m[4].endsWith("%") ? parseFloat(m[4]) / 100 : Number(m[4])
   if (a === 0) return null
-  return { hex: `#${hex2(+m[1])}${hex2(+m[2])}${hex2(+m[3])}`, alpha: a }
+  return { hex: `#${hex2(+m[1]!)}${hex2(+m[2]!)}${hex2(+m[3]!)}`, alpha: a }
 }
 
 /** `top` laid over `below` at opacity `a`, as the screen shows it. */
@@ -158,30 +157,6 @@ export function fitPoint(
 let dot: CanvasRenderingContext2D | null = null
 
 /**
- * A CSS filter of brightness and contrast, as a sum on one pixel's red, green
- * and blue (0 to 255). Null when the filter has anything else in it. For a
- * webview whose canvas has no `filter`, so a picture made brighter still
- * reads as it shows.
- */
-export function filterByHand(filter: string): ((c: number) => number) | null {
-  const steps: ((c: number) => number)[] = []
-  const rest = filter.replace(/(brightness|contrast)\(\s*([\d.]+)(%?)\s*\)/g, (_, fn, n, pc) => {
-    const k = Number(n) / (pc ? 100 : 1)
-    steps.push(fn === "brightness" ? (c) => c * k : (c) => (c - 127.5) * k + 127.5)
-    return ""
-  })
-  if (rest.trim() && rest.trim() !== "none") return null
-  return (c) =>
-    Math.min(
-      255,
-      Math.max(
-        0,
-        steps.reduce((v, step) => step(v), c),
-      ),
-    )
-}
-
-/**
  * The colour of one pixel of a picture or video frame, through the filters
  * that change each pixel on its own (brightness, contrast and the like). A
  * blur is left out, because one pixel can't show it.
@@ -198,15 +173,17 @@ function dotHex(source: CanvasImageSource, u: number, v: number, filter = "none"
   const wanted = filter.replace(/(blur|drop-shadow)\([^)]*\)/g, "").trim() || "none"
   // Some webviews' canvases have no filter, and setting one does nothing there.
   const own = "filter" in dot
-  const hand = own || wanted === "none" ? (c: number) => c : filterByHand(wanted)
+  const hand = own ? [] : filterSteps(wanted)
   // A filter Hark can't work out by hand would give the wrong colour.
   if (!hand) return false
   if (own) dot.filter = wanted
   try {
     dot.drawImage(source, Math.floor(u), Math.floor(v), 1, 1, 0, 0, 1, 1)
-    const [R, G, B, A] = dot.getImageData(0, 0, 1, 1).data
+    const px = dot.getImageData(0, 0, 1, 1).data
+    filterPixels(px, 1, 1, hand)
+    const [R, G, B, A] = px as unknown as Rgba
     if (A === 0) return null
-    return `#${hex2(hand(R))}${hex2(hand(G))}${hex2(hand(B))}${A === 255 ? "" : hex2(A)}`
+    return `#${hex2(R)}${hex2(G)}${hex2(B)}${A === 255 ? "" : hex2(A)}`
   } catch {
     // A picture another origin sent without leave to read it.
     return false
@@ -271,8 +248,8 @@ function copyOfVideo(src: string): HTMLVideoElement {
   const i = clips.findIndex((c) => c.src === src)
   if (i >= 0) {
     const [c] = clips.splice(i, 1)
-    clips.push(c)
-    return c.video
+    clips.push(c!)
+    return c!.video
   }
   while (clips.length >= MAX_CLIPS) drop(clips.shift()!.video)
   const video = document.createElement("video")
@@ -360,7 +337,7 @@ export function canvasHexAt(
     // A canvas that drew a picture from another origin can't be read.
     return false
   }
-  const [R, G, B, A] = px
+  const [R, G, B, A] = px as unknown as Rgba
   const below = A < 255 && under ? under() : null
   // What shows through can't be read, so neither can the mix.
   if (below === false) return false

@@ -136,9 +136,13 @@ async function post(path, body, headers = {}) {
   const r = await fetch(BASE + path, { method: "POST", headers, body: JSON.stringify(body) })
   return [r.status, await r.json().catch(() => null)]
 }
-async function openEvents(role, key = KEY) {
+async function openEvents(role, key = KEY, host = H) {
   const r = await fetch(BASE + "/api/v1/events", {
-    headers: hdr({ "x-hark-key": key, ...(role ? { "x-hark-role": role } : {}) }),
+    headers: {
+      "x-hark-host": host,
+      "x-hark-key": key,
+      ...(role ? { "x-hark-role": role } : {}),
+    },
   })
   const reader = r.body.getReader()
   const dec = new TextDecoder()
@@ -888,26 +892,84 @@ async function main() {
     (await h6b.closed) === 4005,
   )
 
+  // More streams than one host may hold: the newest gets in and the oldest is ended.
+  {
+    const H8 = randomBytes(16).toString("hex")
+    const h8 = connectHark(H8, TOKEN, sha(KEY), sha(PKEY))
+    let phones = 0
+    h8.ws.addEventListener("message", (e) => {
+      const m = JSON.parse(e.data)
+      if (m.type === "clients") phones = m.preacher + m.operator
+    })
+    await h8.opened
+    h8.hello()
+    h8.ws.send(
+      JSON.stringify({
+        type: "status",
+        preacher: snap("preacher", 1),
+        operator: snap("operator", 1),
+      }),
+    )
+    const reaches = async (test) => {
+      for (let i = 0; i < 100 && !test(); i++) await sleep(50)
+      return test()
+    }
+    const open = (role, key) => openEvents(role, key, H8)
+    const oldest = await open("operator", KEY)
+    let oldestEnded = false
+    void oldest.done.then(() => (oldestEnded = true))
+    const next = await open("operator", KEY)
+    let nextEnded = false
+    void next.done.then(() => (nextEnded = true))
+    const rest = await Promise.all(Array.from({ length: 126 }, () => open("preacher", PKEY)))
+    check(
+      "128 phones on one host all keep their stream",
+      (await reaches(() => phones === 128)) && !oldestEnded,
+      String(phones),
+    )
+    const extra = await open("operator", KEY)
+    check(
+      "one more is let in and told the status at once",
+      extra.r.status === 200 && (await reaches(() => extra.events.length > 0)),
+    )
+    check("... the oldest is ended to make room", await reaches(() => oldestEnded))
+    check("... nobody else is, and Hark is told 128", !nextEnded && phones === 128, String(phones))
+    const again = await open("operator", KEY)
+    check(
+      "the phone that lost its place gets straight back in",
+      again.r.status === 200 && (await reaches(() => again.events.length > 0)),
+    )
+    for (const s of [next, extra, again, ...rest]) s.cancel()
+    h8.ws.send('{"type":"bye"}')
+    await h8.closed
+  }
+
   // Last: the directory-wide budget. It uses up every phone's tries for the miss window.
   const H7 = randomBytes(16).toString("hex")
   const h7 = connectHark(H7, TOKEN, sha(KEY))
   await h7.opened
   h7.hello()
   await sleep(500)
+  // The misses above were at least 16 s ago. Let their window pass, or it could end
+  // part way through this one and start the count again.
+  await sleep(15000)
   const CODE7 = (await askCode(h7.ws)).code
   await sleep(300)
   let tripped = -1
-  for (let i = 0; i < 250 && tripped < 0; i++)
-    if (
-      (
-        await post(
+  // Ten at a time, so they all land inside one miss window on a busy machine too.
+  for (let i = 0; i < 250 && tripped < 0; i += 10) {
+    const answers = await Promise.all(
+      Array.from({ length: 10 }, (_, k) =>
+        post(
           "/api/v1/pair",
           { code: "000001" },
-          { "cf-connecting-ip": `10.${i >> 8}.${i & 255}.1` },
-        )
-      )[0] === 429
+          { "cf-connecting-ip": `10.${(i + k) >> 8}.${(i + k) & 255}.1` },
+        ),
+      ),
     )
-      tripped = i
+    const first = answers.findIndex(([status]) => status === 429)
+    if (first >= 0) tripped = i + first
+  }
   check(
     "many addresses, one wrong code each -> 429 after about 100 misses",
     tripped > 50 && tripped <= 110,

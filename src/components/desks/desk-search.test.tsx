@@ -45,6 +45,7 @@ import { startSongs } from "@/engine/songs"
 import { island } from "@/engine/island"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { useSongStore } from "@/stores/song-store"
+import { pass } from "@/test/clock"
 import { DeskView } from "./desk-view"
 
 declare global {
@@ -55,34 +56,11 @@ let root: Root
 let host: HTMLElement
 let stop: () => void
 
-/** Counts tests, so a test that ran past its time can tell it was stopped. */
-let test = 0
-/** The async act still open, if any. */
-let openAct = Promise.resolve()
+/** Let backend replies land and a frame draw. */
+const settle = () => pass(16)
 
-/**
- * An async act. A test that runs past its timeout keeps running after
- * Vitest moves on, and its open act would overlap the next test's acts,
- * which breaks React's act queue for every test after it. So teardown waits
- * for the open act to close, and the stopped test throws at its next wait.
- */
-async function during(body: () => Promise<void>) {
-  const mine = test
-  const done = Promise.resolve(act(body))
-  openAct = done.catch(() => {})
-  await done
-  if (mine !== test) throw new Error("Stopped: this test ran past its time")
-}
-
-// Let backend replies land, then wait out a frame. A frame asked for earlier runs before this one, so the wait
-// does not depend on how fast the machine is.
-const settle = async () => {
-  await during(() => new Promise<void>((r) => setTimeout(r, 0)))
-  await during(() => new Promise<void>((r) => requestAnimationFrame(() => r())))
-}
-
-/** Wait out a search's debounce. */
-const pause = (ms: number) => during(() => new Promise<void>((r) => setTimeout(r, ms)))
+/** Longer than the search waits after a key. */
+const PAST_TYPING_MS = 250
 
 beforeAll(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -96,6 +74,7 @@ beforeAll(() => {
 })
 
 beforeEach(() => {
+  vi.useFakeTimers()
   library.reset()
   desks.reset()
   island.reset()
@@ -106,12 +85,11 @@ beforeEach(() => {
   root = createRoot(host)
 })
 
-afterEach(async () => {
-  test++
-  await openAct
+afterEach(() => {
   stop()
   act(() => root.unmount())
   document.body.innerHTML = ""
+  vi.useRealTimers()
 })
 
 /** Render the desk and start the engine parts, the order main.tsx uses. */
@@ -133,9 +111,7 @@ const searchShown = () =>
 const tab = (name: string) =>
   [...host.querySelectorAll("button")].find((b) => b.textContent === name)!
 
-// These render the whole desk and wait on real timers, which can take
-// seconds on a loaded machine.
-describe("Search off the desk", { timeout: 15_000 }, () => {
+describe("Search off the desk", () => {
   it("keeps the hymn search and its results when Search comes back", async () => {
     await open()
     act(() => tab("Songs").click())
@@ -148,7 +124,7 @@ describe("Search off the desk", { timeout: 15_000 }, () => {
       set.call(field, "amazing")
       field.dispatchEvent(new Event("input", { bubbles: true }))
     })
-    await pause(250)
+    await pass(PAST_TYPING_MS)
     expect(host.textContent).not.toContain("Browse hymn")
 
     goPlain()
@@ -175,35 +151,13 @@ describe("Search off the desk", { timeout: 15_000 }, () => {
     })
     // The desk changes before the search fires.
     goPlain()
-    await pause(250)
+    await pass(PAST_TYPING_MS)
     act(() => desks.switchTo("main"))
     await settle()
 
     expect(field.value).toBe("amazing")
     expect(host.textContent).toContain("Amazing Grace")
     expect(host.textContent).not.toContain("Browse hymn")
-  })
-
-  // Cut off on purpose. It keeps running after Vitest moves on, and then
-  // reaches for the desk while the next test runs.
-  it.fails(
-    "stops a test that runs past its time",
-    async () => {
-      await open()
-      await pause(300)
-      goPlain()
-      await settle()
-    },
-    100,
-  )
-
-  it("is not reached by a test cut off before it", async () => {
-    await open()
-    await pause(400)
-    expect(searchShown()).toBe(true)
-    act(() => tab("Songs").click())
-    await settle()
-    expect(host.textContent).toContain("Browse hymn")
   })
 
   it("keeps the library Search was on when the desk changes and comes back", async () => {
@@ -224,7 +178,7 @@ describe("Search off the desk", { timeout: 15_000 }, () => {
     await settle()
     expect(host.textContent).toContain("Browse hymn")
     act(() => tab("Media").click())
-    act(() => useSongStore.getState().setResults([hymn(2, "Amazing Grace")]))
+    act(() => useSongStore.getState().setResults([hymn(2, "Amazing Grace")], "amazing"))
     act(() => tab("Songs").click())
     await settle()
     expect(host.textContent).toContain("Browse hymn")

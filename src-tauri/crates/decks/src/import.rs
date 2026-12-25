@@ -7,6 +7,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use zip::result::ZipError;
 use zip::ZipArchive;
 
 use crate::container::{
@@ -23,6 +24,9 @@ const MAX_SMALL_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 /// An older JSON file is read whole into memory, pictures and all.
 const MAX_JSON_BYTES: u64 = 512 * 1024 * 1024;
+/// The converter stops at these too, so no deck Hark makes goes over them.
+const MAX_SLIDES: usize = 2_000;
+const MAX_ELEMENTS: usize = 5_000;
 
 /// What an import hands back.
 #[derive(Debug, Serialize)]
@@ -35,6 +39,8 @@ pub struct Imported {
     pub fonts: Vec<String>,
     /// How many font faces were new to this computer's deck fonts.
     pub new_fonts: usize,
+    /// How many pictures stayed out because they hold more pixels than Hark draws.
+    pub left_out: usize,
 }
 
 #[derive(Deserialize)]
@@ -79,15 +85,23 @@ fn damaged(e: impl std::fmt::Display) -> DeckError {
     DeckError::BadFile(e.to_string())
 }
 
+/// The file can't be what it should be, unless it was the drive that failed.
+fn not_a_deck(e: ZipError) -> DeckError {
+    match e {
+        ZipError::Io(e) if e.raw_os_error().is_some() => DeckError::read(e),
+        _ => DeckError::NotADeck,
+    }
+}
+
 fn read_small<R: Read + Seek>(archive: &mut ZipArchive<R>, name: &str, max: u64) -> Result<Vec<u8>> {
-    let entry = archive.by_name(name).map_err(|_| DeckError::NotADeck)?;
+    let entry = archive.by_name(name).map_err(not_a_deck)?;
     let declared = entry.size();
     if declared > max {
         return Err(damaged(format!("{name} is too large")));
     }
     // The header's size is a claim. Read one byte past it to catch a lie.
     let mut buf = Vec::new();
-    entry.take(declared + 1).read_to_end(&mut buf).map_err(damaged)?;
+    entry.take(declared + 1).read_to_end(&mut buf).map_err(DeckError::read)?;
     if buf.len() as u64 > declared {
         return Err(damaged(format!("{name} is bigger than it says")));
     }
@@ -156,21 +170,34 @@ fn record_fonts(
     Ok((families, new_fonts))
 }
 
+/// Refuse a deck with more in it than the app could draw.
+fn check_size(deck: &Value) -> Result<()> {
+    let count = |of: &Value, name: &str| of[name].as_array().map_or(0, Vec::len);
+    if count(deck, "slides") > MAX_SLIDES {
+        return Err(damaged("it has too many slides"));
+    }
+    let mut slides = deck["slides"].as_array().into_iter().flatten();
+    if slides.any(|s| count(s, "elements") > MAX_ELEMENTS) {
+        return Err(damaged("a slide has too much on it"));
+    }
+    Ok(())
+}
+
 fn looks_like_json(head: &[u8]) -> bool {
     let head = head.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(head);
     head.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{')
 }
 
-fn import_reader<R: Read + Seek>(root: &Path, mut reader: R) -> Result<Imported> {
+pub(crate) fn import_reader<R: Read + Seek>(root: &Path, mut reader: R) -> Result<Imported> {
     let mut head = Vec::with_capacity(64);
-    reader.by_ref().take(64).read_to_end(&mut head).map_err(damaged)?;
-    reader.seek(SeekFrom::Start(0)).map_err(damaged)?;
+    reader.by_ref().take(64).read_to_end(&mut head).map_err(DeckError::read)?;
+    reader.seek(SeekFrom::Start(0)).map_err(DeckError::read)?;
     if looks_like_json(&head) {
         let mut text = String::new();
         reader
             .take(MAX_JSON_BYTES + 1)
             .read_to_string(&mut text)
-            .map_err(|_| DeckError::NotADeck)?;
+            .map_err(|e| not_a_deck(e.into()))?;
         if text.len() as u64 > MAX_JSON_BYTES {
             return Err(damaged("it is larger than Hark will open"));
         }
@@ -179,10 +206,11 @@ fn import_reader<R: Read + Seek>(root: &Path, mut reader: R) -> Result<Imported>
             deck,
             fonts: Vec::new(),
             new_fonts: 0,
+            left_out: 0,
         });
     }
 
-    let mut archive = ZipArchive::new(reader).map_err(|_| DeckError::NotADeck)?;
+    let mut archive = ZipArchive::new(reader).map_err(not_a_deck)?;
     if archive.len() > MAX_ENTRIES {
         return Err(damaged("it holds too many files"));
     }
@@ -200,16 +228,21 @@ fn import_reader<R: Read + Seek>(root: &Path, mut reader: R) -> Result<Imported>
     }
     let deck_bytes = read_small(&mut archive, "deck.json", MAX_DECK_BYTES)?;
     let mut deck: Value = serde_json::from_slice(&deck_bytes).map_err(|_| DeckError::NotADeck)?;
+    check_size(&deck)?;
 
     let mut total = deck_bytes.len() as u64;
     let mut media_names: HashMap<String, String> = HashMap::new();
     let mut font_names: HashMap<String, String> = HashMap::new();
+    let mut left_out = 0;
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(damaged)?;
+        let mut entry = archive.by_index(i).map_err(|e| match e {
+            ZipError::Io(e) => DeckError::read(e),
+            e => damaged(e),
+        })?;
         if entry.is_dir() {
             continue;
         }
-        let name = entry.name().to_owned();
+        let name = entry.name().map_err(damaged)?.into_owned();
         let Some((kind, ext)) = classify(&name) else { continue };
         let ext = ext.to_owned();
         let declared = entry.size();
@@ -232,11 +265,13 @@ fn import_reader<R: Read + Seek>(root: &Path, mut reader: R) -> Result<Imported>
         if known.contains_key(&name) {
             continue;
         }
-        let (stored, bytes) = put_stream(&dir, &mut entry, &ext, declared, &head_ok)?;
-        total += bytes;
+        let stored = put_stream(&dir, &mut entry, &ext, declared, &head_ok)?;
+        total += stored.bytes;
+        left_out += usize::from(!stored.kept);
         match kind {
-            Kind::Media => media_names.insert(name, format!("{MEDIA_FOLDER}/{stored}")),
-            Kind::Font => font_names.insert(name, stored),
+            // One that wasn't kept is named too, like any picture that has gone.
+            Kind::Media => media_names.insert(name, format!("{MEDIA_FOLDER}/{}", stored.name)),
+            Kind::Font => font_names.insert(name, stored.name),
         };
     }
 
@@ -248,5 +283,6 @@ fn import_reader<R: Read + Seek>(root: &Path, mut reader: R) -> Result<Imported>
         deck: deck.to_string(),
         fonts: families,
         new_fonts,
+        left_out,
     })
 }

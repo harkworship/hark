@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useRef, type ReactNode } from "react"
-import { AnimatePresence, motion, useReducedMotion } from "motion/react"
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
+import { AnimatePresence, useReducedMotion } from "motion/react"
 import type { TargetAndTransition, Variants } from "motion/react"
-import { animate } from "motion"
 import { renderVerse } from "@/lib/verse-renderer"
 import { ensureThemeImages } from "@/lib/theme-images"
 import { ensureThemeFonts } from "@/lib/theme-fonts"
 import { ThemeVideoBackground } from "@/components/broadcast/theme-video-background"
+import { MotionDiv } from "@/components/ui/motion-div"
+import { useTextReveal } from "./use-text-reveal"
 import {
   animatePresenceMode,
   buildVariants,
@@ -67,7 +68,7 @@ export function TransitionCompositor({
 
   return (
     <AnimatePresence mode={animatePresenceMode(spec)} initial={false}>
-      <motion.div
+      <MotionDiv
         key={contentKey}
         data-frame-layer={layer}
         data-frame-key={contentKey}
@@ -79,7 +80,7 @@ export function TransitionCompositor({
         style={{ position: "absolute", inset: 0 }}
       >
         {children}
-      </motion.div>
+      </MotionDiv>
     </AnimatePresence>
   )
 }
@@ -87,11 +88,18 @@ export function TransitionCompositor({
 /** A layer of {@link LayeredTransition}. */
 export type Layer = "background" | "foreground"
 
+/** The key of the empty frame the words layer holds while there are no words. */
+const NO_WORDS = "no words"
+
 /**
  * Stacks a background layer and an optional foreground layer, following
  * EasyWorship's model. The foreground enters late so the background settles
  * first. Each layer has its own key, so the background doesn't flash when only
  * the text changes.
+ *
+ * Without words the foreground holds an empty frame, so the next words come in
+ * after it as they would after others. Words that go for good go at once: a new
+ * layer takes the place of theirs.
  */
 export function LayeredTransition({
   transition,
@@ -107,21 +115,25 @@ export function LayeredTransition({
   foreground?: ReactNode
 }) {
   const fgDelay = transitionDurationSeconds(transition) * FOREGROUND_DELAY_RATIO
+  const words = foreground == null ? null : (foregroundKey ?? null)
+  const [last, setLast] = useState({ empty: words === null, layer: 0 })
+  if (last.empty !== (words === null)) {
+    setLast({ empty: words === null, layer: last.layer + (words === null ? 1 : 0) })
+  }
   return (
     <>
       <TransitionCompositor contentKey={backgroundKey} transition={transition} layer="background">
         {background}
       </TransitionCompositor>
-      {foreground != null && foregroundKey != null && (
-        <TransitionCompositor
-          contentKey={foregroundKey}
-          transition={transition}
-          enterDelaySeconds={fgDelay}
-          layer="foreground"
-        >
-          {foreground}
-        </TransitionCompositor>
-      )}
+      <TransitionCompositor
+        key={last.layer}
+        contentKey={words ?? NO_WORDS}
+        transition={transition}
+        enterDelaySeconds={fgDelay}
+        layer={words === null ? undefined : "foreground"}
+      >
+        {words === null ? null : foreground}
+      </TransitionCompositor>
     </>
   )
 }
@@ -146,7 +158,7 @@ export function BackgroundMotionLayer({
 
   if (spec.type === "kenburns") {
     return (
-      <motion.div
+      <MotionDiv
         style={{ position: "absolute", inset: 0 }}
         animate={{
           scale: [1, 1 + intensity / 100],
@@ -156,20 +168,20 @@ export function BackgroundMotionLayer({
         transition={{ duration, repeat: Infinity, repeatType: "mirror", ease: "easeInOut" }}
       >
         {children}
-      </motion.div>
+      </MotionDiv>
     )
   }
 
   // Drift. The layer is oversized so its edges never show while it sways.
   const deg = Math.min(4, 1 + intensity / 4)
   return (
-    <motion.div
+    <MotionDiv
       style={{ position: "absolute", inset: 0, scale: 1.15 }}
       animate={{ rotate: [-deg, deg] }}
       transition={{ duration, repeat: Infinity, repeatType: "mirror", ease: "easeInOut" }}
     >
       {children}
-    </motion.div>
+    </MotionDiv>
   )
 }
 
@@ -242,30 +254,16 @@ export function CanvasFrame({
       repaint,
       layer === "foreground" ? "foreground" : "all",
     )
-    if (!revealActive) {
-      progressRef.current = 1
-      draw()
-      return () => {
-        alive = false
-      }
-    }
-    // A motion tween drives the reveal and redraws the canvas each frame.
-    progressRef.current = 0
-    draw()
-    const controls = animate(0, 1, {
-      duration: (theme.textReveal?.durationMs ?? 1200) / 1000,
-      ease: "linear",
-      delay: revealDelaySeconds,
-      onUpdate: (p) => {
-        progressRef.current = p
-        draw()
-      },
-    })
     return () => {
       alive = false
-      controls.stop()
     }
-  }, [draw, theme, layer, revealActive, revealDelaySeconds])
+  }, [draw, theme, layer])
+
+  useTextReveal(draw, progressRef, {
+    active: revealActive,
+    seconds: (theme.textReveal?.durationMs ?? 1200) / 1000,
+    delaySeconds: revealDelaySeconds,
+  })
 
   // The foreground sits over the background layer, so it is always transparent.
   const transparent =

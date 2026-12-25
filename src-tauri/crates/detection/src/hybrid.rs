@@ -15,14 +15,15 @@
 //!   prayer only that standout hit is kept.
 //! - A verse found by both takes the higher score plus 0.08, capped at 0.95.
 //!   A short phrase quote the vector search also puts clearly first is sure.
-//! - Hits more than 0.04 behind the best are dropped, so one quote shows its
-//!   verse and close parallels, not every loosely related verse.
+//! - Hits more than 0.04 behind the best are dropped, so one quote gives its
+//!   verse and close parallels, not every loosely related verse. During a
+//!   sermon the app lists only the best.
 //! - Only the best candidate can reach the 0.80 auto-queue line.
 
 use hark_bible::{distinct_significant_word_count, significant_word_count, FtsTier, TieredBm25Result};
 
 pub use crate::merger::{AGREEMENT_BOOST, BOOST_CAP};
-use crate::merger::{rank, DEFAULT_AUTO_QUEUE_THRESHOLD};
+use crate::merger::{rank, AUTO_QUEUE_THRESHOLD};
 use crate::quote::{calls_on_god, word_agreement, word_order_agreement};
 use crate::semantic::detector::{VectorHits, DEFAULT_CONFIDENCE_THRESHOLD as VECTOR_FLOOR};
 use crate::types::{Detection, DetectionSource, VerseRef};
@@ -156,7 +157,7 @@ pub fn weigh_vector_hit(detection: &mut Detection, said: &str, verse_text: &str,
     let Some(sim) = similarity(detection) else { return };
     let agreement = word_agreement(said, verse_text);
     let Some(crowd) = field.crowd else {
-        // The synonym ensemble reports no crowd, so only the word check runs.
+        // Too few verses were ranked to show a crowd, so only the word check runs.
         if agreement == Some(0.0) {
             detection.confidence -= NO_SHARED_WORDS_PENALTY;
         }
@@ -177,7 +178,7 @@ pub fn weigh_vector_hit(detection: &mut Detection, said: &str, verse_text: &str,
         }
     }
     if best && sim >= SURE_SIMILARITY && field.margin() >= SURE_MARGIN && agreement.is_some_and(|a| a >= WORDS_AGREE) {
-        detection.confidence = detection.confidence.max(DEFAULT_AUTO_QUEUE_THRESHOLD);
+        detection.confidence = detection.confidence.max(AUTO_QUEUE_THRESHOLD);
     }
 }
 
@@ -250,6 +251,7 @@ pub fn combine_semantic(
             transcript_snippet: query.to_string(),
             detected_at: now_ms,
             is_chapter_only: false,
+            from_memory: false,
         });
     }
 
@@ -267,14 +269,14 @@ pub fn combine_semantic(
     // A short quote the vector search also clearly puts first is sure.
     if let Some(top) = out.first_mut() {
         if phrase_backed && best_vector == Some(same_verse_key(&top.verse_ref)) {
-            top.confidence = top.confidence.max(DEFAULT_AUTO_QUEUE_THRESHOLD);
+            top.confidence = top.confidence.max(AUTO_QUEUE_THRESHOLD);
         }
     }
     // One sentence quotes one verse, so only the best match can be sure. The
     // rest stay suggestions, as "the beginning of knowledge" next to "the
     // beginning of wisdom".
     for d in out.iter_mut().skip(1) {
-        d.confidence = d.confidence.min(DEFAULT_AUTO_QUEUE_THRESHOLD - 0.01);
+        d.confidence = d.confidence.min(AUTO_QUEUE_THRESHOLD - 0.01);
     }
     out
 }
@@ -288,7 +290,7 @@ pub const LEAD_IN_QUOTE_MIN: f64 = 0.60;
 /// Whether to search the quote after a lead-in as well. A sentence whose
 /// words already found a sure verse is not searched twice.
 pub fn search_after_lead_in(whole: &[Detection]) -> bool {
-    whole.first().is_none_or(|d| d.confidence < DEFAULT_AUTO_QUEUE_THRESHOLD)
+    whole.first().is_none_or(|d| d.confidence < AUTO_QUEUE_THRESHOLD)
 }
 
 /// Of the matches for a whole sentence and for the quote after its lead-in
@@ -330,7 +332,7 @@ pub fn settle_near_tie(out: &mut [Detection], said: &str, verse_text: impl Fn(&V
     if best + 1e-9 < top_order + ORDER_LEAD {
         return;
     }
-    let cap = DEFAULT_AUTO_QUEUE_THRESHOLD - 0.01;
+    let cap = AUTO_QUEUE_THRESHOLD - 0.01;
     let (high, low) = (top.min(cap), out[i].confidence.min(cap));
     out[0].confidence = low;
     out[i].confidence = high;
@@ -371,6 +373,7 @@ mod tests {
             transcript_snippet: String::new(),
             detected_at: 0,
             is_chapter_only: false,
+            from_memory: false,
         }
     }
 
@@ -570,8 +573,8 @@ mod tests {
             vec![vector_detection(20, 9, 10, 0.80), vector_detection(19, 111, 10, 0.78)],
             1,
         );
-        assert!(out[0].confidence >= DEFAULT_AUTO_QUEUE_THRESHOLD);
-        assert!(out[1].confidence < DEFAULT_AUTO_QUEUE_THRESHOLD);
+        assert!(out[0].confidence >= AUTO_QUEUE_THRESHOLD);
+        assert!(out[1].confidence < AUTO_QUEUE_THRESHOLD);
         assert!(out[1].confidence > 0.70, "it stays a strong suggestion");
     }
 
@@ -628,11 +631,11 @@ mod tests {
             weigh_vector_hit(&mut d, said, verse, &field);
             d.confidence
         };
-        assert!(weighed(0.60, Some(0.55)) >= DEFAULT_AUTO_QUEUE_THRESHOLD);
+        assert!(weighed(0.60, Some(0.55)) >= AUTO_QUEUE_THRESHOLD);
 
         // Not when the second is close behind, nor when the search reports no crowd.
-        assert!(weighed(0.70, Some(0.55)) < DEFAULT_AUTO_QUEUE_THRESHOLD);
-        assert!(weighed(0.60, None) < DEFAULT_AUTO_QUEUE_THRESHOLD);
+        assert!(weighed(0.70, Some(0.55)) < AUTO_QUEUE_THRESHOLD);
+        assert!(weighed(0.60, None) < AUTO_QUEUE_THRESHOLD);
     }
 
     #[test]
@@ -729,7 +732,7 @@ mod tests {
         let verses: Vec<i32> = out.iter().map(|d| d.verse_ref.verse_start).collect();
         assert_eq!(verses, [3, 11]);
         assert!(out[0].confidence > out[1].confidence);
-        assert!(out[0].confidence < DEFAULT_AUTO_QUEUE_THRESHOLD);
+        assert!(out[0].confidence < AUTO_QUEUE_THRESHOLD);
 
         // Far apart, the order of the words doesn't matter.
         let mut out = vec![vector_detection(19, 56, 11, 0.9), vector_detection(19, 56, 3, 0.6)];
@@ -788,7 +791,7 @@ mod tests {
             vec![vector_detection(16, 8, 10, 0.70), vector_detection(19, 21, 1, 0.63)],
             1,
         );
-        assert!(out[0].confidence >= DEFAULT_AUTO_QUEUE_THRESHOLD);
+        assert!(out[0].confidence >= AUTO_QUEUE_THRESHOLD);
 
         let out = combine_semantic(
             SHORT_QUOTE,
@@ -796,7 +799,7 @@ mod tests {
             vec![vector_detection(16, 8, 10, 0.70), vector_detection(19, 21, 1, 0.68)],
             1,
         );
-        assert!(out[0].confidence < DEFAULT_AUTO_QUEUE_THRESHOLD);
+        assert!(out[0].confidence < AUTO_QUEUE_THRESHOLD);
     }
 
     #[test]

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { create } from "zustand"
 import { notify } from "@/engine/notify"
 import { useAudioStore } from "@/stores/audio-store"
+import { keysTaken } from "./close-focus"
 import { serviceKeys } from "./service-keys"
 import type { DeviceInfo } from "@/types"
 
@@ -43,12 +44,13 @@ const GEAR = "[data-settings-gear]"
 /**
  * Put focus back where it was when Settings opened. When that is gone, such
  * as Fix mic leaving once the mic came back, it goes to the Settings gear.
+ * What the operator pressed to close Settings keeps the keys if it took them.
  * False when neither is on the page, so Radix can put focus somewhere itself.
  */
 export function restoreSettingsFocus(): boolean {
   const back = opener?.isConnected ? opener : document.querySelector<HTMLElement>(GEAR)
   opener = null
-  back?.focus()
+  if (!keysTaken()) back?.focus()
   return back !== null
 }
 

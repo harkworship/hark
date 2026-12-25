@@ -9,8 +9,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use base64::Engine;
 use sha2::{Digest, Sha256};
 
+use crate::container::IMAGE_EXTS;
 use crate::error::{DeckError, Result};
-use crate::fsx::{hex16, write_atomic_via};
+use crate::fsx::{hex16, sync_file, write_atomic_via};
+use crate::pixels::too_many_pixels;
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -66,42 +68,59 @@ pub fn put_library_picture(root: &Path, library: &Path, name: &str) -> Result<St
     put_media(root, &bytes, &ext)
 }
 
+/// The file is there with all its bytes. One a crash cut short is written again.
+fn is_whole(path: &Path, len: u64) -> bool {
+    fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() == len)
+}
+
 /// Store `bytes` and return their ref, `deck-media/<hash>.<ext>`. A file that is
 /// already there is left alone.
 pub fn put_media(root: &Path, bytes: &[u8], ext: &str) -> Result<String> {
     let ext = clean_ext(ext)?;
     let name = format!("{}.{ext}", hash_bytes(bytes));
     let dest = media_dir(root).join(&name);
-    if !dest.is_file() {
+    if !is_whole(&dest, bytes.len() as u64) {
         write_atomic_via(&dest, &unique_tmp(&dest), bytes)?;
     }
     Ok(format!("{MEDIA_FOLDER}/{name}"))
+}
+
+/// How a file [`put_stream`] is still copying starts, before its name is known.
+pub(crate) const INCOMING: &str = "incoming.";
+
+/// What [`put_stream`] made of a file.
+pub(crate) struct Streamed {
+    /// Its name in the folder, which it has even when it wasn't kept.
+    pub(crate) name: String,
+    pub(crate) bytes: u64,
+    pub(crate) kept: bool,
 }
 
 /// Copy `reader` into `dir` as `<hash>.<ext>`, named by the SHA-256 of what
 /// came out, without holding the bytes in memory. It stops with an error as
 /// soon as more than `max` bytes arrive, whatever the file's header claimed.
 /// `head_ok` sees the first bytes and can refuse the file before anything is
-/// written. Returns the file name and how many bytes it holds.
+/// written. A picture with more pixels than Hark draws isn't kept, unless it is
+/// there already.
 pub(crate) fn put_stream(
     dir: &Path,
     reader: &mut dyn Read,
     ext: &str,
     max: u64,
     head_ok: &dyn Fn(&[u8]) -> bool,
-) -> Result<(String, u64)> {
+) -> Result<Streamed> {
     use std::io::Write;
     let ext = clean_ext(ext)?;
     let mut head = Vec::with_capacity(4);
     (&mut *reader)
         .take(4)
         .read_to_end(&mut head)
-        .map_err(|e| DeckError::BadFile(e.to_string()))?;
+        .map_err(DeckError::read)?;
     if !head_ok(&head) {
         return Err(DeckError::BadFile("a file inside it is not what it says".into()));
     }
     fs::create_dir_all(dir).map_err(|e| DeckError::io("create a folder", e))?;
-    let tmp = unique_tmp(&dir.join(format!("incoming.{ext}")));
+    let tmp = unique_tmp(&dir.join(format!("{INCOMING}{ext}")));
     let copied = (|| -> Result<(String, u64)> {
         let mut out = fs::File::create(&tmp).map_err(|e| DeckError::io("write a picture", e))?;
         let mut hasher = Sha256::new();
@@ -110,7 +129,7 @@ pub(crate) fn put_stream(
         out.write_all(&head).map_err(|e| DeckError::io("write a picture", e))?;
         let mut buf = vec![0u8; 256 * 1024];
         loop {
-            let n = reader.read(&mut buf).map_err(|e| DeckError::BadFile(e.to_string()))?;
+            let n = reader.read(&mut buf).map_err(DeckError::read)?;
             if n == 0 {
                 break;
             }
@@ -121,19 +140,21 @@ pub(crate) fn put_stream(
             hasher.update(&buf[..n]);
             out.write_all(&buf[..n]).map_err(|e| DeckError::io("write a picture", e))?;
         }
-        out.sync_all().map_err(|e| DeckError::io("write a picture", e))?;
+        sync_file(&out).map_err(|e| DeckError::io("write a picture", e))?;
         Ok((format!("{}.{ext}", hex16(&hasher.finalize())), count))
     })();
     match copied {
         Ok((name, count)) => {
             let dest = dir.join(&name);
-            if dest.is_file() {
+            let there = is_whole(&dest, count);
+            let kept = there || !(IMAGE_EXTS.contains(&ext.as_str()) && too_many_pixels(&tmp));
+            if there || !kept {
                 let _ = fs::remove_file(&tmp);
             } else if let Err(e) = fs::rename(&tmp, &dest) {
                 let _ = fs::remove_file(&tmp);
                 return Err(DeckError::io("write a picture", e));
             }
-            Ok((name, count))
+            Ok(Streamed { name, bytes: count, kept })
         }
         Err(e) => {
             let _ = fs::remove_file(&tmp);
@@ -152,20 +173,6 @@ fn ext_for_mime(mime: &str) -> Option<&'static str> {
         "image/tiff" => "tiff",
         "image/avif" => "avif",
         "image/svg+xml" => "svg",
-        _ => return None,
-    })
-}
-
-fn mime_for_ext(ext: &str) -> Option<&'static str> {
-    Some(match ext {
-        "png" => "image/png",
-        "jpg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "svg" => "image/svg+xml",
-        "bmp" => "image/bmp",
-        "tiff" => "image/tiff",
-        "avif" => "image/avif",
         _ => return None,
     })
 }
@@ -216,19 +223,6 @@ pub fn put_data_url(root: &Path, url: &str) -> Result<String> {
     put_media(root, &bytes, ext)
 }
 
-/// Read a stored picture back as a base64 data URL, for a file that has to carry its pictures.
-pub fn inline_data_url(root: &Path, media_ref: &str) -> Result<String> {
-    let bad = || DeckError::BadMedia(media_ref.to_owned());
-    if !crate::refs::is_media_ref(media_ref) {
-        return Err(bad());
-    }
-    let ext = media_ref.rsplit('.').next().unwrap_or_default();
-    let mime = mime_for_ext(ext).ok_or_else(bad)?;
-    let bytes = fs::read(root.join(media_ref)).map_err(|e| DeckError::io(format!("read {media_ref}"), e))?;
-    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
-    Ok(format!("data:{mime};base64,{b64}"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,6 +244,36 @@ mod tests {
             assert!(put_library_picture(dir.path(), &library, name).is_err(), "{name}");
         }
         assert!(put_library_picture(dir.path(), &library, "gone.png").is_err());
+    }
+
+    /// A picture stored under a type that decks don't carry would show here and be
+    /// missing from the deck once it's shared.
+    #[test]
+    fn every_kind_of_picture_is_stored_and_can_go_in_a_shared_deck() {
+        let dir = tempfile::tempdir().unwrap();
+        let carried = |stored: &str, ext: &str| {
+            let name = stored.strip_prefix("deck-media/").unwrap();
+            assert_eq!(crate::container::stored_ext(name), Some(ext), "{stored}");
+            assert!(crate::container::is_media_ext(ext), "{ext}");
+        };
+        for ext in ["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif"] {
+            fs::write(dir.path().join(format!("a.{ext}")), ext).unwrap();
+            carried(&put_library_picture(dir.path(), dir.path(), &format!("a.{ext}")).unwrap(), ext);
+        }
+        for (mime, ext) in [
+            ("image/png", "png"),
+            ("image/jpeg", "jpg"),
+            ("image/jpg", "jpg"),
+            ("image/gif", "gif"),
+            ("image/webp", "webp"),
+            ("image/bmp", "bmp"),
+            ("image/tiff", "tiff"),
+            ("image/avif", "avif"),
+            ("image/svg+xml", "svg"),
+            ("IMAGE/PNG", "png"),
+        ] {
+            carried(&put_data_url(dir.path(), &format!("data:{mime};base64,aGk=")).unwrap(), ext);
+        }
     }
 
     #[test]
@@ -274,7 +298,34 @@ mod tests {
         assert_ne!(a, c);
         let count = fs::read_dir(media_dir(dir.path())).unwrap().count();
         assert_eq!(count, 2);
-        assert!(put_media(dir.path(), b"x", "../etc").is_err());
+        for ext in ["../etc", "", "p g", "picture"] {
+            assert!(put_media(dir.path(), b"x", ext).is_err(), "{ext:?}");
+        }
+    }
+
+    #[test]
+    fn two_writers_of_one_file_never_share_a_temporary_name() {
+        let dest = Path::new("deck-media").join("a.png");
+        let (one, other) = (unique_tmp(&dest), unique_tmp(&dest));
+        assert!(one != other && one != dest && other != dest, "{one:?} and {other:?}");
+        assert_eq!(one.parent(), dest.parent());
+    }
+
+    #[test]
+    fn a_picture_cut_short_on_the_disk_is_written_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let media_ref = put_media(root, b"a whole picture", "png").unwrap();
+        let path = root.join(&media_ref);
+
+        fs::write(&path, b"a wh").unwrap();
+        put_media(root, b"a whole picture", "png").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"a whole picture");
+
+        fs::write(&path, b"a wh").unwrap();
+        put_stream(&media_dir(root), &mut &b"a whole picture"[..], "png", 100, &|_| true).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"a whole picture");
+        assert_eq!(fs::read_dir(media_dir(root)).unwrap().count(), 1);
     }
 
     #[test]
@@ -283,14 +334,5 @@ mod tests {
         let a = put_data_url(dir.path(), "data:image/png;base64,aGk=").unwrap();
         let b = put_data_url(dir.path(), "data:image/png;base64,aGk=").unwrap();
         assert_eq!(a, b);
-    }
-
-    #[test]
-    fn inlines_a_stored_picture_and_refuses_other_paths() {
-        let dir = tempfile::tempdir().unwrap();
-        let r = put_media(dir.path(), b"hi", "png").unwrap();
-        assert_eq!(inline_data_url(dir.path(), &r).unwrap(), "data:image/png;base64,aGk=");
-        assert!(inline_data_url(dir.path(), "deck-media/../x.png").is_err());
-        assert!(inline_data_url(dir.path(), "media/0123456789abcdef.png").is_err());
     }
 }

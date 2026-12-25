@@ -4,12 +4,12 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 
 use hark_bible::BibleDb;
-use hark_detection::{DetectionPipeline, MergedDetection, ReadingMode};
+use hark_detection::{MergedDetection, SemanticDetector};
 
-use crate::state::{lock_or_recover, AppState};
+use crate::state::{lock_or_recover, AppState, NO_LIBRARY};
 
 use super::latest_only::LatestOnly;
 
@@ -41,6 +41,8 @@ pub struct DetectionResult {
     /// True when the reference named only a chapter. The verse defaults to 1
     /// and may be refined later.
     pub is_chapter_only: bool,
+    /// True when the words named no chapter, so it came from a passage already sent.
+    pub from_memory: bool,
     /// The translation `verse_text` is in. The picker may have moved on by the
     /// time the frontend reads it.
     pub translation_id: i64,
@@ -61,11 +63,11 @@ fn source_to_string(source: &hark_detection::DetectionSource) -> String {
 /// 2. By `book_number/chapter/verse_start` in the active translation, for
 ///    direct and FTS5 detections.
 /// 3. The unresolved `VerseRef` fields, when no DB is available.
-pub fn to_result(state: &AppState, merged: &MergedDetection) -> DetectionResult {
+fn to_result(db: Option<&BibleDb>, active_translation_id: i64, merged: &MergedDetection) -> DetectionResult {
     let vr = &merged.detection.verse_ref;
     let vid = merged.detection.verse_id;
 
-    let resolved = state.bible_db.as_ref().and_then(|db| {
+    let resolved = db.and_then(|db| {
         // Vector-based semantic detections carry a verse_id.
         if let Some(id) = vid {
             if let Ok(Some(v)) = db.get_verse_by_id(id) {
@@ -74,7 +76,7 @@ pub fn to_result(state: &AppState, merged: &MergedDetection) -> DetectionResult 
         }
         // Direct and FTS5 detections need a book/chapter/verse lookup.
         if vr.book_number > 0 && vr.chapter > 0 && vr.verse_start > 0 {
-            if let Ok(Some(v)) = db.get_verse(state.active_translation_id, vr.book_number, vr.chapter, vr.verse_start) {
+            if let Ok(Some(v)) = db.get_verse(active_translation_id, vr.book_number, vr.chapter, vr.verse_start) {
                 return Some(v);
             }
         }
@@ -82,7 +84,7 @@ pub fn to_result(state: &AppState, merged: &MergedDetection) -> DetectionResult 
     });
     // A range said past the end of the chapter stops at its last verse.
     let end = range_end(merged).map(|end| {
-        let last = resolved.as_ref().zip(state.bible_db.as_ref()).and_then(|(v, db)| {
+        let last = resolved.as_ref().zip(db).and_then(|(v, db)| {
             db.get_verse_range(v.translation_id, v.book_number, v.chapter, v.verse, end)
                 .ok()?
                 .last()
@@ -91,11 +93,21 @@ pub fn to_result(state: &AppState, merged: &MergedDetection) -> DetectionResult 
         last.unwrap_or(end)
     });
 
-    result(merged, resolved, end, state.active_translation_id)
+    result(merged, resolved, end, active_translation_id)
+}
+
+/// Merged verses with their text, for the frontend. The library can be busy for
+/// a while, so `AppState` is let go before it is asked.
+pub(crate) fn verse_results(state: &Mutex<AppState>, merged: &[MergedDetection]) -> Vec<DetectionResult> {
+    let (db, active_translation_id) = {
+        let state = lock_or_recover(state);
+        (state.bible_db.clone(), state.active_translation_id)
+    };
+    merged.iter().map(|m| to_result(db.as_deref(), active_translation_id, m)).collect()
 }
 
 /// The end of a range the detection names, or None for one verse or a chapter.
-pub(crate) fn range_end(merged: &MergedDetection) -> Option<i32> {
+fn range_end(merged: &MergedDetection) -> Option<i32> {
     let vr = &merged.detection.verse_ref;
     if merged.detection.is_chapter_only {
         return None;
@@ -105,7 +117,7 @@ pub(crate) fn range_end(merged: &MergedDetection) -> Option<i32> {
 
 /// "Romans 8:1–11", "John 3:16", or "Psalms 23" for a chapter, as the rest of
 /// the app writes references.
-pub(crate) fn reference_label(book: &str, chapter: i32, verse: i32, end: Option<i32>, chapter_only: bool) -> String {
+fn reference_label(book: &str, chapter: i32, verse: i32, end: Option<i32>, chapter_only: bool) -> String {
     match end {
         _ if chapter_only => format!("{book} {chapter}"),
         Some(end) if end > verse => format!("{book} {chapter}:{verse}\u{2013}{end}"),
@@ -145,46 +157,9 @@ fn result(
         auto_queued: merged.auto_queued,
         transcript_snippet: merged.detection.transcript_snippet.clone(),
         is_chapter_only: chapter_only,
+        from_memory: merged.detection.from_memory,
         translation_id,
     }
-}
-
-/// Run the detection pipeline on a piece of transcript text
-#[expect(clippy::unnecessary_wraps, reason = "Tauri command IPC contract returns Result")]
-#[tauri::command]
-pub fn detect_verses(
-    state: State<'_, Mutex<AppState>>,
-    pipeline_state: State<'_, Mutex<DetectionPipeline>>,
-    text: String,
-) -> Result<Vec<DetectionResult>, String> {
-    let merged = {
-        let mut pipeline = lock_or_recover(&pipeline_state);
-        pipeline.process(&text)
-    };
-    let app_state = lock_or_recover(&state);
-    let results: Vec<DetectionResult> = merged.iter().map(|m| to_result(&app_state, m)).collect();
-    Ok(results)
-}
-
-/// Check if semantic search is available
-#[expect(clippy::unnecessary_wraps, reason = "Tauri command IPC contract returns Result")]
-#[tauri::command]
-pub fn detection_status(
-    state: State<'_, Mutex<AppState>>,
-    pipeline_state: State<'_, Mutex<DetectionPipeline>>,
-) -> Result<DetectionStatusResult, String> {
-    let pipeline = lock_or_recover(&pipeline_state);
-    let has_semantic = pipeline.has_semantic();
-    let paraphrase_enabled = pipeline.use_synonyms();
-    drop(pipeline);
-    let app_state = lock_or_recover(&state);
-    Ok(DetectionStatusResult {
-        has_direct: true,
-        has_semantic,
-        paraphrase_enabled,
-        embedder_device: app_state.embedder_device.clone(),
-        whisper_device: app_state.whisper_device.clone(),
-    })
 }
 
 /// Update the AI acceleration preference, "auto" or "cpu". It mirrors the
@@ -205,28 +180,6 @@ pub fn set_ai_acceleration(
     };
     log::info!("[AI] acceleration preference: {}", app_state.ai_acceleration);
     Ok(())
-}
-
-/// Turn paraphrase detection, which expands synonyms, on or off.
-#[expect(clippy::unnecessary_wraps, reason = "Tauri command IPC contract returns Result")]
-#[tauri::command]
-pub fn toggle_paraphrase_detection(
-    pipeline_state: State<'_, Mutex<DetectionPipeline>>,
-    enabled: bool,
-) -> Result<bool, String> {
-    let mut pipeline = lock_or_recover(&pipeline_state);
-    pipeline.set_use_synonyms(enabled);
-    log::info!("[DET] Paraphrase detection (synonyms) set to: {enabled}");
-    Ok(enabled)
-}
-
-#[derive(Serialize)]
-pub struct DetectionStatusResult {
-    pub has_direct: bool,
-    pub has_semantic: bool,
-    pub paraphrase_enabled: bool,
-    pub embedder_device: String,
-    pub whisper_device: String,
 }
 
 #[derive(Serialize)]
@@ -265,8 +218,8 @@ impl MeaningSearch {
 /// Bible the caller will file the results under. The active one is used when it
 /// is missing.
 #[tauri::command]
-pub async fn semantic_search(
-    app: AppHandle,
+pub async fn semantic_search<R: Runtime>(
+    app: AppHandle<R>,
     worker: State<'_, MeaningSearch>,
     query: String,
     limit: Option<usize>,
@@ -284,19 +237,22 @@ pub async fn semantic_search(
 
 fn search_by_meaning(
     state: &Mutex<AppState>,
-    pipeline_state: &Mutex<DetectionPipeline>,
+    meaning: &Mutex<SemanticDetector>,
     query: &str,
     k: usize,
     translation_id: Option<i64>,
 ) -> Result<MeaningReply, String> {
-    // Lock the pipeline for vector search. This can be slow when ONNX runs.
+    // This can be slow when ONNX runs, so nothing else is locked meanwhile.
     let vector_results = {
-        let mut pipeline = lock_or_recover(pipeline_state);
-        if !pipeline.has_semantic() {
+        let mut meaning = lock_or_recover(meaning);
+        if !meaning.is_ready() {
             return Err("Semantic search not available. The model or embeddings not loaded".into());
         }
-        pipeline.semantic_search(query, k)
-    }; // Pipeline lock dropped
+        meaning.search_query(query, k).map_err(|e| {
+            log::warn!("search by meaning failed: {e}");
+            format!("Search by meaning failed: {e}")
+        })?
+    };
 
     meaning_hits(state, vector_results, query, k, translation_id)
 }
@@ -323,7 +279,7 @@ fn reach_bible(
     let db = app_state
         .bible_db
         .clone()
-        .ok_or_else(|| "Bible database not loaded".to_string())?;
+        .ok_or_else(|| NO_LIBRARY.to_string())?;
     Ok((db, translation_id.unwrap_or(app_state.active_translation_id)))
 }
 
@@ -362,7 +318,7 @@ fn rank_meaning_hits(
     let fts_results = match db.search_verses_bm25(query, k) {
         Ok(found) => found,
         Err(e) => {
-            log::warn!("word search failed for {query:?}: {e}");
+            log::warn!("word search failed: {e}");
             if results.is_empty() {
                 return Err(format!("Word search failed: {e}"));
             }
@@ -404,41 +360,11 @@ fn rank_meaning_hits(
     Ok(MeaningReply { hits: results, words_failed })
 }
 
-/// Get reading mode status
-#[expect(clippy::unnecessary_wraps, reason = "Tauri command IPC contract returns Result")]
-#[tauri::command]
-pub fn reading_mode_status(
-    state: State<'_, Mutex<ReadingMode>>,
-) -> Result<ReadingModeStatus, String> {
-    let rm = lock_or_recover(&state);
-    Ok(ReadingModeStatus {
-        active: rm.is_active(),
-        current_verse: rm.current_verse(),
-    })
-}
-
-#[derive(Serialize)]
-pub struct ReadingModeStatus {
-    pub active: bool,
-    pub current_verse: Option<i32>,
-}
-
-/// Stop reading mode
-#[expect(clippy::unnecessary_wraps, reason = "Tauri command IPC contract returns Result")]
-#[tauri::command]
-pub fn stop_reading_mode(
-    state: State<'_, Mutex<ReadingMode>>,
-) -> Result<(), String> {
-    let mut rm = lock_or_recover(&state);
-    rm.deactivate();
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use hark_detection::DetectionSource;
-    use std::sync::mpsc;
+    use crate::state::testing::stuck_on_the_library;
     use std::time::Duration;
     use hark_detection::{Detection, MergedDetection, VerseRef};
 
@@ -458,6 +384,7 @@ mod tests {
                 transcript_snippet: String::new(),
                 detected_at: 0,
                 is_chapter_only: false,
+                from_memory: false,
             },
             auto_queued: true,
         }
@@ -536,15 +463,12 @@ mod tests {
     fn a_range_past_the_chapter_stops_at_its_last_verse() {
         let (db, file) = hark_bible::testing::bible_with(&[(1, "KJV")]);
         hark_bible::testing::add_john_verse(&file, 1, 3, 17, "For God sent not his Son");
-        let mut state = AppState::new();
-        state.bible_db = Some(Arc::new(db));
-        state.active_translation_id = 1;
         // This John 3 ends at verse 17.
-        let found = to_result(&state, &heard(43, "John", 3, 16, Some(40), false));
+        let found = to_result(Some(&db), 1, &heard(43, "John", 3, 16, Some(40), false));
         assert_eq!(found.verse_ref, "John 3:16\u{2013}17");
         assert_eq!(found.verse_end, Some(17));
         // Clamped down to the start, it is one verse.
-        let found = to_result(&state, &heard(43, "John", 3, 17, Some(40), false));
+        let found = to_result(Some(&db), 1, &heard(43, "John", 3, 17, Some(40), false));
         assert_eq!(found.verse_ref, "John 3:17");
         assert_eq!(found.verse_end, None);
     }
@@ -562,6 +486,41 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_heard_verse_reads_the_bible_without_holding_app_state() {
+        let (db, _file) = hark_bible::testing::bible_with(&[(1, "KJV")]);
+        let db = Arc::new(db);
+        let state = Arc::new(Mutex::new(AppState::new()));
+        state.lock().unwrap().bible_db = Some(Arc::clone(&db));
+        // The database is busy, so the lookup stalls. The rest of Hark carries on.
+        let busy = db.hold_connection();
+        let rx = stuck_on_the_library(&state, &db, |state| verse_results(state, &[john_3_16()]));
+        drop(busy);
+        let found = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(found[0].verse_text, "For God so loved the world (KJV)");
+    }
+
+    #[test]
+    fn a_heard_verse_waits_for_a_busy_app_state_and_keeps_its_words() {
+        let (db, _file) = hark_bible::testing::bible_with(&[(1, "KJV")]);
+        let state = Mutex::new(AppState::new());
+        state.lock().unwrap().bible_db = Some(Arc::new(db));
+        let found = std::thread::scope(|s| {
+            let busy = state.lock().unwrap();
+            let (asking, asked) = std::sync::mpsc::channel();
+            let heard = s.spawn({
+                let state = &state;
+                move || {
+                    asking.send(()).unwrap();
+                    verse_results(state, &[john_3_16()])
+                }
+            });
+            asked.recv().unwrap();
+            drop(busy);
+            heard.join().unwrap()
+        });
+        assert_eq!(found[0].verse_text, "For God so loved the world (KJV)");
+    }
 
     #[test]
     fn a_meaning_search_reads_the_bible_without_holding_app_state() {
@@ -573,14 +532,9 @@ mod tests {
 
         // The database is busy, so the search stalls in the middle of reading it.
         let scan = db.hold_connection();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn({
-            let state = Arc::clone(&state);
-            move || {
-                let _ = tx.send(meaning_hits(&state, vec![(kjv.id, 0.9)], "loved", 5, Some(2)));
-            }
+        let rx = stuck_on_the_library(&state, &db, move |state| {
+            meaning_hits(state, vec![(kjv.id, 0.9)], "loved", 5, Some(2))
         });
-        std::thread::sleep(Duration::from_millis(100));
         // A Bible switch heard now gets AppState at once.
         state.try_lock().expect("AppState is free while the search reads").active_translation_id = 2;
         drop(scan);

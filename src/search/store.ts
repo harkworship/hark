@@ -4,7 +4,7 @@ import { useBibleStore } from "@/stores/bible-store"
 import { searchContextWithFuse } from "@/lib/context-search"
 import type { Book, MeaningReply, SemanticSearchResult, SongHit, Verse } from "@/types"
 import { booksFailed, booksOf, retryBooks } from "./data"
-import { bookLabel, pickerStep, referenceText, verseTextQuery } from "./reference"
+import { bookLabel, pickerStep, referenceText, verseTextQuery } from "@/lib/bible-reference"
 import { answerKey } from "./rows"
 
 /** What the finder looks through. */
@@ -380,7 +380,8 @@ export const search = {
       return
     }
     const mine = views
-    // A failed read of the book names is tried once more before the picker opens, so it does not open with no place.
+    // A failed read of the book names is tried once more before the picker
+    // opens, so it does not open with no place.
     void booksOf(id)
       .then((books) => (booksFailed(id) ? retryBooks(id) : books))
       .then((books) => {

@@ -1,16 +1,20 @@
+import { memo } from "react"
+import { flushSync } from "react-dom"
+import { create } from "zustand"
 import { PanelHeader, TITLE_GIVES_WAY } from "@/components/ui/panel-header"
 import { BAND_SLIM_COLUMN, PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Button } from "@/components/ui/button"
 import { MicIcon, MicOffIcon, SparklesIcon, RefreshCwIcon, MonitorUpIcon } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
-import { useSetup } from "@/lib/first-launch"
+import { useSetup } from "@/engine/first-launch"
 import { useSettingsStore } from "@/stores/settings-store"
-import { cn } from "@/lib/utils"
+import { cn, TALL_HIT } from "@/lib/utils"
 import { splitVerseRefs } from "@/lib/verse-refs"
 import { useTranscriptStore } from "@/stores"
 import { useTranscription } from "@/hooks/use-transcription"
 import { useSermonSummary, useWordsHeard } from "@/hooks/use-sermon-summary"
+import { isSignedOut } from "@/components/sermon/summary-piece/shared"
 import { shownLayout, useDesks } from "@/desks/store"
 
 /** "just now" under a minute, then "Xm ago", then "Xh ago". */
@@ -25,8 +29,29 @@ function formatAgo(ms: number): string {
 /** A transcript line (Figma "Transcript line"): Inter 16/145%, -0.5%. */
 const LINE = "text-base leading-[1.45] tracking-[-0.005em] text-text wrap-break-word"
 
+/** A small pill under the summary, pressed over 36 px of height through its 1 px border. */
+const SUMMARY_BUTTON = cn(TALL_HIT, "h-6 text-xs after:-inset-y-[7px]")
+
 /** How close to the end still counts as reading the newest words. */
 const END_SLACK_PX = 24
+
+/** Lines drawn at a time, a good ten minutes of talking. */
+const PAGE = 200
+
+/**
+ * The first line drawn while the operator reads back, or null to draw only the
+ * newest. A long sermon would otherwise leave thousands of lines in the window.
+ */
+const useReadingBack = create<{ first: number | null }>(() => ({ first: null }))
+
+const newestPage = () => Math.max(0, useTranscriptStore.getState().segments.length - PAGE)
+
+/** Draw the lines before these too, and hold the ones being read where they are. */
+function drawEarlier(box: HTMLElement, first: number) {
+  const below = box.scrollHeight - box.scrollTop
+  flushSync(() => useReadingBack.setState({ first: Math.max(0, first - PAGE) }))
+  box.scrollTop = box.scrollHeight - below
+}
 
 /** Where each transcript box was left. The box is kept while its piece is off the desk. */
 const spots = new WeakMap<HTMLElement, { top: number; atEnd: boolean }>()
@@ -42,23 +67,32 @@ function followTranscript(box: HTMLDivElement | null) {
   if (!spot) {
     spot = { top: 0, atEnd: true }
     spots.set(box, spot)
+    useReadingBack.setState({ first: null })
   }
   const kept = spot
   let frame = 0
+  // A box put back on the desk starts at the top and says it scrolled there.
+  // That isn't the operator, so nothing counts until it is back in its place.
+  let placed = false
   const place = () => {
     cancelAnimationFrame(frame)
     // After React has painted the new segment.
     frame = requestAnimationFrame(() => {
       box.scrollTop = kept.atEnd ? box.scrollHeight : kept.top
       kept.top = box.scrollTop
+      placed = true
     })
   }
   const onScroll = () => {
+    if (!placed) return
     const nearEnd = box.scrollHeight - box.scrollTop - box.clientHeight <= END_SLACK_PX
     // Only the operator scrolling up stops the follow. Words can land between
     // a follow scroll and its event, which leaves even a follow short of the end.
     if (box.scrollTop < kept.top) kept.atEnd = nearEnd
     else if (nearEnd) kept.atEnd = true
+    const first = kept.atEnd ? null : (useReadingBack.getState().first ?? newestPage())
+    useReadingBack.setState({ first })
+    if (first && box.scrollTop < box.clientHeight) drawEarlier(box, first)
     kept.top = box.scrollTop
   }
   place()
@@ -104,15 +138,55 @@ function LivePartialLine() {
   )
 }
 
+/** One finished line. A new one never draws the others again, however long the sermon. */
+const Line = memo(function Line({ text }: { text: string }) {
+  return (
+    <p className={LINE}>
+      {splitVerseRefs(text).map((part, i) =>
+        part.ref ? (
+          <span key={i} data-ref className="text-hear">
+            {part.text}
+          </span>
+        ) : (
+          part.text
+        ),
+      )}
+    </p>
+  )
+})
+
+/** What was said, apart from the rest of the piece, which a new line leaves alone. */
+function Lines() {
+  const segments = useTranscriptStore((s) => s.segments)
+  const readingFrom = useReadingBack((s) => s.first)
+  const newest = Math.max(0, segments.length - PAGE)
+  const shown = segments.slice(Math.min(readingFrom ?? newest, newest))
+  return shown.map((seg) => <Line key={seg.id} text={seg.text} />)
+}
+
+/** How fresh the summary is, apart from the rest of the piece: it redraws with every line heard. */
+function SummaryAge() {
+  const { status, lastUpdatedAt } = useSermonSummary()
+  const wordsHeard = useWordsHeard()
+  const isTranscribing = useTranscriptStore((s) => s.isTranscribing)
+  const words = `${wordsHeard.toLocaleString()} words heard`
+  if (status === "updating") return "updating…"
+  if (lastUpdatedAt) return `updated ${formatAgo(lastUpdatedAt)} · ${words}`
+  if (wordsHeard > 0) return words
+  return isTranscribing ? "listening…" : "not listening"
+}
+
 export function TranscriptPanel() {
   const sermon = useSermonSummary()
-  const wordsHeard = useWordsHeard()
   // The Sermon summary piece shows the points in full, so this short version
   // only shows on a desk without it.
   const summaryOnDesk = useDesks((s) => shownLayout(s).summary !== undefined)
-  const { segments, isTranscribing, isStarting, startTranscription, stopTranscription } =
-    useTranscription()
-  const hasPartial = useTranscriptStore((s) => s.currentPartial.length > 0)
+  // With summaries off, or no account to write them, sermon mode only keeps
+  // time, so there is nothing to wait for here. Points already written stay.
+  const summariesOn = useSettingsStore((s) => s.summariesEnabled)
+  const updates = summariesOn && !isSignedOut(sermon)
+  const { isTranscribing, isStarting, startTranscription, stopTranscription } = useTranscription()
+  const empty = useTranscriptStore((s) => s.segments.length === 0 && s.currentPartial === "")
   const setupDone = useSettingsStore((s) => s.setupDone)
   const setupHidden = useSetup((s) => s.hidden)
   const setupPending = !setupDone && !setupHidden
@@ -131,12 +205,12 @@ export function TranscriptPanel() {
             {listening || stopFailed ? (
               <DropdownMenuItem onSelect={stopTranscription}>
                 <MicOffIcon />
-                {listening ? "Stop transcribing" : "Try stopping again"}
+                {listening ? "Stop listening" : "Try stopping again"}
               </DropdownMenuItem>
             ) : (
               <DropdownMenuItem onSelect={startTranscription}>
                 <MicIcon />
-                Start transcribing
+                Start listening
               </DropdownMenuItem>
             )}
             <DropdownMenuItem onSelect={sermon.toggle}>
@@ -152,15 +226,10 @@ export function TranscriptPanel() {
           header rather than leave the piece. */}
       <div
         ref={followTranscript}
-        className="[container-type:size] min-h-0 flex-1 overflow-y-auto [container-name:room] piece-band:piece-tiny:block!"
+        className="[container-type:size] min-h-0 flex-1 overflow-y-auto [container-name:room] [overflow-anchor:none] piece-band:piece-tiny:block!"
       >
-        <div
-          className={cn(
-            "flex flex-col gap-3 px-0.5",
-            segments.length === 0 && !hasPartial && "h-full",
-          )}
-        >
-          {segments.length === 0 && !hasPartial && (
+        <div className={cn("flex flex-col gap-3 px-0.5", empty ? "h-full" : "select-text")}>
+          {empty && (
             <EmptyState
               compact
               object="sound"
@@ -171,31 +240,18 @@ export function TranscriptPanel() {
                   ? { title: "Not listening yet", detail: "Finish setup to begin." }
                   : {
                       title: "Not listening",
-                      detail:
-                        "Choose Start transcribing in More, and what the speaker says appears here.",
+                      detail: "Press the dots at the top of Transcript and choose Start listening.",
                     })}
             />
           )}
 
-          {segments.map((seg) => (
-            <p key={seg.id} className={LINE}>
-              {splitVerseRefs(seg.text).map((part, i) =>
-                part.ref ? (
-                  <span key={i} data-ref className="text-hear">
-                    {part.text}
-                  </span>
-                ) : (
-                  part.text
-                ),
-              )}
-            </p>
-          ))}
+          <Lines />
 
           <LivePartialLine />
         </div>
       </div>
 
-      {sermon.enabled && !summaryOnDesk && (
+      {sermon.enabled && !summaryOnDesk && (updates || sermon.paragraphs.length > 0) && (
         <div className="shrink-0 border-t border-hairline">
           <div className="flex items-center gap-2 px-3 pt-2">
             <SparklesIcon className="size-3 text-action" />
@@ -203,15 +259,7 @@ export function TranscriptPanel() {
               Sermon summary
             </span>
             <span className="flex-1 truncate text-2xs text-text-3">
-              {sermon.status === "updating"
-                ? "updating…"
-                : sermon.lastUpdatedAt
-                  ? `updated ${formatAgo(sermon.lastUpdatedAt)} · ${wordsHeard.toLocaleString()} words heard`
-                  : wordsHeard > 0
-                    ? `${wordsHeard.toLocaleString()} words heard`
-                    : isTranscribing
-                      ? "listening…"
-                      : "not listening"}
+              <SummaryAge />
             </span>
             {sermon.status === "error" && (
               <span className="text-2xs text-warning">failed, will retry</span>
@@ -219,7 +267,7 @@ export function TranscriptPanel() {
           </div>
           {sermon.paragraphs.length > 0 && (
             <div className="max-h-48 overflow-y-auto px-3 py-2">
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col gap-2 select-text">
                 {sermon.paragraphs.map((para, i) => (
                   <p key={i} className="text-xs leading-relaxed text-text/80">
                     {para}
@@ -228,13 +276,13 @@ export function TranscriptPanel() {
               </div>
             </div>
           )}
-          <div className="flex gap-2 px-3 pt-1 pb-2">
+          <div className="flex flex-wrap gap-2 px-3 pt-1 pb-2">
             <Button
               variant="outline"
               size="sm"
-              className="h-6 text-xs"
+              className={SUMMARY_BUTTON}
               onClick={sermon.refreshNow}
-              disabled={sermon.status === "updating"}
+              disabled={!updates || sermon.status === "updating"}
             >
               <RefreshCwIcon
                 className={cn("size-3", sermon.status === "updating" && "animate-spin")}
@@ -244,7 +292,7 @@ export function TranscriptPanel() {
             <Button
               variant="outline"
               size="sm"
-              className="h-6 text-xs"
+              className={SUMMARY_BUTTON}
               onClick={sermon.addToSchedule}
               disabled={sermon.paragraphs.length === 0}
             >

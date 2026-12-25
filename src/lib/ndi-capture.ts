@@ -12,6 +12,8 @@ export interface NdiCaptureOptions {
    * and the conversion. Without it every tick reads the canvas.
    */
   version?: () => number
+  /** Called when no frame has got through for about a second, once until one does. */
+  onStuck?: (error: unknown) => void
 }
 
 /** Calls `onTick` at `fps` until stopped. */
@@ -24,20 +26,27 @@ interface FrameClock {
  * hidden. Falls back to a plain timer (tests, or a worker that fails to load).
  */
 function startClock(fps: number, onTick: () => void): FrameClock {
-  if (typeof Worker !== "undefined") {
-    try {
-      const worker = new Worker(new URL("./ndi-ticker.worker.ts", import.meta.url), {
-        type: "module",
-      })
-      worker.onmessage = onTick
-      worker.postMessage({ fps })
-      return { stop: () => worker.terminate() }
-    } catch {
-      /* fall through to the timer */
+  let timer: ReturnType<typeof setInterval> | undefined
+  const plain = () => (timer = setInterval(onTick, 1000 / fps))
+  let worker: Worker | undefined
+  try {
+    worker = new Worker(new URL("./ndi-ticker.worker.ts", import.meta.url), { type: "module" })
+    worker.onmessage = onTick
+    // A worker that can't load reports it here, after the constructor returned.
+    worker.onerror = () => {
+      if (timer === undefined) plain()
     }
+    worker.postMessage({ fps })
+  } catch {
+    plain()
   }
-  const id = setInterval(onTick, 1000 / fps)
-  return { stop: () => clearInterval(id) }
+  return {
+    stop: () => {
+      if (worker) worker.onerror = null
+      worker?.terminate()
+      clearInterval(timer)
+    },
+  }
 }
 
 /**
@@ -63,6 +72,8 @@ export class NdiCanvasCapturer {
   private getSource: (() => HTMLCanvasElement | null) | null = null
   /** The source version Rust holds as its last frame, or null when none. */
   private sent: number | null = null
+  /** How many frames in a row didn't get through. */
+  private missed = 0
 
   /** `getSource` is read each tick so the capturer follows canvas remounts. */
   start(getSource: () => HTMLCanvasElement | null, opts: NdiCaptureOptions): void {
@@ -70,6 +81,7 @@ export class NdiCanvasCapturer {
     this.getSource = getSource
     this.opts = opts
     this.sent = null
+    this.missed = 0
     const scratch = new OffscreenCanvas(opts.width, opts.height)
     this.scratchCtx = scratch.getContext("2d", { willReadFrequently: true })
     this.clock = startClock(opts.fps, () => this.tick())
@@ -85,6 +97,11 @@ export class NdiCanvasCapturer {
 
   get running(): boolean {
     return this.clock !== null
+  }
+
+  /** The next tick tries again, so one frame that didn't get through is nothing to tell. */
+  private miss(opts: NdiCaptureOptions, error: unknown): void {
+    if (this.opts === opts && ++this.missed === Math.round(opts.fps)) opts.onStuck?.(error)
   }
 
   private tick(): void {
@@ -115,7 +132,12 @@ export class NdiCanvasCapturer {
     } catch {
       return // source canvas not drawable yet
     }
-    const image = ctx.getImageData(0, 0, opts.width, opts.height)
+    let image: ImageData
+    try {
+      image = ctx.getImageData(0, 0, opts.width, opts.height)
+    } catch (e) {
+      return this.miss(opts, e)
+    }
     // image.data (Uint8ClampedArray, RGBA) shares the buffer; view it as bytes.
     const bytes = new Uint8Array(image.data.buffer)
 
@@ -131,11 +153,11 @@ export class NdiCanvasCapturer {
       .then(() => {
         // Only after this frame is the one Rust holds; a stop or restart
         // in the meantime has cleared the options.
-        if (this.opts === opts) this.sent = version ?? null
+        if (this.opts !== opts) return
+        this.sent = version ?? null
+        this.missed = 0
       })
-      .catch(() => {
-        /* a dropped/failed frame is non-fatal; the next tick retries */
-      })
+      .catch((e: unknown) => this.miss(opts, e))
       .finally(() => {
         this.inFlight = false
       })

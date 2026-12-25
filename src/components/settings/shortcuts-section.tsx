@@ -10,8 +10,8 @@ import {
   type ActionId,
   type Binding,
 } from "@/lib/hotkeys"
-import { currentBindings, hotkeys, useBindings } from "@/lib/hotkeys-live"
-import { ALT } from "@/lib/keys"
+import { currentBindings, hotkeys, keyLabel, useBindings } from "@/lib/hotkeys-live"
+import { ALT, MOD } from "@/lib/keys"
 import { useSettingsStore } from "@/stores/settings-store"
 import { Card, CardHead, Rule, SectionHead } from "./parts"
 
@@ -84,7 +84,7 @@ export function ShortcutsSection() {
     <>
       <SectionHead
         title="Shortcuts"
-        intro="Choose the keys you press during a service. A key with no Ctrl or ⌘ in it never fires while you type in a field."
+        intro={`Choose the keys you press during a service. A key with no ${MOD.trim()} in it never fires while you type in a field.`}
       />
       <Card>
         <CardHead
@@ -124,8 +124,11 @@ export function ShortcutsSection() {
                 onRecord={record}
                 onCancel={() => stop(id)}
                 onReset={() => {
-                  hotkeys.reset(id)
-                  setNote(null)
+                  const others = hotkeys.reset(id)
+                  const back = others.map(
+                    (o) => `“${ACTIONS[o].label}” is back on ${keyLabel(o)} too.`,
+                  )
+                  setNote(back.length > 0 ? { id, text: back.join(" ") } : null)
                 }}
                 onSwap={(swap) => {
                   hotkeys.swap(id, swap.binding)

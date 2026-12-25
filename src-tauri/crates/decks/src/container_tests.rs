@@ -9,13 +9,14 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::{Cursor, Read, Write};
+use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
+use crate::import::import_reader;
 use crate::{
     export_deck, import_bytes, import_path, put_media, read_fonts_index, DeckError, ExportReport, FaceFile,
     LeftOutReason,
@@ -70,7 +71,7 @@ fn files_under(dir: &Path) -> BTreeSet<String> {
 
 fn entry_names(zip_path: &Path) -> Vec<String> {
     let z = ZipArchive::new(fs::File::open(zip_path).unwrap()).unwrap();
-    z.file_names().map(str::to_owned).collect()
+    z.file_names().map(|n| n.unwrap().into_owned()).collect()
 }
 
 fn percent_encode(path: &str) -> String {
@@ -151,7 +152,7 @@ fn a_deck_keeps_its_pictures_video_and_font_through_a_round_trip() {
     let mut z = ZipArchive::new(fs::File::open(&dest).unwrap()).unwrap();
     {
         let first = z.by_index(0).unwrap();
-        assert_eq!(first.name(), "mimetype");
+        assert_eq!(first.name().unwrap(), "mimetype");
         assert_eq!(first.compression(), CompressionMethod::Stored);
     }
     let mut manifest = String::new();
@@ -298,21 +299,156 @@ fn odd_entry_names_are_ignored_and_nothing_is_written_for_them() {
     assert_eq!(fs::read(root.path().join(only)).unwrap(), b"fine");
 }
 
+/// The start of a bitmap of `width` by `height` pixels. No pixels follow it.
+fn bitmap(width: i32, height: i32) -> Vec<u8> {
+    let mut file = b"BM\0\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0".to_vec();
+    file.extend(width.to_le_bytes());
+    file.extend(height.to_le_bytes());
+    file.extend([1, 0, 24, 0]);
+    file.resize(54, 0);
+    file
+}
+
+#[test]
+fn a_picture_with_too_many_pixels_is_left_out_and_the_rest_of_the_deck_comes_in() {
+    let root = tempfile::tempdir().unwrap();
+    let (big, fine) = ("media/00000000000000aa.bmp", "media/00000000000000bb.bmp");
+    let picture = |src: &str| json!({ "type": "image", "src": src });
+    let slides = json!([{ "elements": [picture(big), picture(fine)] }, { "elements": [picture(big)] }]);
+    let mut entries = basics(3);
+    entries[2].1 = json!({ "id": "d", "title": "t", "slides": slides }).to_string().into_bytes();
+    entries.push((big, bitmap(8_001, 8_000), true));
+    entries.push((fine, bitmap(8_000, 8_000), true));
+
+    let got = import_bytes(root.path(), &build_zip(&entries)).unwrap();
+
+    assert_eq!(got.left_out, 1);
+    let deck: Value = serde_json::from_str(&got.deck).unwrap();
+    let src = |slide: usize, at: usize| deck["slides"][slide]["elements"][at]["src"].as_str().unwrap();
+    assert_eq!(fs::read(root.path().join(src(0, 1))).unwrap(), bitmap(8_000, 8_000));
+    // Named like any picture that has gone, so an export of this deck says it is missing.
+    assert!(crate::is_media_ref(src(0, 0)) && src(0, 0) == src(1, 0), "{}", src(0, 0));
+    assert_eq!(files_under(root.path()), BTreeSet::from([src(0, 1).to_owned()]));
+
+    // One this computer already has stays in use.
+    let had = put_media(root.path(), &bitmap(8_001, 8_000), "bmp").unwrap();
+    let again = import_bytes(root.path(), &build_zip(&entries)).unwrap();
+    assert_eq!(again.left_out, 0);
+    assert!(again.deck.contains(&had));
+}
+
+/// Make the file's own account of the entry `name` claim `size` bytes.
+fn claim(bytes: &mut [u8], name: &str, size: u32) {
+    let marker = name.as_bytes();
+    let hits: Vec<usize> = bytes.windows(marker.len()).enumerate().filter(|(_, w)| *w == marker).map(|(i, _)| i).collect();
+    assert_eq!(hits.len(), 2, "the local header and the central directory");
+    bytes[hits[0] - 30 + 22..hits[0] - 30 + 26].copy_from_slice(&size.to_le_bytes());
+    bytes[hits[1] - 46 + 24..hits[1] - 46 + 28].copy_from_slice(&size.to_le_bytes());
+}
+
 #[test]
 fn an_entry_bigger_than_it_claims_stops_the_import() {
+    let picture = "media/0123456789abcdef.png";
+    for (name, claimed) in [(picture, 100), ("manifest.json", 10), ("deck.json", 10)] {
+        let root = tempfile::tempdir().unwrap();
+        let mut entries = basics(3);
+        entries.push((picture, vec![0u8; 200_000], true));
+        let mut bytes = build_zip(&entries);
+        claim(&mut bytes, name, claimed);
+        let why = import_bytes(root.path(), &bytes).unwrap_err();
+        assert!(matches!(why, DeckError::BadFile(_)), "{name}: {why}");
+        assert!(files_under(root.path()).is_empty(), "{name}: no partial file is left behind");
+    }
+}
+
+/// Make the file's list of what it holds claim `size` bytes for the entry `name`, however large.
+fn claim_large(bytes: &mut Vec<u8>, name: &str, size: u64) {
+    let named = bytes.windows(name.len()).rposition(|w| w == name.as_bytes()).unwrap();
+    let entry = named - 46;
+    assert_eq!(bytes[entry..entry + 4], *b"PK\x01\x02");
+    assert_eq!(bytes[entry + 30..entry + 32], [0, 0], "no extra field yet");
+    bytes[entry + 24..entry + 28].fill(0xff);
+    bytes[entry + 30] = 12;
+    let list_size = bytes.len() - 22 + 12;
+    bytes[list_size] += 12;
+    let extra = [&[1, 0, 8, 0][..], &size.to_le_bytes()].concat();
+    bytes.splice(named + name.len()..named + name.len(), extra);
+}
+
+#[test]
+fn a_deck_that_unpacks_to_over_8_gb_is_refused_before_it_is_written() {
+    let picture = "media/0123456789abcdef.png";
+    let mut entries = basics(3);
+    let most = 8 * 1024 * 1024 * 1024 - entries[2].1.len() as u64;
+    entries.push((picture, b"fine".to_vec(), false));
+    let open = |size: u64| {
+        let root = tempfile::tempdir().unwrap();
+        let mut bytes = build_zip(&entries);
+        claim_large(&mut bytes, picture, size);
+        let refused = import_bytes(root.path(), &bytes).err().map(|why| why.to_string());
+        (refused, files_under(root.path()).len())
+    };
+    assert_eq!(open(most), (None, 1));
+    let (refused, written) = open(most + 1);
+    assert!(refused.is_some_and(|why| why.contains("larger than Hark will open")));
+    assert_eq!(written, 0);
+}
+
+/// A deck on a USB stick that is pulled out after `reads` more reads.
+struct Stick<'a> {
+    file: Cursor<&'a [u8]>,
+    reads: usize,
+}
+
+impl Read for Stick<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        // What the system says of a drive that has gone.
+        const GONE: i32 = if cfg!(windows) { 21 } else { 5 };
+        self.reads = self.reads.checked_sub(1).ok_or_else(|| io::Error::from_raw_os_error(GONE))?;
+        self.file.read(buf)
+    }
+}
+
+impl Seek for Stick<'_> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.file.seek(to)
+    }
+}
+
+#[test]
+fn a_stick_pulled_out_while_a_deck_opens_is_not_called_a_damaged_deck() {
+    let mut entries = basics(3);
+    entries.push(("media/0123456789abcdef.png", sample_bytes(5, 600_000), false));
+    entries.push(("media/0123456789abcdee.png", sample_bytes(6, 9_000), true));
+    for bytes in [build_zip(&entries), br#"{"id":"d","title":"t","slides":[]}"#.to_vec()] {
+        let mut reads = 0;
+        loop {
+            let root = tempfile::tempdir().unwrap();
+            let stick = Stick { file: Cursor::new(&bytes), reads };
+            let Err(err) = import_reader(root.path(), stick) else { break };
+            assert!(err.to_string().contains("that drive stopped answering"), "after {reads} reads: {err}");
+            reads += 1;
+        }
+        assert!(reads > 1);
+    }
+}
+
+#[test]
+fn a_damaged_deck_is_still_called_damaged() {
     let root = tempfile::tempdir().unwrap();
     let name = "media/0123456789abcdef.png";
     let mut entries = basics(3);
-    entries.push((name, vec![0u8; 200_000], true));
+    entries.push((name, sample_bytes(5, 9_000), false));
     let mut bytes = build_zip(&entries);
-    // Make both the local header and the central directory claim 100 bytes.
-    let marker = name.as_bytes();
-    let hits: Vec<usize> = bytes.windows(marker.len()).enumerate().filter(|(_, w)| *w == marker).map(|(i, _)| i).collect();
-    assert_eq!(hits.len(), 2);
-    bytes[hits[0] - 30 + 22..hits[0] - 30 + 26].copy_from_slice(&100u32.to_le_bytes());
-    bytes[hits[1] - 46 + 24..hits[1] - 46 + 28].copy_from_slice(&100u32.to_le_bytes());
-    assert!(import_bytes(root.path(), &bytes).is_err());
-    assert!(files_under(root.path()).is_empty(), "no partial file is left behind");
+    let at = bytes.windows(name.len()).position(|w| w == name.as_bytes()).unwrap() + name.len();
+    // The picture's bytes no longer add up to its checksum.
+    bytes[at + 100] ^= 0xFF;
+    let err = import_bytes(root.path(), &bytes).unwrap_err();
+    assert!(matches!(err, DeckError::BadFile(_)), "{err}");
+    // A copy that stopped halfway has lost the list at its end.
+    bytes.truncate(at + 100);
+    let err = import_bytes(root.path(), &bytes).unwrap_err();
+    assert!(matches!(err, DeckError::NotADeck), "{err}");
 }
 
 #[test]
@@ -326,26 +462,48 @@ fn too_many_entries_are_refused() {
 }
 
 #[test]
+fn more_slides_or_elements_than_the_app_could_draw_are_refused() {
+    let open = |slides: usize, elements: usize| {
+        let slide = serde_json::json!({ "id": "s", "elements": vec![serde_json::json!({}); elements] });
+        let mut all = vec![serde_json::json!({ "id": "s", "elements": [] }); slides - 1];
+        all.push(slide);
+        let mut entries = basics(3);
+        entries.retain(|e| e.0 != "deck.json");
+        let deck = serde_json::json!({ "version": 3, "slides": all }).to_string();
+        entries.push(("deck.json", deck.into_bytes(), false));
+        let root = tempfile::tempdir().unwrap();
+        import_bytes(root.path(), &build_zip(&entries)).map(drop).map_err(|e| e.to_string())
+    };
+    assert_eq!(open(2_000, 5_000), Ok(()));
+    assert!(open(2_001, 0).unwrap_err().contains("too many slides"));
+    assert!(open(3, 5_001).unwrap_err().contains("too much on it"));
+}
+
+#[test]
 fn files_outside_the_app_data_folder_are_never_read() {
     let s = source();
     let outside = tempfile::tempdir().unwrap();
     let secret = outside.path().join("secret.mp4");
     fs::write(&secret, b"top secret").unwrap();
-    let mut deck = json!({
+    // Enough steps up to reach the root from any temp folder. A Mac's is seven deep.
+    let climbed = s.dir.path().join("media").join("../".repeat(32)).join("etc/passwd");
+    let deck = json!({
         "id": "d", "title": "t",
         "slides": [{ "id": "s", "background": { "type": "video", "video": { "path": secret.to_string_lossy() } },
                       "elements": [
                         { "type": "image", "src": format!("asset://localhost/{}", percent_encode(&secret.to_string_lossy())) },
                         { "type": "image", "src": format!("http://asset.localhost/{}", percent_encode(&secret.to_string_lossy())) },
                         { "type": "video", "path": "/etc/passwd" },
-                        { "type": "video", "path": s.dir.path().join("media/../../../etc/passwd").to_string_lossy() },
+                        { "type": "video", "path": climbed.to_string_lossy() },
                       ] }]
     });
     #[cfg(unix)]
-    {
+    let deck = {
         std::os::unix::fs::symlink(&secret, s.dir.path().join("media/link.mp4")).unwrap();
+        let mut deck = deck;
         deck["slides"][0]["elements"].as_array_mut().unwrap().push(json!({ "type": "video", "path": s.dir.path().join("media/link.mp4").to_string_lossy() }));
-    }
+        deck
+    };
     let out = tempfile::tempdir().unwrap();
     let dest = out.path().join("d.harkpres");
     let report: ExportReport = export_deck(s.dir.path(), &deck.to_string(), &dest, "1", &no_fonts).unwrap();
@@ -379,6 +537,31 @@ fn fonts_whose_licence_forbids_sharing_stay_out() {
         }
         assert_eq!(entry_names(&dest).iter().any(|n| n.starts_with("fonts/")), shared);
     }
+}
+
+#[test]
+fn every_face_of_a_font_travels_but_the_one_whose_licence_forbids_it() {
+    let s = source();
+    let fonts = tempfile::tempdir().unwrap();
+    let faces: Vec<FaceFile> = [(400, "normal", 0u16), (700, "normal", 8), (400, "italic", 0), (900, "normal", 2)]
+        .into_iter()
+        .map(|(weight, style, fs_type)| {
+            let path = fonts.path().join(format!("{weight}{style}.ttf"));
+            fs::write(&path, font_with_fs_type(fs_type)).unwrap();
+            FaceFile { weight, style: style.into(), path, index: 0 }
+        })
+        .collect();
+    let deck = json!({ "id": "d", "title": "t", "slides": [{ "id": "s", "background": {}, "elements": [
+        { "type": "text", "fontFamily": "Gotham" }] }] });
+    let dest = fonts.path().join("d.harkpres");
+    let report = export_deck(s.dir.path(), &deck.to_string(), &dest, "1", &|_| faces.clone()).unwrap();
+    assert_eq!(report.fonts_packed, ["Gotham"]);
+
+    let other = tempfile::tempdir().unwrap();
+    assert_eq!(import_path(other.path(), &dest).unwrap().new_fonts, 3);
+    let index = read_fonts_index(other.path()).unwrap();
+    let got: BTreeSet<_> = index.iter().map(|e| (e.weight, e.style.as_str())).collect();
+    assert_eq!(got, BTreeSet::from([(400, "normal"), (700, "normal"), (400, "italic")]));
 }
 
 #[test]
@@ -434,8 +617,12 @@ fn media_entries_of_other_types_are_ignored() {
     let mut entries = basics(3);
     entries.push(("media/0123456789abcdef.html", b"<script>alert(1)</script>".to_vec(), true));
     entries.push(("media/0123456789abcdef.exe", b"MZ".to_vec(), true));
+    entries.push(("media/fedcba9876543210.mkv", b"a video".to_vec(), true));
+    entries.push(("media/fedcba9876543211.opus", b"a sound".to_vec(), true));
     import_bytes(root.path(), &build_zip(&entries)).unwrap();
-    assert!(files_under(root.path()).iter().all(|p| !p.ends_with(".html") && !p.ends_with(".exe")));
+    let files = files_under(root.path());
+    let kinds: BTreeSet<_> = files.iter().filter_map(|p| Path::new(p).extension()?.to_str()).collect();
+    assert_eq!(kinds, BTreeSet::from(["mkv", "opus"]));
 }
 
 #[test]
@@ -452,6 +639,28 @@ fn a_video_named_by_path_and_by_asset_url_goes_in_once() {
     assert_eq!(report.missing, 0);
     let media: Vec<_> = entry_names(&dest).into_iter().filter(|n| n.starts_with("media/")).collect();
     assert_eq!(media.len(), 1, "{media:?}");
+}
+
+/// Windows writes the asset address its own way, and what follows the name is no part of it.
+#[test]
+fn a_video_named_only_by_an_asset_url_travels_on_every_system() {
+    for (base, end) in [
+        ("asset://localhost/", ""),
+        ("http://asset.localhost/", ""),
+        ("asset://localhost/", "?again=1"),
+        ("asset://localhost/", "#t=5"),
+    ] {
+        let s = source();
+        let video = s.dir.path().join("media/clip.webm");
+        fs::write(&video, b"not really a video").unwrap();
+        let url = format!("{base}{}{end}", percent_encode(&video.to_string_lossy()));
+        let deck = json!({ "id": "d", "title": "t", "slides": [{ "id": "s", "background": {}, "elements": [
+            { "type": "video", "src": url }] }] });
+        let out = tempfile::tempdir().unwrap();
+        let dest = out.path().join("d.harkpres");
+        export_deck(s.dir.path(), &deck.to_string(), &dest, "1", &no_fonts).unwrap();
+        assert!(entry_names(&dest).iter().any(|name| name.ends_with(".webm")), "{url}");
+    }
 }
 
 #[test]

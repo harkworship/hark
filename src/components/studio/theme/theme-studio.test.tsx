@@ -26,28 +26,38 @@ vi.mock("@/lib/theme-designer-files", async (importOriginal) => ({
 }))
 
 import { invoke } from "@tauri-apps/api/core"
-import type { BroadcastTheme } from "@/types/broadcast"
+import type { BroadcastTheme, ThemeImageOverlay } from "@/types/broadcast"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { ThemeDesigner } from "@/components/broadcast/theme-designer"
 import { useBroadcastStore } from "@/stores"
 import { island } from "@/engine/island"
 import { renderVerse } from "@/lib/verse-renderer"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
+import { EMPTY_KIT, useBrandStore } from "@/stores/brand-store"
+import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { filterCss } from "@/lib/element-look"
 import { themeUi, useThemeUi } from "./studio-ui"
 import { SAMPLES } from "./samples"
 import { STOCK_LOOKS } from "./looks"
-import { HOVER_DELAY_MS, isDirty, openTheme, playLength, readCache, undo } from "./actions"
+import { pickThemeBackgroundImage, pickThemeBackgroundVideo } from "@/lib/theme-designer-files"
+import {
+  HOVER_DELAY_MS,
+  isDirty,
+  openTheme,
+  placeLogo,
+  playLength,
+  readCache,
+  save,
+  setAdjust,
+  undo,
+} from "./actions"
 import { stageImages, tileImages } from "./photo-caches"
+import { pass } from "@/test/clock"
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
 }
-
-// Each test mounts the whole studio and draws real canvases, which takes a
-// few seconds when the full suite shares the machine.
-vi.setConfig({ testTimeout: 15_000 })
 
 const bs = () => useBroadcastStore.getState()
 const d = () => bs().draftTheme!
@@ -67,6 +77,13 @@ class SizedObserver {
   disconnect() {}
 }
 
+/** The computer's "reduce motion" setting. The motion library reads it once, then listens. */
+const lessMotion = Object.assign(new EventTarget(), { matches: false })
+function reduceMotion(on: boolean) {
+  lessMotion.matches = on
+  lessMotion.dispatchEvent(new Event("change"))
+}
+
 beforeAll(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   globalThis.ResizeObserver = SizedObserver as unknown as typeof ResizeObserver
@@ -74,18 +91,17 @@ beforeAll(() => {
   Element.prototype.hasPointerCapture ??= () => false
   Element.prototype.setPointerCapture ??= () => {}
   Element.prototype.releasePointerCapture ??= () => {}
-  window.matchMedia ??= ((q: string) => ({
-    matches: false,
-    media: q,
-    addEventListener() {},
-    removeEventListener() {},
-  })) as unknown as typeof window.matchMedia
+  window.matchMedia = ((q: string) =>
+    q.includes("reduce")
+      ? lessMotion
+      : Object.assign(new EventTarget(), { matches: false })) as typeof window.matchMedia
 })
 
 let root: Root
 let host: HTMLElement
 
 beforeEach(() => {
+  vi.useFakeTimers()
   picked.image = null
   picked.video = null
   useBroadcastStore.setState({
@@ -109,10 +125,17 @@ beforeEach(() => {
   )
 })
 
-afterEach(() => {
+afterEach(async () => {
   act(() => root.unmount())
   host.remove()
   bs().setDesignerOpen(false)
+  bs().clearProgram()
+  useOutputStore.setState({ outputOpen: false })
+  useBrandStore.setState(EMPTY_KIT)
+  // jsdom starts no new frames while one is still due, so one left on this
+  // test's clock would stop every animation in the tests after it.
+  await pass(100)
+  vi.useRealTimers()
 })
 
 function nameOf(el: Element): string {
@@ -172,20 +195,14 @@ function click(el: HTMLElement) {
   })
 }
 
-async function frames(n = 2) {
-  for (let i = 0; i < n; i++)
-    await act(() => new Promise<void>((r) => requestAnimationFrame(() => r())))
-}
+/** Let `n` animation frames be drawn. */
+const frames = (n = 2) => pass(n * 16)
 
 /** Let the readability check run; it waits for changes to settle. */
-async function settle() {
-  await act(() => new Promise<void>((r) => setTimeout(r, 200)))
-}
+const settle = () => pass(200)
 
 /** Let a save reach the disk and come back. */
-async function written() {
-  await act(() => new Promise<void>((r) => setTimeout(r, 0)))
-}
+const written = () => pass(0)
 
 const PHOTO =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg=="
@@ -220,10 +237,6 @@ function outputRender(theme: BroadcastTheme, like: HTMLCanvasElement): HTMLCanva
   return c
 }
 
-function wait(ms: number) {
-  return act(() => new Promise<void>((r) => setTimeout(r, ms)))
-}
-
 /** A pointer event. jsdom has no PointerEvent, so it is a MouseEvent with an id. */
 function pointer(target: EventTarget, type: string, init: MouseEventInit = {}) {
   const ev = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, ...init })
@@ -256,7 +269,7 @@ function typeInto(el: HTMLInputElement, value: string) {
 }
 
 /** Put a 4:3 video behind the words. jsdom can't decode it, so its size is set by hand. */
-function useVideo(): HTMLVideoElement {
+function useVideo(w = 1440, h = 1080): HTMLVideoElement {
   act(() =>
     bs().updateDraft({
       background: {
@@ -267,7 +280,7 @@ function useVideo(): HTMLVideoElement {
     }),
   )
   const video = document.querySelector<HTMLVideoElement>("[data-theme-video]")!
-  Object.defineProperties(video, { videoWidth: { value: 1440 }, videoHeight: { value: 1080 } })
+  Object.defineProperties(video, { videoWidth: { value: w }, videoHeight: { value: h } })
   return video
 }
 
@@ -361,6 +374,29 @@ describe("Theme Studio", () => {
       expect(lookTile("Parchment").getAttribute("aria-pressed")).toBe("true")
     })
 
+    it("ticks only the look in use while another is tried, and rings only the one being tried", () => {
+      const tiles = (mark: string) =>
+        all("button", /, /)
+          .filter((b) => b.querySelector(mark))
+          .map((b) => b.getAttribute("aria-label")!.split(",")[0])
+      const ticked = () => tiles("[data-testid=look-check]")
+      const ringed = () => tiles(".ring-chalk")
+      const pressed = () =>
+        all("button", /, /)
+          .filter((b) => b.getAttribute("aria-pressed") === "true")
+          .map((b) => b.getAttribute("aria-label")!.split(",")[0])
+      expect([ticked(), ringed(), pressed()]).toEqual(Array(3).fill(["Classic Dark"]))
+
+      click(lookTile("Parchment"))
+      expect(ticked()).toEqual(["Classic Dark"])
+      expect(lookTile("Classic Dark").getAttribute("aria-label")).toMatch(/, in use$/)
+      expect([ringed(), pressed()]).toEqual(Array(2).fill(["Parchment"]))
+
+      click(get("button", "Use this look"))
+      expect([ticked(), ringed(), pressed()]).toEqual(Array(3).fill(["Parchment"]))
+      expect(lookTile("Parchment").getAttribute("aria-label")).not.toMatch(/in use$/)
+    })
+
     it("Esc goes back from a preview", () => {
       const before = d()
       click(lookTile("Bold sans"))
@@ -379,7 +415,7 @@ describe("Theme Studio", () => {
       const fonts = get("complementary", "Fonts")
       expect(fonts).toBeTruthy()
       // Each font is listed in its own face.
-      const inter = get("option", "Inter Variable")
+      const [inter] = all("option", "Inter Variable")
       expect(inter.style.fontFamily).toContain("Inter Variable")
       click(inter)
       expect(d().verseText.fontFamily).toBe("Inter Variable")
@@ -414,6 +450,165 @@ describe("Theme Studio", () => {
     expect(diff(pixels(out), pixels(plain))).toBeGreaterThan(0)
   })
 
+  describe("a pick that arrives after another theme was opened", () => {
+    const press = async (button: string, pick: typeof pickThemeBackgroundVideo, file: string) => {
+      let arrive!: (file: string) => void
+      vi.mocked(pick).mockReturnValueOnce(new Promise((resolve) => (arrive = resolve)))
+      await act(async () => get("button", button).click())
+      act(() => openTheme(BUILTIN_THEMES[1].id))
+      await act(async () => arrive(file))
+    }
+
+    it.each([
+      ["Video", pickThemeBackgroundVideo, "/library/loop.mp4", "Your video is ready"],
+      ["Photo", pickThemeBackgroundImage, PHOTO, "Your photo is ready"],
+    ])("%s stays off it, is kept, and says so", async (button, pick, file, says) => {
+      act(() => island.reset())
+      click(get("button", "Background"))
+      await press(button, pick, file)
+      expect(d().background).toEqual(BUILTIN_THEMES[1].background)
+      expect(isDirty()).toBe(false)
+      expect(themeUi.get().uploads[0].src).toBe(file)
+      expect(island.get().notice?.title).toBe(says)
+      act(() => island.reset())
+    })
+
+    it("a logo stays off it", async () => {
+      act(() => island.reset())
+      click(get("button", "Text"))
+      await press("Add the logo", pickThemeBackgroundImage, PHOTO)
+      expect(isDirty()).toBe(false)
+      expect(island.get().notice?.title).toBe("The logo wasn't added")
+      act(() => island.reset())
+    })
+  })
+
+  describe("a video that arrives after more work on the same theme", () => {
+    /** Pick a video, do `meanwhile` while it copies, then let it arrive. */
+    const pickWhile = async (meanwhile: () => void | Promise<void>) => {
+      let arrive!: (file: string) => void
+      vi.mocked(pickThemeBackgroundVideo).mockReturnValueOnce(
+        new Promise((resolve) => (arrive = resolve)),
+      )
+      act(() => island.reset())
+      click(get("button", "Background"))
+      await act(async () => get("button", "Video").click())
+      await meanwhile()
+      await act(async () => arrive("/library/loop.mp4"))
+    }
+    const { songThemeId } = bs()
+    afterEach(() =>
+      act(() => {
+        island.reset()
+        useBroadcastStore.setState({ songThemeId, program: null, designerTab: "scripture" })
+      }),
+    )
+
+    it("lands on the copy a built-in was saved as", async () => {
+      await pickWhile(async () => {
+        act(() => bs().updateDraft({ name: "Harvest" }))
+        click(saveButton())
+        await written()
+        expect(d().builtin).toBe(false)
+      })
+      expect(d().name).toBe("Harvest")
+      expect(d().background.video?.path).toBe("/library/loop.mp4")
+      expect(island.get().notice).toBeNull()
+    })
+
+    it("lands on the built-in when that save fails", async () => {
+      disk.save.mockImplementationOnce(() => Promise.reject(new Error("No space left on device")))
+      await pickWhile(async () => {
+        act(() => bs().updateDraft({ name: "Harvest" }))
+        click(saveButton())
+        await written()
+        expect(d().builtin).toBe(true)
+      })
+      expect(d().background.video?.path).toBe("/library/loop.mp4")
+    })
+
+    it("leaves a background chosen since then alone, is kept, and says so", async () => {
+      await pickWhile(() => click(get("button", "Gradient Ember")))
+      expect(d().background.type).toBe("gradient")
+      expect(themeUi.get().uploads[0].src).toBe("/library/loop.mp4")
+      expect(island.get().notice?.title).toBe("Your video is ready")
+    })
+
+    it("gives way to a photo chosen after it, even when the video is ready first", async () => {
+      let choose!: (file: string) => void
+      vi.mocked(pickThemeBackgroundImage).mockReturnValueOnce(
+        new Promise((resolve) => (choose = resolve)),
+      )
+      // The video lands while the photo's file window is still open.
+      await pickWhile(async () => act(async () => get("button", "Photo").click()))
+      expect(d().background.video?.path).toBe("/library/loop.mp4")
+      await act(async () => choose(PHOTO))
+      expect(d().background.type).toBe("image")
+      expect(d().background.image?.url).toBe(PHOTO)
+      expect(island.get().notice).toBeNull()
+    })
+
+    it("stays behind a photo that was ready before it", async () => {
+      picked.image = PHOTO
+      await pickWhile(async () => act(async () => get("button", "Photo").click()))
+      expect(d().background.type).toBe("image")
+      expect(island.get().notice?.title).toBe("Your video is ready")
+    })
+
+    it("does not count a photo window that was closed", async () => {
+      picked.image = null
+      await pickWhile(async () => act(async () => get("button", "Photo").click()))
+      expect(d().background.video?.path).toBe("/library/loop.mp4")
+    })
+
+    it("stays off the theme once the editor was closed, even when it is open again", async () => {
+      await pickWhile(() => {
+        click(get("button", "Back"))
+        act(() => bs().setDesignerOpen(true))
+        expect(d().id).toBe(BUILTIN_THEMES[0].id)
+      })
+      expect(d().background).toEqual(BUILTIN_THEMES[0].background)
+      expect(themeUi.get().uploads[0].src).toBe("/library/loop.mp4")
+      expect(island.get().notice?.title).toBe("Your video is ready")
+    })
+
+    it.each(["Song", "Presentation", "Sermon summary"])(
+      "stays off the theme once the studio moved to %s, even when it is on air",
+      async (kind) => {
+        act(() => bs().setProgram({ reference: "John 3:16", segments: [{ text: "For God" }] }))
+        // One theme can be the default of two kinds, so its id says nothing.
+        act(() => useBroadcastStore.setState({ songThemeId: BUILTIN_THEMES[0].id }))
+        await pickWhile(() => {
+          key(get("button", "Scripture"), "Enter")
+          click(get("menuitem", kind))
+          expect(bs().designerTab).not.toBe("scripture")
+          vi.mocked(invoke).mockClear()
+        })
+        expect(vi.mocked(invoke).mock.calls.map(([cmd]) => cmd)).not.toContain("set_live_output")
+        expect(d().background).toEqual(BUILTIN_THEMES[0].background)
+        expect(island.get().notice?.title).toBe("Your video is ready")
+      },
+    )
+
+    it("stays off a theme that was left and opened again, even when it is on air", async () => {
+      act(() => bs().setProgram({ reference: "John 3:16", segments: [{ text: "For God" }] }))
+      await pickWhile(() => {
+        act(() => openTheme(BUILTIN_THEMES[1].id))
+        act(() => openTheme(BUILTIN_THEMES[0].id))
+        vi.mocked(invoke).mockClear()
+      })
+      expect(vi.mocked(invoke).mock.calls.map(([cmd]) => cmd)).not.toContain("set_live_output")
+      expect(d().background).toEqual(BUILTIN_THEMES[0].background)
+      expect(island.get().notice?.title).toBe("Your video is ready")
+    })
+
+    it("still lands when only the darkness changed", async () => {
+      await pickWhile(() => act(() => setAdjust({ darken: 40 })))
+      expect(d().background.type).toBe("video")
+      expect(d().background.adjust?.darken).toBe(40)
+    })
+  })
+
   it("uploads a background photo and darkens it", async () => {
     picked.image = PHOTO
     click(get("button", "Background"))
@@ -442,6 +637,8 @@ describe("Theme Studio", () => {
       expect(d().background.gradient?.angle).toBe(90)
       expect(get("button", "Gradient Ember").getAttribute("aria-pressed")).toBe("true")
       expect(get("button", "Gradient Ember").style.background).toContain("180deg")
+      // A radial one is a circle as wide as the slide's longer side.
+      expect(get("button", "Gradient Plum").style.background).toContain("circle farthest-side")
     })
 
     it("still marks a preset picked before the editor, saved with the old angle", () => {
@@ -602,7 +799,7 @@ describe("Theme Studio", () => {
       pointer(undoButton, "pointerdown")
       pointer(undoButton, "pointerup")
       click(undoButton)
-      await wait(0)
+      await pass(0)
       act(() => {
         undoButton.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }))
         window.dispatchEvent(new Event("blur"))
@@ -626,7 +823,7 @@ describe("Theme Studio", () => {
       pointer(undoButton, "pointerdown")
       pointer(undoButton, "pointerup")
       click(undoButton)
-      await wait(0)
+      await pass(0)
       act(() => {
         undoButton.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }))
       })
@@ -654,7 +851,7 @@ describe("Theme Studio", () => {
       expect(d().background.color).not.toBe(before.color)
       act(() => undo())
       pointer(square, "pointerup", { clientX: 30, clientY: 30 })
-      await wait(0)
+      await pass(0)
       expect(d().background).toEqual(before)
       expect(isDirty()).toBe(false)
     })
@@ -697,6 +894,34 @@ describe("Theme Studio", () => {
     key(hex, "Enter")
     expect(d().textEffect?.color?.toLowerCase()).toBe("#12ab34")
     expect(all("button", /^More colours, now #12ab34$/i)).toHaveLength(1)
+    // The same colour again is no change to undo or save.
+    const past = themeUi.get().past
+    typeInto(hex, "#12AB34")
+    key(hex, "Enter")
+    expect(themeUi.get().past).toBe(past)
+  })
+
+  it("draws the words on every effect's tile, and names the colour it changes", () => {
+    click(get("button", "Verse text"))
+    click(get("button", "Effects"))
+    for (const [effect, colour] of [
+      ["Glow", "Glow colour"],
+      ["Highlight", "Plate colour"],
+      ["Box", "Plate colour"],
+    ]) {
+      click(get("button", effect))
+      expect(get("complementary", "Effects").textContent).toContain(colour)
+    }
+    const tiles = [...get("group", "Text effect").querySelectorAll("canvas")]
+    expect(tiles.length).toBeGreaterThan(5)
+    for (const tile of tiles) {
+      // White words, on a dark tile that holds nothing else as bright.
+      expect(
+        pixels(tile)
+          .filter((_, i) => i % 4 === 0)
+          .some((red) => red > 200),
+      ).toBe(true)
+    }
   })
 
   describe("readability", () => {
@@ -715,7 +940,7 @@ describe("Theme Studio", () => {
       const start = themeUi.get().past.length
       pointer(square(), "pointerdown", { clientX: 20, clientY: 20 })
       pointer(square(), "pointerup", { clientX: 30, clientY: 30 })
-      await wait(0)
+      await pass(0)
       expect(themeUi.get().past.length).toBe(start + 1)
       // Hold on the square, Esc closes the picker, and the release lands elsewhere.
       pointer(square(), "pointerdown", { clientX: 60, clientY: 40 })
@@ -731,7 +956,7 @@ describe("Theme Studio", () => {
       document.body.append(under)
       pointer(under, "pointerup", { clientX: 60, clientY: 40 })
       under.remove()
-      await wait(0)
+      await pass(0)
       click(get("button", "Undo"))
       expect(d().background).not.toEqual(held)
       expect(themeUi.get().future).toHaveLength(1)
@@ -746,7 +971,7 @@ describe("Theme Studio", () => {
       pointer(square(), "pointerdown", { clientX: 10, clientY: 90 })
       key(square(), "Escape")
       pointer(window, "pointercancel")
-      await wait(0)
+      await pass(0)
       click(get("button", "More colours"))
       key(square(), "ArrowLeft")
       expect(themeUi.get().past.length).toBe(start + 4)
@@ -881,7 +1106,7 @@ describe("Theme Studio", () => {
 
   it("says saved only once the theme is on disk, and says so when the write fails", async () => {
     click(get("button", "Text"))
-    click(get("button", "Smaller"))
+    click(get("button", "Same as verse"))
     // The write is slow: the top bar says Saving, not saved.
     let land: () => void = () => {}
     disk.save.mockImplementationOnce(() => new Promise<void>((r) => (land = r)))
@@ -918,7 +1143,7 @@ describe("Theme Studio", () => {
   it("Don't save after a failed save puts the themes and the default back", async () => {
     const before = { s: bs().scriptureThemeId, so: bs().songThemeId }
     click(get("button", "Text"))
-    click(get("button", "Smaller"))
+    click(get("button", "Same as verse"))
     disk.save.mockImplementationOnce(() => Promise.reject(new Error("No space left on device")))
     click(saveButton())
     await written()
@@ -972,6 +1197,33 @@ describe("Theme Studio", () => {
       expect(bs().draftTheme?.name).toBe(BUILTIN_THEMES[1].name)
     })
 
+    it("a save that fails doesn't mark the other theme Not saved", async () => {
+      act(() => island.reset())
+      const settle = saveOut()
+      await written()
+      act(() => openTheme(BUILTIN_THEMES[1].id))
+      await settle(true)
+      await written()
+      click(get("button", "Smaller"))
+      expect(get("status", /Unsaved changes/)).toBeTruthy()
+      // The changes went when the other theme was opened, so the notice doesn't promise them.
+      const said = island.get().errors.at(-1)
+      expect(said?.title).toBe("Theme not saved")
+      expect(said?.detail).not.toContain("still here")
+      act(() => island.reset())
+    })
+
+    it("a theme opened after a failed save starts out clean", async () => {
+      const settle = saveOut()
+      await written()
+      await settle(true)
+      await written()
+      expect(get("status", /Not saved/)).toBeTruthy()
+      act(() => openTheme(BUILTIN_THEMES[1].id))
+      click(get("button", "Smaller"))
+      expect(get("status", /Unsaved changes/)).toBeTruthy()
+    })
+
     it("a save that fails puts back only its own theme", async () => {
       const mine: BroadcastTheme = { ...BUILTIN_THEMES[2], id: "mine", builtin: false }
       act(() => bs().saveTheme(mine))
@@ -983,6 +1235,75 @@ describe("Theme Studio", () => {
       // The copy of the built-in is gone, and the delete made while the write was out stays.
       expect(bs().themes).toEqual(BUILTIN_THEMES)
     })
+  })
+
+  it("keeps an edit made while the save was out as unsaved, and the next save writes it", async () => {
+    click(get("button", "Text"))
+    click(get("button", "Same as verse"))
+    let land: () => void = () => {}
+    disk.save.mockImplementationOnce(() => new Promise<void>((r) => (land = r)))
+    click(saveButton())
+    await written()
+    click(get("button", "Smaller"))
+    const size = d().reference.fontSize
+    await act(async () => land())
+    await written()
+    expect(get("status", /Unsaved changes/)).toBeTruthy()
+    click(saveButton())
+    await written()
+    expect(
+      bs()
+        .themes.filter((t) => !t.builtin)
+        .map((t) => t.reference.fontSize),
+    ).toEqual([size])
+    expect(get("status", /All changes saved/)).toBeTruthy()
+  })
+
+  it("counts an undo after a save as a change, and saves that too", async () => {
+    const size = d().reference.fontSize
+    click(get("button", "Text"))
+    click(get("button", "Smaller"))
+    click(saveButton())
+    await written()
+    click(get("button", "Undo"))
+    expect(get("status", /Unsaved changes/)).toBeTruthy()
+    click(saveButton())
+    await written()
+    expect(
+      bs()
+        .themes.filter((t) => !t.builtin)
+        .map((t) => t.reference.fontSize),
+    ).toEqual([size])
+    // Redo takes the saved look away again.
+    click(get("button", "Redo"))
+    expect(get("status", /Unsaved changes/)).toBeTruthy()
+  })
+
+  it("stays closed, with the themes as they were, when a save out at Don't save fails", async () => {
+    act(() => bs().setProgram({ reference: "John 3:16", segments: [{ text: "For God" }] }))
+    click(get("button", "Text"))
+    click(get("button", "Same as verse"))
+    let refuse: (e: Error) => void = () => {}
+    disk.save.mockImplementationOnce(() => new Promise<void>((_, no) => (refuse = no)))
+    click(saveButton())
+    await written()
+    click(get("button", "Back"))
+    click(get("button", "Don't save"))
+    vi.mocked(invoke).mockClear()
+    await act(async () => refuse(new Error("No space left on device")))
+    await written()
+    // The room had the look that was never saved. It goes back with the default.
+    const sent = vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "set_live_output")
+    expect(
+      sent.map(([, a]) => (a as { payload: { theme: BroadcastTheme } }).payload.theme.id),
+    ).toEqual([BUILTIN_THEMES[0].id])
+    expect(bs().isDesignerOpen).toBe(false)
+    expect(bs().themes).toEqual(BUILTIN_THEMES)
+    expect(bs().scriptureThemeId).toBe(BUILTIN_THEMES[0].id)
+    act(() => bs().setDesignerOpen(true))
+    expect(d()).toEqual({ ...BUILTIN_THEMES[0], updatedAt: d().updatedAt })
+    expect(get("status", /All changes saved/)).toBeTruthy()
+    act(() => island.reset())
   })
 
   it("leaves on Save and leave once the save already out lands, with no second write", async () => {
@@ -1005,7 +1326,7 @@ describe("Theme Studio", () => {
 
   it("leaves on Save and leave with a change made while a save is out", async () => {
     click(get("button", "Text"))
-    click(get("button", "Smaller"))
+    click(get("button", "Same as verse"))
     let land: () => void = () => {}
     disk.save.mockImplementationOnce(() => new Promise<void>((r) => (land = r)))
     disk.save.mockClear()
@@ -1049,7 +1370,7 @@ describe("Theme Studio", () => {
 
   it("keeps the Studio open on Save and leave when the write out fails", async () => {
     click(get("button", "Text"))
-    click(get("button", "Smaller"))
+    click(get("button", "Same as verse"))
     let fail: (e: Error) => void = () => {}
     disk.save.mockImplementationOnce(() => new Promise<void>((_, r) => (fail = r)))
     click(saveButton())
@@ -1064,7 +1385,8 @@ describe("Theme Studio", () => {
     expect(get("status", /Not saved/)).toBeTruthy()
   })
 
-  it("drops photos only the closed draft used, and keeps a saved theme's photo", async () => {
+  it.each(["Scripture", "Presentation"])("lets go of its photos when %s closes", async (kind) => {
+    themeUi.set({ uploads: [] })
     const pick = async (url: string) => {
       picked.image = url
       const replace = () => all("button", "Replace photo")[0] ?? all("button", "Photo")[0]
@@ -1082,20 +1404,26 @@ describe("Theme Studio", () => {
     await written()
     // Try a photo, then replace it. Neither is saved.
     await pick(OLD)
-    expect(stageImages.has(OLD)).toBe(true)
-    expect(readCache.has(OLD)).toBe(true)
-    await pick(PHOTO + "#last")
-    // The tile cache fills as tiles draw. Put the tried photos in it as they would be.
-    for (const url of [OLD, KEPT, PHOTO + "#last"]) tileImages.set(url, new Image())
-    click(get("button", "Back"))
-    click(get("button", "Don't save"))
-    expect(bs().isDesignerOpen).toBe(false)
-    for (const cache of [stageImages, tileImages, readCache]) {
-      expect(cache.has(OLD)).toBe(false)
-      expect(cache.has(PHOTO + "#last")).toBe(false)
+    await pick(PHOTO + "#another")
+    const { uploads } = themeUi.get()
+    themeUi.set({ uploads: [{ kind: "video", src: "/library/loop.mp4" }, ...uploads] })
+    // The tile cache fills as tiles draw. Put a photo in it as they would.
+    tileImages.set(KEPT, new Image())
+    const caches = [stageImages, tileImages, readCache]
+    for (const cache of caches) expect(cache.has(KEPT)).toBe(true)
+
+    if (kind !== "Scripture") {
+      key(get("button", /^Scripture$/), "Enter")
+      click(get("menuitem", kind))
+      click(get("button", "Don't save"))
     }
-    expect(stageImages.has(KEPT)).toBe(true)
-    expect(tileImages.has(KEPT)).toBe(true)
+    click(get("button", "Back"))
+    if (kind === "Scripture") click(get("button", "Don't save"))
+    expect(bs().isDesignerOpen).toBe(false)
+    for (const cache of caches) expect(cache.size).toBe(0)
+    expect(themeUi.get().past).toEqual([])
+    // What costs nothing to keep stays on offer: a video's path, and a photo a saved theme holds.
+    expect(themeUi.get().uploads.map((u) => u.src)).toEqual(["/library/loop.mp4", KEPT])
   })
 
   it("asks before leaving with unsaved changes", () => {
@@ -1163,7 +1491,7 @@ describe("Theme Studio", () => {
       for (let i = 0; i < 20; i++) pointer(tile, "pointermove", { clientX: 10 + i })
       // Nothing yet: the pointer may only be passing.
       expect(themeUi.get().hover).toBeNull()
-      await wait(HOVER_DELAY_MS + 50)
+      await pass(HOVER_DELAY_MS + 50)
       await frames()
       expect(changes).toBe(1)
       expect(themeUi.get().hover?.id).toBe(STOCK_LOOKS.find((l) => l.name === "Parchment")!.id)
@@ -1184,7 +1512,7 @@ describe("Theme Studio", () => {
     it("previews on keyboard focus, and a click still starts a trial", async () => {
       const tile = lookTile("Night sky")
       act(() => tile.focus())
-      await wait(HOVER_DELAY_MS + 50)
+      await pass(HOVER_DELAY_MS + 50)
       expect(themeUi.get().hover).not.toBeNull()
       click(tile)
       expect(themeUi.get().hover).toBeNull()
@@ -1195,14 +1523,14 @@ describe("Theme Studio", () => {
       const tile = lookTile("Bold sans")
       pointer(tile, "pointerover", { relatedTarget: null })
       pointer(tile, "pointerout", { relatedTarget: document.body })
-      await wait(HOVER_DELAY_MS + 50)
+      await pass(HOVER_DELAY_MS + 50)
       expect(themeUi.get().hover).toBeNull()
     })
 
     it("ends the preview when the Looks drawer closes under the pointer", async () => {
       const tile = lookTile("Parchment")
       pointer(tile, "pointerover", { relatedTarget: null })
-      await wait(HOVER_DELAY_MS + 50)
+      await pass(HOVER_DELAY_MS + 50)
       expect(themeUi.get().hover).not.toBeNull()
       // The tile unmounts, so no pointerout ever arrives.
       click(get("button", "Text"))
@@ -1215,6 +1543,7 @@ describe("Theme Studio", () => {
     // Nothing is on the output, so the edits reach no one.
     expect(marker()).toBeNull()
     const kind = bs().programKind ?? "scripture"
+    useOutputStore.setState({ outputOpen: true })
     act(() =>
       useBroadcastStore.setState({
         programKind: kind,
@@ -1267,18 +1596,8 @@ describe("Theme Studio", () => {
   })
 
   describe("play transition", () => {
-    const reduce = (on: boolean) => {
-      window.matchMedia = ((q: string) => ({
-        matches: on && q.includes("reduce"),
-        media: q,
-        addEventListener() {},
-        removeEventListener() {},
-        addListener() {},
-        removeListener() {},
-      })) as unknown as typeof window.matchMedia
-    }
     afterEach(() => {
-      reduce(false)
+      reduceMotion(false)
       useSettingsStore.setState({ defaultTransition: { ...DEFAULT_SLOW, durationMs: 400 } })
     })
     const DEFAULT_SLOW = {
@@ -1298,7 +1617,7 @@ describe("Theme Studio", () => {
       expect(layer()!.hasAttribute("data-on")).toBe(true)
       // A fade waits for black to leave, so nothing of the theme is in yet.
       expect(layer()!.querySelectorAll("canvas")).toHaveLength(0)
-      await wait(1100)
+      await pass(1100)
       // Then the output's own frames: the background, drawn by the output's
       // renderer, and the words, still held back so they come in after it.
       const canvases = layer()!.querySelectorAll("canvas")
@@ -1318,18 +1637,18 @@ describe("Theme Studio", () => {
       // The theme's own fade: black out, the theme in, the late words and a short hold.
       expect(playLength(d(), false)).toBe(Math.round(d().transition!.durationMs * 2.45) + 700)
       expect(layer()).toBeTruthy()
-      await wait(playLength(d(), false) - 1100 + 200)
+      await pass(playLength(d(), false) - 1100 + 200)
       expect(layer()).toBeNull()
     })
 
     it("is short and plain with reduced motion", async () => {
       useSettingsStore.setState({ defaultTransition: DEFAULT_SLOW })
       expect(playLength(d(), true)).toBeLessThan(playLength(d(), false))
-      reduce(true)
+      reduceMotion(true)
       click(get("button", "Play transition"))
       await frames()
       expect(document.querySelector("[data-testid=play-layer]")).toBeTruthy()
-      await wait(playLength(d(), true) + 100)
+      await pass(playLength(d(), true) + 100)
       expect(document.querySelector("[data-testid=play-layer]")).toBeNull()
     })
 
@@ -1338,6 +1657,18 @@ describe("Theme Studio", () => {
       await frames()
       key(slide(), "Escape")
       expect(document.querySelector("[data-testid=play-layer]")).toBeNull()
+      expect(themeUi.get().play).toBeNull()
+    })
+
+    it("plays to its end when it was stopped early and pressed again", async () => {
+      const length = playLength(d(), false)
+      click(get("button", "Play transition"))
+      await pass(length / 2)
+      key(slide(), "Escape")
+      click(get("button", "Play transition"))
+      await pass(length * 0.75)
+      expect(themeUi.get().play).not.toBeNull()
+      await pass(length / 2)
       expect(themeUi.get().play).toBeNull()
     })
 
@@ -1388,6 +1719,18 @@ describe("Theme Studio", () => {
       act(() => themeUi.set({ sel: "label" }))
       key(get("button", "Label"), "Delete")
       expect(d().label).toBeNull()
+    })
+
+    it("nudges the label with the arrows, ten times as far with Shift", () => {
+      click(get("button", "Text"))
+      click(get("button", "Add a label"))
+      const { x, y } = d().label!
+      const box = get("button", "Label")
+      key(box, "ArrowRight")
+      key(box, "ArrowUp", { shiftKey: true })
+      expect(d().label).toMatchObject({ x: x + 1, y: y - 10 })
+      click(get("button", "Undo"))
+      expect(d().label).toMatchObject({ x: x + 1, y })
     })
 
     it("keeps Redo when the label text box only takes focus, and steps on the first change", () => {
@@ -1477,8 +1820,8 @@ describe("Theme Studio", () => {
       act(() => {
         slide().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))
       })
-      const mover = get("application", "Move the photo")
-      expect(hints()).toContain("Move the photo inside")
+      const mover = get("application", "Move the video")
+      expect(hints()).toContain("Move the video inside")
       const before = d()
       const past = themeUi.get().past.length
 
@@ -1503,7 +1846,120 @@ describe("Theme Studio", () => {
       expect(d().background.focus ?? null).toBeNull()
 
       key(mover, "Escape")
-      expect(all("application", "Move the photo")).toHaveLength(0)
+      expect(all("application", "Move the video")).toHaveLength(0)
+    })
+
+    it("shows the photo itself on every filter's tile", () => {
+      act(() =>
+        bs().updateDraft({
+          background: {
+            ...d().background,
+            type: "image",
+            image: { url: PHOTO, fit: "cover", blur: 0, brightness: 100, tint: null },
+          },
+        }),
+      )
+      act(() => themeUi.set({ panel: "filters" }))
+      const tiles = [...get("group", "Filter").querySelectorAll("button")]
+      expect(tiles.length).toBeGreaterThan(3)
+      for (const tile of tiles) {
+        const shown = [...tile.querySelectorAll("span")].map((s) => s.style.backgroundImage)
+        expect(shown.join("")).toContain(PHOTO)
+      }
+    })
+
+    it("starts a new photo or video centred, wherever the last one was moved to", () => {
+      const file = { photo: PHOTO + "#new", video: "/library/new.mp4" }
+      act(() =>
+        themeUi.set({
+          uploads: [
+            { kind: "image", src: file.photo },
+            { kind: "video", src: file.video },
+          ],
+        }),
+      )
+      useVideo()
+      click(get("button", "Background"))
+      const moved = { x: 0.5, y: 0.2 }
+      act(() => bs().updateDraft({ background: { ...d().background, focus: moved } }))
+      click(get("button", "Uploaded photo"))
+      expect(d().background.image?.url).toBe(file.photo)
+      expect(d().background.focus ?? null).toBeNull()
+
+      act(() => bs().updateDraft({ background: { ...d().background, focus: moved } }))
+      click(get("button", "Video new.mp4"))
+      expect(d().background.video?.path).toBe(file.video)
+      expect(d().background.focus ?? null).toBeNull()
+    })
+
+    it("calls a video a video in every tool that changes it", () => {
+      useVideo()
+      click(get("button", "Background"))
+      click(get("button", "Adjust video"))
+      const panel = get("complementary", "Adjust video")
+      expect(get("button", "Reset video")).toBeTruthy()
+      expect(panel.textContent).not.toMatch(/photo/i)
+
+      click(get("button", "Filters"))
+      expect(get("complementary", "Filters").textContent).toContain("Adjust video sits on top")
+      click(get("button", "Background colour"))
+      expect(get("complementary", "Background").textContent).toContain("the place of the video")
+
+      key(get("button", "Position"), "Enter")
+      expect(all("menuitem", /photo/)).toHaveLength(0)
+      expect(get("menuitem", "Centre the video")).toBeTruthy()
+    })
+
+    it("takes the video off with Del, as its hint and menu say", () => {
+      useVideo()
+      pointer(slide(), "pointerdown")
+      expect(hints()).toContain("DelRemove video")
+      key(slide(), "Delete")
+      expect(d().background.type).toBe("solid")
+      expect(d().background.video ?? null).toBeNull()
+      expect(document.querySelector("[data-theme-video]")).toBeNull()
+
+      click(get("button", "Undo"))
+      expect(d().background.video?.path).toBe("/clip.mp4")
+      pointer(slide(), "pointerdown")
+      key(get("button", "More options"), "Enter")
+      click(get("menuitem", /^Remove video/))
+      expect(d().background.type).toBe("solid")
+    })
+
+    it("moves with the arrows, the way they point, and ten times as far with Shift", () => {
+      useVideo()
+      act(() => {
+        slide().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))
+      })
+      const mover = get("application", "Move the video")
+      expect(document.activeElement).toBe(mover)
+      const y = () => d().background.focus!.y
+      // Down brings the picture down, which shows more of its top.
+      key(mover, "ArrowDown")
+      expect(y()).toBeCloseTo(0.49)
+      key(mover, "ArrowUp", { shiftKey: true })
+      expect(y()).toBeCloseTo(0.59)
+      key(mover, "ArrowRight")
+      expect(d().background.focus!.x).toBeCloseTo(0.49)
+      expect(y()).toBeCloseTo(0.59)
+      for (let i = 0; i < 6; i++) key(mover, "ArrowUp", { shiftKey: true })
+      expect(y()).toBe(1)
+    })
+
+    it("follows the pointer on a 4:3 screen, where a wide photo moves sideways", () => {
+      useVideo(1920, 1080)
+      act(() => themeUi.set({ previewShape: { width: 1440, height: 1080 }, zoom: 0.5 }))
+      act(() => {
+        slide().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))
+      })
+      const mover = get("application", "Move the video")
+      pointer(mover, "pointerdown", { clientX: 100, clientY: 100 })
+      pointer(window, "pointermove", { clientX: 124, clientY: 124 })
+      pointer(window, "pointerup", { clientX: 124, clientY: 124 })
+      // 24 px on the half-size stage is 48 of the 480 the photo has past the frame.
+      expect(d().background.focus?.x).toBeCloseTo(0.4)
+      expect(d().background.focus?.y).toBe(0.5)
     })
 
     it("puts the photo back when Esc cancels a drag", () => {
@@ -1512,7 +1968,7 @@ describe("Theme Studio", () => {
         slide().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))
       })
       const before = d()
-      pointer(get("application", "Move the photo"), "pointerdown", { clientX: 100, clientY: 100 })
+      pointer(get("application", "Move the video"), "pointerdown", { clientX: 100, clientY: 100 })
       pointer(window, "pointermove", { clientX: 100, clientY: 160 })
       expect(video.style.objectPosition).not.toBe("50% 50%")
       act(() => {
@@ -1548,6 +2004,21 @@ describe("Theme Studio", () => {
     })
   })
 
+  it("sizes the logo from its bar, keeping its shape", async () => {
+    picked.image = PHOTO
+    click(get("button", "Text"))
+    await act(async () => {
+      get("button", "Add the logo").click()
+      await Promise.resolve()
+    })
+    const logo = () => d().overlays!.find((o) => o.type === "image" && o.role === "logo")!
+    const start = { ...logo() }
+    click(get("button", /^See-through /))
+    nudgeSlider("Size", 20)
+    expect(logo().w).toBe(start.w + 20)
+    expect(logo().h).toBe(Math.round((start.h / start.w) * (start.w + 20)))
+  })
+
   it("resizes the logo from a corner, keeping its shape with Shift", async () => {
     picked.image = PHOTO
     click(get("button", "Text"))
@@ -1573,6 +2044,33 @@ describe("Theme Studio", () => {
     click(get("button", "Undo"))
     drag(document.querySelector("[data-handle=se]")!, 80, 10)
     expect(logo().w / logo().h).not.toBeCloseTo(ratio, 1)
+  })
+
+  it("keeps a locked logo, label and words where they are, by mouse and by key", async () => {
+    picked.image = PHOTO
+    click(get("button", "Text"))
+    click(get("button", "Add a label"))
+    await act(async () => {
+      get("button", "Add the logo").click()
+      await Promise.resolve()
+    })
+    const logo = d().overlays!.find((o) => o.type === "image" && o.role === "logo")!
+    const lock = { locked: true }
+    act(() =>
+      bs().updateDraft({ layers: { ...d().layers, [logo.id]: lock, label: lock, verse: lock } }),
+    )
+    const before = d()
+    const past = themeUi.get().past
+
+    drag(document.querySelector("[data-handle=se]")!, 80, 40)
+    for (const name of ["Logo", "Label", "Verse text"]) {
+      drag(get("button", name), 60, 40)
+      expect(get("button", name).getAttribute("aria-pressed")).toBe("true")
+      key(get("button", name), "ArrowRight")
+    }
+    await frames()
+    expect(d()).toEqual(before)
+    expect(themeUi.get().past).toBe(past)
   })
 
   describe("undo keeps the theme it belongs to", () => {
@@ -1625,6 +2123,17 @@ describe("Theme Studio", () => {
       expect(themeUi.get().trial).toBeNull()
       expect(d()).toBe(edited)
       expect(themeUi.get().past.length).toBeGreaterThan(0)
+    })
+
+    it("goes by the letter on the key, so Ctrl+Y redoes on a German keyboard", () => {
+      click(get("button", "Text"))
+      click(get("button", "Smaller"))
+      const edited = d()
+      // Y and Z change places on a German keyboard.
+      key(slide(), "z", { ctrlKey: true, code: "KeyY" })
+      expect(d()).not.toBe(edited)
+      key(slide(), "y", { ctrlKey: true, code: "KeyZ" })
+      expect(d()).toBe(edited)
     })
 
     it("puts the undo and redo steps back when Esc cancels a move", async () => {
@@ -1682,6 +2191,35 @@ describe("Theme Studio", () => {
     })
   })
 
+  describe("tried again after a crash", () => {
+    /** The crash card takes the studio away, and Try again draws a new one. */
+    const again = () => {
+      act(() => root.unmount())
+      root = createRoot(host)
+      act(() =>
+        root.render(
+          <TooltipProvider>
+            <ThemeDesigner />
+          </TooltipProvider>,
+        ),
+      )
+    }
+
+    it("still counts the edits it finds as unsaved", () => {
+      act(() => bs().updateDraft({ name: "Easter" }))
+      again()
+      expect(d().name).toBe("Easter")
+      expect(isDirty()).toBe(true)
+      click(get("button", "Back"))
+      expect(themeUi.get().confirm).toBe("leave")
+    })
+
+    it("has nothing to save when nothing was edited", () => {
+      again()
+      expect(isDirty()).toBe(false)
+    })
+  })
+
   describe("leave dialog", () => {
     it("saves the draft under a trial on Save and leave", async () => {
       click(get("button", "Text"))
@@ -1719,6 +2257,445 @@ describe("Theme Studio", () => {
     })
   })
 
+  describe("a picked logo that goes", () => {
+    beforeEach(async () => {
+      picked.image = PHOTO
+      click(get("button", "Text"))
+      await act(async () => {
+        get("button", "Add the logo").click()
+        await Promise.resolve()
+      })
+      expect(themeUi.get().sel).toBe("logo")
+    })
+
+    it.each([
+      ["Del on the stage", () => key(get("button", "Logo"), "Delete")],
+      [
+        "Remove in Layers",
+        () => {
+          click(get("button", "Layers"))
+          click(all("button", "Remove logo").find((b) => b.closest("li"))!)
+        },
+      ],
+    ])("is no longer picked after %s", (_, go) => {
+      go()
+      expect(d().overlays ?? []).toHaveLength(0)
+      expect(themeUi.get().sel).toBeNull()
+    })
+
+    it("leaves an older theme's other picture alone when Del is pressed again", () => {
+      const logo = d().overlays![0] as ThemeImageOverlay
+      act(() => bs().updateDraft({ overlays: [logo, { ...logo, id: "old", role: undefined }] }))
+      key(get("button", "Logo"), "Delete")
+      expect(d().overlays!.map((o) => o.id)).toEqual(["old"])
+      expect(themeUi.get().sel).toBeNull()
+    })
+  })
+
+  it("takes the keys from the button that opened it, so Enter can't reach the desk behind", async () => {
+    act(() => bs().setDesignerOpen(false))
+    const behind = document.createElement("button")
+    document.body.appendChild(behind)
+    act(() => behind.focus())
+    act(() => bs().setDesignerOpen(true))
+    const studio = document.querySelector("[data-studio-root]")!
+    expect(studio.contains(document.activeElement)).toBe(true)
+    await frames()
+    expect(document.activeElement).toBe(slide())
+    behind.remove()
+  })
+
+  describe("where the keys go when their control closes", () => {
+    /** Press a control the way a mouse or the keyboard does: it holds focus first. */
+    async function press(el: HTMLElement) {
+      act(() => el.focus())
+      click(el)
+      await frames()
+    }
+
+    it.each([
+      ["its close button", () => press(get("button", "Close Fonts"))],
+      [
+        "Esc in it",
+        async () => {
+          const close = get("button", "Close Fonts")
+          act(() => close.focus())
+          key(close, "Escape")
+          await frames()
+        },
+      ],
+      [
+        "Esc in its search",
+        async () => {
+          const search = get("textbox", "Search fonts")
+          act(() => search.focus())
+          key(search, "Escape")
+          await frames()
+        },
+      ],
+    ])("lands on the slide when the side panel closes from %s", async (_, close) => {
+      act(() => themeUi.togglePanel("fonts"))
+      expect(get("complementary", "Fonts")).toBeTruthy()
+      await close()
+      expect(all("complementary", "Fonts")).toHaveLength(0)
+      expect(document.activeElement).toBe(slide())
+    })
+
+    it("lands on the slide when the library folds away", async () => {
+      await press(get("button", "Fold the library away"))
+      expect(themeUi.get().drawerOpen).toBe(false)
+      expect(document.activeElement).toBe(slide())
+    })
+
+    it.each(["Go back", "Use this look"])("lands on the slide after %s", async (name) => {
+      click(lookTile("Parchment"))
+      await press(get("button", name))
+      expect(all("toolbar", "Look preview")).toHaveLength(0)
+      expect(document.activeElement).toBe(slide())
+    })
+
+    it("lands on the text being edited, so the arrows still nudge it", async () => {
+      click(get("button", "Verse text"))
+      act(() => themeUi.togglePanel("fonts"))
+      await press(get("button", "Close Fonts"))
+      const verse = all("button", "Verse text").find((b) => b.closest("[data-pick-stage]"))
+      expect(document.activeElement).toBe(verse)
+    })
+
+    it("lands on the slide when Edit beside the brand fonts leaves for the brand kit", async () => {
+      act(() => useBrandStore.setState({ fonts: { verse: "Geist", reference: null } }))
+      act(() => themeUi.togglePanel("fonts"))
+      await press(get("button", "Edit"))
+      expect(all("complementary", "Fonts")).toHaveLength(0)
+      expect(document.activeElement).toBe(slide())
+    })
+
+    it.each(["Apply brand kit to this theme", "Remove #d9b38c", "Remove from kit"])(
+      "lands on the slide after %s in the brand kit",
+      async (name) => {
+        act(() => useBrandStore.setState({ colours: ["#d9b38c"], logo: PHOTO }))
+        click(get("button", "Brand"))
+        await press(get("button", name))
+        expect(all("button", name)).toHaveLength(0)
+        expect(document.activeElement).toBe(slide())
+      },
+    )
+
+    it("takes one church colour for a double click, not the next one too", () => {
+      act(() => useBrandStore.setState({ colours: ["#d9b38c", "#38d6ff"], logo: null }))
+      click(get("button", "Brand"))
+      for (const detail of [1, 2]) {
+        const press = new MouseEvent("click", { bubbles: true, detail })
+        act(() => void all("button", /^Remove #/)[0].dispatchEvent(press))
+      }
+      expect(useBrandStore.getState().colours).toEqual(["#38d6ff"])
+    })
+
+    it("lands on a label just added, so the arrows move it and Delete takes it off", async () => {
+      click(get("button", "Text"))
+      await press(get("button", "Add a label"))
+      const { x } = d().label!
+      key(document.activeElement!, "ArrowRight")
+      expect(d().label!.x).toBe(x + 1)
+      key(document.activeElement!, "Delete")
+      expect(d().label).toBeNull()
+    })
+
+    it("goes back to the picked label when a drawer tab is pressed with the mouse", async () => {
+      click(get("button", "Text"))
+      await press(get("button", "Add a label"))
+      const tab = get("button", "Background")
+      act(() => {
+        tab.focus()
+        tab.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }))
+      })
+      key(document.activeElement!, "Delete")
+      expect(d().label).toBeNull()
+    })
+
+    it.each([
+      ["from a file", "Text", "Add the logo"],
+      ["from the brand kit", "Brand", "Put the logo on this theme"],
+    ])("lands on a logo just added %s", async (_from, tab, name) => {
+      picked.image = PHOTO
+      act(() => useBrandStore.setState({ logo: PHOTO }))
+      click(get("button", tab))
+      await press(get("button", name))
+      const { x } = d().overlays!.at(-1)!
+      key(document.activeElement!, "ArrowLeft")
+      expect(d().overlays!.at(-1)!.x).toBe(x - 1)
+    })
+
+    it("lands on the slide once the hard to read line has gone with its button", async () => {
+      click(get("button", "Background"))
+      click(get("button", "Colour #ffffff"))
+      await settle()
+      await press(get("button", "Add a shade"))
+      await settle()
+      expect(all("button", "Add a shade")).toHaveLength(0)
+      expect(document.activeElement).toBe(slide())
+    })
+
+    it("lands on the slide when the label goes, with the toolbar it was removed from", async () => {
+      click(get("button", "Text"))
+      await press(get("button", "Add a label"))
+      key(get("button", "More options"), "Enter")
+      expect(themeUi.get().menuOpen).toBe(true)
+      await press(get("menuitem", /^Remove label/))
+      expect(d().label).toBeNull()
+      expect(document.activeElement).toBe(slide())
+      // The menu went with the toolbar, so the hint row stops saying "Esc Close".
+      expect(themeUi.get().menuOpen).toBe(false)
+    })
+
+    it.each(["Enter", "Escape"])("goes back to the name after %s in its field", async (k) => {
+      await press(get("button", /^Name: .*Rename$/))
+      key(get("textbox", "Name"), k)
+      await frames()
+      expect(document.activeElement).toBe(get("button", /^Name: .*Rename$/))
+    })
+
+    it("goes back to the button that asked when the answer is to stay", async () => {
+      click(get("button", "Text"))
+      click(get("button", "Smaller"))
+      await press(get("button", "Back"))
+      await press(get("button", "Keep editing"))
+      expect(document.activeElement).toBe(get("button", "Back"))
+    })
+
+    it("goes back to a theme's own menu button when the theme is kept, and to the slide when it goes", async () => {
+      const mine = { ...BUILTIN_THEMES[1], id: "own-9", name: "Mine", builtin: false }
+      act(() => useBroadcastStore.setState({ themes: [...BUILTIN_THEMES, mine] }))
+      const open = () => {
+        const dots = get("button", "Mine options")
+        act(() => dots.focus())
+        key(dots, "Enter")
+      }
+      open()
+      await press(get("menuitem", "Delete theme"))
+      await press(get("button", "Keep it"))
+      expect(document.activeElement).toBe(get("button", "Mine options"))
+
+      open()
+      await press(get("menuitem", "Delete theme"))
+      await press(get("button", "Delete theme"))
+      expect(all("button", "Mine options")).toHaveLength(0)
+      expect(document.activeElement).toBe(slide())
+    })
+
+    it("leaves the keys where they are when the control that closed the panel stays", async () => {
+      click(get("button", "Verse text"))
+      const font = get("button", /^Font: /)
+      await press(font)
+      await press(font)
+      expect(all("complementary", "Fonts")).toHaveLength(0)
+      expect(document.activeElement).toBe(font)
+    })
+  })
+
+  describe("the brand kit on a theme", () => {
+    const apply = () => click(get("button", "Apply brand kit to this theme"))
+
+    beforeEach(() => {
+      act(() => useBrandStore.setState({ colours: ["#d9b38c"] }))
+      click(get("button", "Brand"))
+    })
+
+    it("goes on as one step, and its Undo takes it back", () => {
+      const before = d().reference.color
+      apply()
+      expect(d().reference.color).toBe("#d9b38c")
+      const [, inTheDrawer] = all("button", "Undo")
+      click(inTheDrawer!)
+      expect(d().reference.color).toBe(before)
+    })
+
+    it("offers the theme's own font only when it isn't one Hark comes with", () => {
+      const offered = (font: string) => {
+        act(() => bs().updateDraft({ verseText: { ...d().verseText, fontFamily: font } }))
+        const row = get("button", /^Verse font: /)
+        key(row, "Enter")
+        const own = all("menuitemcheckbox", /this theme/).concat(all("menuitem", /this theme/))
+        const names = own.map(nameOf)
+        if (own[0]) click(own[0])
+        else key(document.activeElement!, "Escape")
+        return names
+      }
+      expect(offered("Geist Variable")).toEqual([])
+      expect(offered("Papyrus")).toEqual(["Papyrus (this theme)"])
+      expect(useBrandStore.getState().fonts.verse).toBe("Papyrus")
+    })
+
+    it("ticks the font each kind of words has, and Not set lets it go", () => {
+      const fonts = () => useBrandStore.getState().fonts
+      /** Opens a font menu, reads what is ticked, and picks `pick`. */
+      const choose = (menu: string, pick: string) => {
+        key(get("button", new RegExp(`^${menu} font: `)), "Enter")
+        const ticked = all("menuitem", /./).filter((m) => m.querySelector('[aria-label="On"]'))
+        const names = ticked.map(nameOf)
+        click(get("menuitem", pick))
+        return names
+      }
+      expect(choose("Verse", "Barlow Condensed")).toEqual(["Not set"])
+      expect(fonts()).toEqual({ verse: "Barlow Condensed", reference: null })
+      expect(choose("Reference", "Geist Variable")).toEqual(["Not set"])
+      expect(choose("Verse", "Not set")).toEqual(["Barlow Condensed"])
+      expect(fonts()).toEqual({ verse: null, reference: "Geist Variable" })
+      expect(choose("Verse", "Not set")).toEqual(["Not set"])
+    })
+
+    it("puts the kit's logo on the theme, picked, and keeps it there when it leaves the kit", () => {
+      act(() => useBrandStore.setState({ logo: PHOTO }))
+      const logos = () => (d().overlays ?? []).filter((o) => o.type === "image")
+      expect(logos()).toHaveLength(0)
+      click(get("button", "Put the logo on this theme"))
+      expect(logos()).toMatchObject([{ role: "logo", src: PHOTO }])
+      expect(themeUi.get().sel).toBe("logo")
+      click(get("button", "Remove from kit"))
+      expect(useBrandStore.getState().logo).toBeNull()
+      expect(all("button", "Put the logo on this theme")).toHaveLength(0)
+      expect(logos()).toHaveLength(1)
+    })
+
+    it("offers no Undo when the theme had it already, which would take back something else", () => {
+      apply()
+      act(() => bs().updateDraft({ name: "Sunday" }))
+      act(() => themeUi.set({ brandApplied: false }))
+      act(() => island.reset())
+      const past = themeUi.get().past
+      apply()
+      expect(themeUi.get().past).toBe(past)
+      expect(themeUi.get().brandApplied).toBe(false)
+      expect(island.get().notice?.title).toBe("This theme has your brand kit already")
+    })
+  })
+
+  describe("the font list by keyboard", () => {
+    const options = () => all("option", /./)
+    const stops = () => options().filter((o) => o.tabIndex === 0)
+
+    beforeEach(() => {
+      act(() => themeUi.togglePanel("fonts"))
+    })
+
+    it("has one Tab stop, on the font in use", () => {
+      expect(options().length).toBeGreaterThan(3)
+      expect(stops()).toHaveLength(1)
+      expect(stops()[0].getAttribute("aria-selected")).toBe("true")
+    })
+
+    it("moves with the arrows, Home and End, and only Enter or a click picks", () => {
+      const font = d().verseText.fontFamily
+      const [first, second] = options()
+      act(() => first.focus())
+      key(first, "ArrowDown")
+      expect(document.activeElement).toBe(second)
+      expect(stops()).toEqual([second])
+      key(second, "End")
+      expect(document.activeElement).toBe(options().at(-1))
+      key(options().at(-1)!, "Home")
+      expect(document.activeElement).toBe(first)
+      key(first, "ArrowUp")
+      expect(document.activeElement).toBe(first)
+      expect(d().verseText.fontFamily).toBe(font)
+    })
+
+    it("goes from the search to the list with Down, where Tab would land", () => {
+      const search = get("textbox", "Search fonts") as HTMLInputElement
+      typeInto(search, "geist")
+      act(() => search.focus())
+      key(search, "ArrowDown")
+      expect(document.activeElement).toBe(options()[0])
+    })
+
+    it("keeps a Tab stop when the search leaves out the font in use and the one last reached", () => {
+      act(() => stops()[0].focus())
+      typeInto(get("textbox", "Search fonts") as HTMLInputElement, "geist")
+      expect(options().length).toBeGreaterThan(1)
+      expect(options().every((o) => o.getAttribute("aria-selected") === "false")).toBe(true)
+      expect(stops()).toEqual([options()[0]])
+    })
+  })
+
+  describe("picking what is already picked", () => {
+    const steps = () => themeUi.get().past.length
+
+    it.each<[string, () => void]>([
+      ["the font in use", () => (themeUi.togglePanel("fonts"), undefined)],
+      ["the solid colour in use", () => themeUi.openTab("background")],
+      ["No background", () => themeUi.openTab("background")],
+      ["the gradient in use", () => themeUi.openTab("background")],
+    ])("%s takes no undo step and leaves nothing to save", async (what, open) => {
+      act(open)
+      const pick = () =>
+        what === "the font in use"
+          ? all("option", "Inter Variable")[0]
+          : what === "No background"
+            ? get("button", "No background")
+            : what === "the gradient in use"
+              ? all("button", /^Gradient /)[0]
+              : all("button", /^Colour #/)[0]
+      click(pick())
+      await act(async () => {
+        await save()
+      })
+      const [was, before] = [d(), steps()]
+      expect(isDirty()).toBe(false)
+      click(pick())
+      expect(steps()).toBe(before)
+      expect(d()).toBe(was)
+      expect(isDirty()).toBe(false)
+    })
+  })
+
+  describe("where the keys go in Layers", () => {
+    const row = (name: string) =>
+      [...document.querySelectorAll('ul[aria-label="Layers"] > li')].find((li) =>
+        li.textContent?.startsWith(name),
+      )!
+    const focusRowName = () => document.activeElement?.closest("li")?.textContent
+
+    beforeEach(() => {
+      act(() => placeLogo(PHOTO))
+      click(get("button", "Layers"))
+    })
+
+    it("marks only the row picked on the stage", () => {
+      act(() => themeUi.set({ sel: "verse" }))
+      const pressed = (name: string) =>
+        row(name).querySelector("[aria-pressed]")!.getAttribute("aria-pressed")
+      expect([pressed("Verse text"), pressed("Reference")]).toEqual(["true", "false"])
+      click(row("Reference").querySelector<HTMLElement>("[aria-pressed]")!)
+      expect([pressed("Verse text"), pressed("Reference")]).toEqual(["false", "true"])
+    })
+
+    it("lands on the next row after a row is removed", async () => {
+      const gone = get("button", "Remove logo")
+      act(() => gone.focus())
+      click(gone)
+      await frames()
+      expect(focusRowName()).toContain("Reference")
+    })
+
+    it("lands on the row a hidden layer's Show brings back", async () => {
+      click(row("Verse text").querySelector<HTMLElement>('[aria-label="Hide Verse text"]')!)
+      const show = all("button", "Show Verse text").find((b) => !b.closest("li"))!
+      act(() => show.focus())
+      click(show)
+      await frames()
+      expect(d().layers?.verse?.hidden).toBe(false)
+      expect(focusRowName()).toContain("Verse text")
+    })
+
+    it("shows the ring on the row, though a click moved it there", async () => {
+      const focus = vi.spyOn(HTMLElement.prototype, "focus")
+      click(get("button", "Remove logo"))
+      await frames()
+      expect(focus).toHaveBeenLastCalledWith({ focusVisible: true })
+      focus.mockRestore()
+    })
+  })
+
   describe("your themes", () => {
     const own = { ...BUILTIN_THEMES[1], id: "own-1", name: "Sunday night", builtin: false }
     beforeEach(() => {
@@ -1737,6 +2714,33 @@ describe("Theme Studio", () => {
       expect(themeUi.get().past).toEqual([])
     })
 
+    it("marks the theme Scripture uses, whichever one is open or being tried", () => {
+      const marked = () =>
+        all("button", /, /)
+          .filter((b) => b.textContent?.includes("Default"))
+          .map((b) => b.getAttribute("aria-label")!.split(",")[0])
+      expect(marked()).toEqual(["Classic Dark"])
+      expect(nameOf(lookTile("Classic Dark"))).toContain(", default")
+
+      menu("Sunday night")
+      click(get("menuitem", "Open in the studio"))
+      click(lookTile("Parchment"))
+      expect(marked()).toEqual(["Classic Dark"])
+      click(get("button", "Go back"))
+
+      menu("Sunday night")
+      click(get("menuitem", "Use for Scripture"))
+      expect(marked()).toEqual(["Sunday night"])
+      expect(nameOf(lookTile("Classic Dark"))).not.toContain("default")
+    })
+
+    it("makes the hymns' theme Scripture's too", () => {
+      act(() => bs().setDefaultTheme("song", "own-1"))
+      menu("Sunday night")
+      click(get("menuitem", "Use for Scripture"))
+      expect(bs().scriptureThemeId).toBe("own-1")
+    })
+
     it("asks first when there are unsaved changes", () => {
       click(get("button", "Text"))
       click(get("button", "Smaller"))
@@ -1753,9 +2757,13 @@ describe("Theme Studio", () => {
       // Built-in looks have no menu, so they can't be deleted.
       expect(all("button", /options$/).map(nameOf)).toEqual(["Sunday night options"])
       menu("Sunday night")
+      expect(document.querySelector('[role="menu"]')!.textContent).not.toContain(
+        "Open another theme",
+      )
       click(get("menuitem", "Delete theme"))
       const ask = get("alertdialog", /Delete Sunday night/)
-      expect(ask.textContent).toContain("first built-in theme takes its place")
+      expect(ask.textContent).toContain("Classic Dark takes its place")
+      expect(ask.textContent).not.toContain("room")
       click(get("button", "Keep it"))
       expect(bs().themes.some((t) => t.id === "own-1")).toBe(true)
 
@@ -1770,6 +2778,57 @@ describe("Theme Studio", () => {
       expect(all("alertdialog", /./)).toHaveLength(0)
     })
 
+    describe("deleting a theme that words on screen may be in", () => {
+      const question = () => {
+        menu("Sunday night")
+        click(get("menuitem", "Delete theme"))
+        return get("alertdialog", /Delete Sunday night/).textContent
+      }
+      const roomChanges = "The room sees this theme now and will change to Classic Dark at once."
+      beforeEach(() => {
+        act(() => {
+          useOutputStore.setState({ outputOpen: true })
+          useBroadcastStore.setState({ songThemeId: "own-1" })
+          bs().setProgram(
+            { reference: "Hymn 108", segments: [{ text: "O happy day" }] },
+            null,
+            null,
+            "song",
+          )
+        })
+      })
+
+      it("says the room changes, and to which theme", () => {
+        expect(question()).toContain(roomChanges)
+      })
+
+      it("says so for a countdown too, which is drawn in the theme", () => {
+        act(() => {
+          bs().clearProgram()
+          useBroadcastStore.setState({
+            scriptureThemeId: "own-1",
+            programCountdown: { label: "x", endsAtEpochMs: Date.now() + 1000 } as never,
+          })
+        })
+        expect(question()).toContain(roomChanges)
+        act(() => useBroadcastStore.setState({ programCountdown: null }))
+      })
+
+      it.each([
+        [
+          "a verse in another theme is up",
+          () => useBroadcastStore.setState({ programKind: "scripture" }),
+        ],
+        ["nothing is up", () => bs().clearProgram()],
+        ["the room screen is off", () => useOutputStore.setState({ outputOpen: false })],
+      ])("doesn't say so while %s", (_when, change) => {
+        act(() => void change())
+        const words = question()
+        expect(words).not.toContain("room")
+        expect(words).toContain("Classic Dark takes its place")
+      })
+    })
+
     it("makes a new theme from the look on show", () => {
       click(get("button", "New theme"))
       const made = bs().themes.filter((t) => !t.builtin && t.id !== "own-1")
@@ -1779,8 +2838,30 @@ describe("Theme Studio", () => {
       expect(bs().scriptureThemeId).toBe(BUILTIN_THEMES[0].id)
       click(get("button", "New theme"))
       expect(d().name).toBe("New theme 2")
-      // The first one is now a tile, since the second is open.
-      expect(lookTile("New theme")).toBeTruthy()
+      // They look the same, so the tick says which of them is open.
+      expect(lookTile("New theme").getAttribute("aria-pressed")).toBe("false")
+      expect(lookTile("New theme 2").getAttribute("aria-pressed")).toBe("true")
+    })
+
+    it("puts a theme you made to use from here once it is saved", async () => {
+      click(get("button", "New theme"))
+      click(get("button", "Text"))
+      click(get("button", "Smaller"))
+      click(saveButton())
+      await vi.waitFor(() => expect(get("status", /All changes saved/)).toBeTruthy())
+      expect(studio().textContent).toContain("Not the default")
+
+      click(get("button", "Looks"))
+      menu("New theme")
+      // It is open already, and it can't be deleted from under itself. The menu says how to.
+      expect(all("menuitem", "Open in the studio")).toHaveLength(0)
+      expect(get("menuitem", "Delete theme").getAttribute("aria-disabled")).toBe("true")
+      expect(document.querySelector('[role="menu"]')!.textContent).toContain(
+        "Open another theme to delete this one",
+      )
+      click(get("menuitem", "Use for Scripture"))
+      expect(bs().scriptureThemeId).toBe(d().id)
+      expect(studio().textContent).not.toContain("Not the default")
     })
   })
 
@@ -1873,26 +2954,21 @@ describe("Theme Studio", () => {
 
     /** Press on `el`, make the first move, then count commits over the rest. */
     function commitsOverDrag(el: Element, count: { n: number }): number {
-      // Frames run by hand, so each move reaches the store and nothing else runs.
-      vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] })
+      // Frames run by hand, so each move reaches the store.
       const frame = () => act(() => vi.advanceTimersToNextFrame())
-      try {
-        pointer(el, "pointerdown", { clientX: 100, clientY: 100 })
-        // The first move takes the undo step, which turns Undo on. That one renders.
-        pointer(window, "pointermove", { clientX: 104, clientY: 102 })
+      pointer(el, "pointerdown", { clientX: 100, clientY: 100 })
+      // The first move takes the undo step, which turns Undo on. That one renders.
+      pointer(window, "pointermove", { clientX: 104, clientY: 102 })
+      frame()
+      count.n = 0
+      for (let i = 2; i <= 6; i++) {
+        pointer(window, "pointermove", { clientX: 100 + i * 8, clientY: 100 + i * 2 })
         frame()
-        count.n = 0
-        for (let i = 2; i <= 6; i++) {
-          pointer(window, "pointermove", { clientX: 100 + i * 8, clientY: 100 + i * 2 })
-          frame()
-        }
-        const n = count.n
-        pointer(window, "pointerup", { clientX: 148, clientY: 112 })
-        frame()
-        return n
-      } finally {
-        vi.useRealTimers()
       }
+      const n = count.n
+      pointer(window, "pointerup", { clientX: 148, clientY: 112 })
+      frame()
+      return n
     }
 
     it("renders nothing while the words move with Layers, Effects or Looks open", () => {
@@ -2030,7 +3106,6 @@ describe("Theme Studio", () => {
     it("draws the stage in the frame that moves the words, once, and not again on release", async () => {
       await frames(2)
       const draws = vi.spyOn(stageCanvas(), "getContext")
-      vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] })
       // Each frame also lets settled promises run, as a browser does, so a font
       // load that is already done can't hide a second draw.
       const frame = async () => {
@@ -2057,7 +3132,6 @@ describe("Theme Studio", () => {
         await frame()
         expect(draws).toHaveBeenCalledTimes(2)
       } finally {
-        vi.useRealTimers()
         draws.mockRestore()
       }
     })
@@ -2078,7 +3152,7 @@ describe("Theme Studio", () => {
       const mid = document.querySelector("[data-folds=mid]")!
       expect(wide.className).toContain("@min-[1200px]/stage:flex")
       expect(mid.className).toContain("@min-[648px]/stage:flex")
-      // Widths measured in Chromium (see toolbars.tsx). The top row has 16px
+      // Widths measured in Chromium (see toolbars/parts.tsx). The top row has 16px
       // padding each side and 12px gaps. Each fold point leaves room for its row.
       const at = (el: Element) => Number(/@min-\[(\d+)px\]\/stage:flex/.exec(el.className)![1])
       const WIDE_BAR = 855

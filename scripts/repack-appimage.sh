@@ -135,7 +135,11 @@ chmod -R a+rX "$root"
 
 repacked="${work}/repacked.AppImage"
 echo "Repacking with ${tool}..."
-ARCH="${ARCH:-$(uname -m)}" "$tool" --no-appstream "$root" "$repacked"
+# The runtime is the part of an AppImage that starts first. Without a file
+# named here, the tool downloads the newest one.
+runtime=()
+[ -z "${LDAI_RUNTIME_FILE:-}" ] || runtime=(--runtime-file "$LDAI_RUNTIME_FILE")
+ARCH="${ARCH:-$(uname -m)}" "$tool" --no-appstream "${runtime[@]}" "$root" "$repacked"
 
 if [ ! -s "$repacked" ]; then
   echo "Repacked AppImage is missing or empty." >&2

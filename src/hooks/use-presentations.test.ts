@@ -1,1047 +1,397 @@
 // @vitest-environment jsdom
-import { createElement, act } from "react"
+import { act, createElement } from "react"
 import { createRoot } from "react-dom/client"
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 
-const { invokeMock, warnMock, successMock, infoMock, files } = vi.hoisted(() => {
-  /** A saved data file. `save` copies what was `set` into `disk`. */
-  const file = () => {
-    const f = {
-      pending: {} as Record<string, unknown>,
-      disk: {} as Record<string, unknown>,
-      get: async (key: string) => f.disk[key],
-      set: async (key: string, value: unknown) => {
-        f.pending[key] = value
-      },
-      save: vi.fn(async () => {
-        f.disk = { ...f.disk, ...f.pending }
-      }),
-    }
-    return f
-  }
+const { invokeMock, notify, openMock } = vi.hoisted(() => {
+  const done = vi.fn()
   return {
     invokeMock: vi.fn(),
-    warnMock: vi.fn(),
-    successMock: vi.fn(),
-    infoMock: vi.fn(),
-    files: { "presentations-library.json": file(), "schedule.json": file() },
+    openMock: vi.fn(),
+    notify: {
+      busy: vi.fn((title: string) => ({ title, done })),
+      done,
+      success: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+      info: vi.fn(),
+    },
   }
 })
-vi.mock("@/engine/notify", () => ({
-  notify: {
-    warn: warnMock,
-    success: successMock,
-    error: vi.fn(),
-    info: infoMock,
-    busy: () => ({ done: () => {} }),
-  },
-}))
+vi.mock("@/engine/notify", () => ({ notify }))
 vi.mock("@tauri-apps/api/core", () => ({
-  // The deck commands run over the library file, so its save spy still decides
-  // whether a write fails or is held. Everything else goes to `invokeMock`.
-  invoke: async (cmd: string, args?: unknown) => {
-    if (!cmd.startsWith("decks_")) return invokeMock(cmd, args)
-    const { opened, written } = await import("@/test/deck-commands")
-    const file = files["presentations-library.json"]
-    if (cmd === "decks_open") return opened(file.disk.items)
-    file.pending.items = written(file.pending.items ?? file.disk.items, args)
-    await file.save()
-    return { failed: [], indexError: null }
-  },
+  invoke: invokeMock,
   convertFileSrc: (p: string) => `asset://${p}`,
 }))
-vi.mock("@tauri-apps/plugin-store", () => ({
-  load: vi.fn(async (name: keyof typeof files) => files[name]),
-}))
-vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }))
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: openMock, save: vi.fn() }))
 
-import { open } from "@tauri-apps/plugin-dialog"
-import { refreshRenderedDeck, renderedSlides, usePresentations } from "./use-presentations"
-import {
-  usePresentationStore,
-  cleanupRenderedDecks,
-  defaultMaster,
-  hydratePresentations,
-  saveLibraryNow,
-} from "@/stores/presentation-store"
-import {
-  useScheduleStore,
-  scheduleActions,
-  programShows,
-  programHasSlide,
-  hydrateSchedule,
-  saveScheduleNow,
-} from "@/stores/schedule-store"
-import { slidesForItem } from "@/lib/schedule-slides"
-import { useBroadcastStore } from "@/stores/broadcast-store"
+import { usePresentations } from "./use-presentations"
 import { useSummaryDeck } from "@/engine/summary-deck"
-import type { Presentation, Slide } from "@/types"
+import { defaultMaster, usePresentationStore } from "@/stores/presentation-store"
+import { PRESENTATION_VERSION, type Presentation } from "@/types/presentation"
 
-const paths = ["/r/1.png", "/r/2.png", "/r/3.png"]
+const NOT_POWERPOINT = "This file isn't a PowerPoint deck."
+const NOT_EXPORTED =
+  "PowerPoint couldn't export this deck. Check that it opens in PowerPoint, close it there, then try again."
+const STOPPED =
+  "PowerPoint did not finish within 300 seconds. Hark stopped the export and closed PowerPoint."
+const NEWER = "This deck was made with a newer Hark. Update Hark to open it."
 
-const libraryFile = files["presentations-library.json"]
-const scheduleFile = files["schedule.json"]
+/** The words after the last slash. */
+const nameIn = (path: string) => path.split("/").at(-1)!
 
-beforeAll(async () => {
-  await hydratePresentations()
-  await hydrateSchedule()
-  // A re-render prunes only once a save in this window wrote both files.
-  await saveLibraryNow()
-  await saveScheduleNow()
+/** A deck the way a `.harkpres` file or the converter gives it. */
+const deckNamed = (title: string) => ({
+  version: PRESENTATION_VERSION,
+  id: "from-the-file",
+  title,
+  size: { w: 1920, h: 1080 },
+  master: defaultMaster(),
+  slides: [],
+  createdAt: 1,
+  updatedAt: 1,
 })
 
-beforeEach(() => {
-  libraryFile.save.mockClear()
-  scheduleFile.save.mockClear()
-  libraryFile.save.mockImplementation(async () => {
-    libraryFile.disk = { ...libraryFile.disk, ...libraryFile.pending }
-  })
-  scheduleFile.save.mockImplementation(async () => {
-    scheduleFile.disk = { ...scheduleFile.disk, ...scheduleFile.pending }
-  })
+/** What the backend says about a `.harkpres` file. "huge 2" has two pictures too big to show. */
+const shared = (title: string) => ({
+  deck: JSON.stringify(deckNamed(title)),
+  fonts: [],
+  newFonts: 0,
+  leftOut: Number(/huge (\d)/.exec(title)?.[1] ?? 0),
 })
 
-function seedDeck(slidePaths = paths): Presentation {
-  const deck: Presentation = {
-    id: "deck",
-    title: "Deck",
-    size: { w: 1920, h: 1080 },
-    master: defaultMaster(),
-    slides: renderedSlides(slidePaths, "deck", 1),
-    source: { kind: "pptx", path: "/deck.pptx", slidePaths, renderedAt: 1 },
-    createdAt: 1,
-    updatedAt: 1,
-  }
-  usePresentationStore.setState({ items: [deck] })
-  invokeMock.mockImplementation(async (cmd: string) =>
-    cmd === "rerender_pptx"
-      ? { id: "deck", sourcePath: "/deck.pptx", slidePaths: paths, width: 1, height: 1 }
-      : undefined,
-  )
-  return deck
+interface Asked {
+  path?: string
 }
 
-const srcOf = (slide: Slide | null | undefined) => slide?.background.image?.src ?? ""
+/** What a dropped file is sent with. */
+interface Sent {
+  headers: { name: string }
+}
 
-describe("refreshRenderedDeck", () => {
-  it("keeps the live slide on air after a PowerPoint re-render", async () => {
-    const deck = seedDeck()
-    scheduleActions.cuePresentation(deck, 1)
-    scheduleActions.commitLive()
-
-    await refreshRenderedDeck("deck")
-
-    const { liveItem, liveSlideIndex } = useScheduleStore.getState()
-    const bs = useBroadcastStore.getState()
-    expect(bs.programSlide?.background.image?.src).not.toMatch(/\?v=1$/)
-    expect(programShows(bs, liveItem, liveSlideIndex)).toBe(true)
+/**
+ * The backend, with or without PowerPoint. It can't open a file with "bad" in its name.
+ * PowerPoint can't export "stubborn" ones, and never finishes "stuck" ones.
+ */
+function backend({ powerPoint = () => false }: { powerPoint?: (name: string) => boolean } = {}) {
+  invokeMock.mockImplementation(async (cmd: string, args?: Asked | Uint8Array, sent?: Sent) => {
+    if (cmd === "harkpres_import_bytes") {
+      const words = new TextDecoder().decode(args as Uint8Array)
+      if (words.includes("bad")) throw NEWER
+      return shared(words)
+    }
+    const asked = (args ?? {}) as Asked
+    const name = sent ? decodeURIComponent(sent.headers.name) : nameIn(asked.path ?? "")
+    if (cmd === "harkpres_import") {
+      if (name.includes("bad")) throw NEWER
+      return shared(name)
+    }
+    if (cmd === "render_pptx" || cmd === "render_pptx_bytes") {
+      if (!powerPoint(name)) throw "POWERPOINT_UNAVAILABLE"
+      if (name.includes("bad")) throw "PowerPoint couldn't open it."
+      if (name.includes("stubborn")) throw NOT_EXPORTED
+      if (name.includes("stuck")) throw STOPPED
+      return {
+        id: `r-${name}`,
+        sourcePath: "/s.pptx",
+        slidePaths: ["/1.png"],
+        slideIds: [],
+        width: 1,
+        height: 1,
+      }
+    }
+    if (cmd === "import_pptx" || cmd === "import_pptx_bytes") {
+      if (name.includes("bad")) throw NOT_POWERPOINT
+      const importNote = name.includes("chart")
+        ? "1 chart may look different. Check the deck before the service."
+        : undefined
+      return JSON.stringify({ ...deckNamed("from the converter"), importNote })
+    }
+    return undefined
   })
+}
 
-  it("moves the live deck's strip and next slide to the new render with Program", async () => {
-    const deck = seedDeck()
-    scheduleActions.cuePresentation(deck, 1)
-    scheduleActions.commitLive()
+/** A dropped file. jsdom's File can't read its bytes, so this one brings its own. */
+function dropped(name: string, read?: () => Promise<ArrayBuffer>): File {
+  const words = async () => new TextEncoder().encode(name.replace(/\.\w+$/, "")).buffer
+  return Object.assign(new File([], name), { arrayBuffer: read ?? words })
+}
 
-    await refreshRenderedDeck("deck")
+async function withApi(run: (api: ReturnType<typeof usePresentations>) => Promise<void>) {
+  let api: ReturnType<typeof usePresentations>
+  function Probe() {
+    // eslint-disable-next-line react-hooks/globals -- the test reads the hook's result
+    api = usePresentations()
+    return null
+  }
+  const root = createRoot(document.createElement("div"))
+  act(() => root.render(createElement(Probe)))
+  await act(async () => run(api))
+  act(() => root.unmount())
+}
 
-    const { liveItem, liveSlideIndex } = useScheduleStore.getState()
-    const strip = slidesForItem(liveItem!)
-    const bs = useBroadcastStore.getState()
-    expect(srcOf(strip[liveSlideIndex].slide)).not.toMatch(/\?v=1$/)
-    expect(srcOf(bs.programSlide)).toBe(srcOf(strip[liveSlideIndex].slide))
-    expect(programHasSlide(bs, strip[liveSlideIndex])).toBe(true)
+/** Import these files, picked in the file picker or dropped on the window. */
+const ways: [string, (names: string[]) => Promise<void>][] = [
+  [
+    "picked",
+    (names) => {
+      openMock.mockResolvedValueOnce(names.map((n) => `/in/${n}`))
+      return withApi((api) => api.importPptx())
+    },
+  ],
+  ["dropped", (names) => withApi((api) => api.importDroppedPptx(names.map((n) => dropped(n))))],
+]
 
-    scheduleActions.nextSlide()
-    expect(srcOf(useBroadcastStore.getState().programSlide)).not.toMatch(/\?v=1$/)
-  })
+const titles = () => usePresentationStore.getState().items.map((p) => p.title)
 
-  it("restores the new render after Black and stages it in Preview", async () => {
-    const deck = seedDeck()
-    scheduleActions.cuePresentation(deck, 1)
-    scheduleActions.commitLive()
-    scheduleActions.cuePresentation(deck, 2)
-    useBroadcastStore.getState().toggleBlack()
-
-    await refreshRenderedDeck("deck")
-
-    const bs = useBroadcastStore.getState()
-    expect(srcOf(bs.previewSlide)).toMatch(/3\.png\?v=(?!1$)/)
-    bs.toggleBlack()
-    expect(srcOf(useBroadcastStore.getState().programSlide)).toMatch(/2\.png\?v=(?!1$)/)
-  })
+beforeEach(() => {
+  vi.clearAllMocks()
+  usePresentationStore.setState({ items: [] })
+  backend()
 })
 
-describe("refreshRenderedDeck on a shorter deck", () => {
-  const shrinkTo = (n: number) =>
-    invokeMock.mockImplementation(async (cmd: string) =>
-      cmd === "rerender_pptx"
-        ? {
-            id: "deck",
-            sourcePath: "/deck.pptx",
-            slidePaths: paths.slice(0, n),
-            width: 1,
-            height: 1,
-          }
-        : undefined,
-    )
+describe.each(ways)("importing decks that were %s", (_, bring) => {
+  it("keeps the good PowerPoint files and names the one that isn't a deck", async () => {
+    await bring(["first.pptx", "bad.pptx", "last.pptx"])
 
-  it("clamps the cue and keeps the held slide's on-air mark after Black", async () => {
-    const deck = seedDeck()
-    scheduleActions.cuePresentation(deck, 1)
-    scheduleActions.commitLive()
-    scheduleActions.cuePresentation(deck, 2)
-    useBroadcastStore.getState().toggleBlack()
-    shrinkTo(2)
-
-    await refreshRenderedDeck("deck")
-
-    const { cuedItem, cuedIndex } = useScheduleStore.getState()
-    expect(cuedIndex).toBe(1)
-    expect(srcOf(useBroadcastStore.getState().previewSlide)).toMatch(/2\.png\?v=(?!1$)/)
-
-    useBroadcastStore.getState().toggleBlack()
-    const { liveItem, liveSlideIndex } = useScheduleStore.getState()
-    const bs = useBroadcastStore.getState()
-    expect(srcOf(bs.programSlide)).toMatch(/2\.png\?v=(?!1$)/)
-    expect(programShows(bs, liveItem, liveSlideIndex)).toBe(true)
-
-    scheduleActions.commitLive()
-    const after = useScheduleStore.getState()
-    // The Studio airs a deck item as the library holds it, a copy with the
-    // shown slides, so this compares by value.
-    expect(after.liveItem).toEqual(cuedItem)
-    expect(programShows(useBroadcastStore.getState(), after.liveItem, 1)).toBe(true)
+    expect(titles().sort()).toEqual(["first", "last"])
+    expect(notify.success).not.toHaveBeenCalled()
+    expect(notify.error).toHaveBeenCalledExactlyOnceWith("Imported 2 of 3 presentations", {
+      detail: `bad.pptx: ${NOT_POWERPOINT}`,
+    })
   })
 
-  it("moves a held slide that was deleted to the new last slide", async () => {
-    const deck = seedDeck()
-    scheduleActions.cuePresentation(deck, 2)
-    scheduleActions.commitLive()
-    useBroadcastStore.getState().toggleBlack()
-    shrinkTo(2)
+  it("keeps the good files when PowerPoint can't open one of them", async () => {
+    backend({ powerPoint: () => true })
+    await bring(["first.pptx", "bad.pptx", "last.pptx"])
 
-    await refreshRenderedDeck("deck")
-    useBroadcastStore.getState().toggleBlack()
-
-    const { liveItem, liveSlideIndex } = useScheduleStore.getState()
-    const bs = useBroadcastStore.getState()
-    expect(liveSlideIndex).toBe(1)
-    expect(srcOf(bs.programSlide)).toMatch(/2\.png\?v=(?!1$)/)
-    expect(programShows(bs, liveItem, liveSlideIndex)).toBe(true)
-  })
-})
-
-describe("refreshRenderedDeck into a new render folder", () => {
-  // Each render writes to a new folder, and the one after it deletes this one.
-  const next = ["/r2/1.png", "/r2/2.png", "/r2/3.png"]
-  const renderNext = () =>
-    invokeMock.mockImplementation(async (cmd: string) =>
-      cmd === "rerender_pptx"
-        ? { id: "deck", sourcePath: "/deck.pptx", slidePaths: next, width: 1, height: 1 }
-        : undefined,
-    )
-
-  it("moves Program, Preview, the schedule copy and the library to the new folder", async () => {
-    const deck = seedDeck()
-    useScheduleStore.setState({ items: [] })
-    useScheduleStore.getState().addPresentation(deck)
-    scheduleActions.cuePresentation(deck, 1)
-    scheduleActions.commitLive()
-    scheduleActions.cuePresentation(deck, 2)
-    renderNext()
-
-    await refreshRenderedDeck("deck")
-
-    const bs = useBroadcastStore.getState()
-    expect(srcOf(bs.programSlide)).toMatch(/^asset:\/\/\/r2\/2\.png\?v=/)
-    expect(srcOf(bs.previewSlide)).toMatch(/^asset:\/\/\/r2\/3\.png\?v=/)
-    const item = useScheduleStore.getState().items[0]
-    expect(item.kind === "presentation" && item.slides.map(srcOf)).toEqual(
-      next.map((p) => expect.stringMatching(new RegExp(`^asset://${p}\\?v=`))),
-    )
-    const lib = usePresentationStore.getState().items[0]
-    expect(lib.source?.kind === "pptx" && lib.source.slidePaths).toEqual(next)
+    expect(titles().sort()).toEqual(["first", "last"])
+    expect(notify.error).toHaveBeenCalledExactlyOnceWith("Imported 2 of 3 presentations", {
+      detail: "bad.pptx: PowerPoint couldn't open it.",
+    })
   })
 
-  it("moves the Black snapshot to the new folder", async () => {
-    const deck = seedDeck()
-    scheduleActions.cuePresentation(deck, 1)
-    scheduleActions.commitLive()
-    useBroadcastStore.getState().toggleBlack()
-    renderNext()
+  it.each([
+    [
+      "stubborn.pptx",
+      "PowerPoint couldn't export this deck, so it came in as editable slides. Check the deck before the service.",
+    ],
+    [
+      "stubborn chart.pptx",
+      "PowerPoint couldn't export this deck, so it came in as editable slides. 1 chart may look different. Check the deck before the service.",
+    ],
+    [
+      "stuck.pptx",
+      `${STOPPED} The deck came in as editable slides. Check the deck before the service.`,
+    ],
+  ])("makes %s editable when PowerPoint can't export it, and says so", async (name, detail) => {
+    backend({ powerPoint: () => true })
+    await bring([name])
 
-    await refreshRenderedDeck("deck")
-
-    expect(srcOf(useBroadcastStore.getState().preBlackSlide)).toMatch(/^asset:\/\/\/r2\/2\.png/)
-    useBroadcastStore.getState().toggleBlack()
-    expect(srcOf(useBroadcastStore.getState().programSlide)).toMatch(/^asset:\/\/\/r2\/2\.png/)
+    expect(titles()).toEqual([name.replace(".pptx", "")])
+    expect(notify.success).not.toHaveBeenCalled()
+    expect(notify.warn).toHaveBeenCalledExactlyOnceWith("Imported 1 presentation", { detail })
   })
-})
 
-describe("refreshRenderedDeck when PowerPoint fails to render", () => {
-  // `rerender_pptx` rejects when the export fails or writes no slides. The
-  // last good render stays on disk.
-  const reject = () =>
-    invokeMock.mockImplementation(async (cmd: string) => {
-      if (cmd === "rerender_pptx") throw "PowerPoint exported no slides"
+  it("still asks PowerPoint for the file after one it can't export", async () => {
+    backend({ powerPoint: () => true })
+    await bring(["stubborn.pptx", "last.pptx"])
+
+    const items = usePresentationStore.getState().items
+    expect(items.find((p) => p.title === "last")!.id).toBe("r-last.pptx")
+    expect(notify.warn).toHaveBeenCalledExactlyOnceWith("Imported 2 presentations", {
+      detail:
+        "stubborn: PowerPoint couldn't export this deck, so it came in as editable slides. Check the deck before the service.",
+    })
+  })
+
+  it("keeps the good Hark decks and names the one it can't open", async () => {
+    await bring(["first.harkpres", "bad.harkpres", "last.harkpres"])
+
+    expect(titles()).toHaveLength(2)
+    expect(notify.error).toHaveBeenCalledExactlyOnceWith("Imported 2 of 3 presentations", {
+      detail: `bad.harkpres: ${NEWER}`,
+    })
+  })
+
+  it("says when pictures in a Hark deck were too big to show", async () => {
+    await bring(["huge 1.harkpres"])
+    expect(titles()).toHaveLength(1)
+    expect(notify.success).not.toHaveBeenCalled()
+    expect(notify.warn).toHaveBeenCalledExactlyOnceWith("Imported 1 presentation", {
+      detail:
+        "1 picture was too big to show, so it was left out. Check the deck before the service.",
     })
 
-  it("keeps the live slide on Program and the cue in Preview, and warns once", async () => {
-    const deck = seedDeck()
-    scheduleActions.cuePresentation(deck, 1)
-    scheduleActions.commitLive()
-    scheduleActions.cuePresentation(deck, 2)
-    const before = useBroadcastStore.getState()
-    reject()
-    warnMock.mockClear()
-
-    await refreshRenderedDeck("deck")
-
-    const s = useScheduleStore.getState()
-    const bs = useBroadcastStore.getState()
-    expect(s.liveItem?.kind === "presentation" && s.liveItem.presentationId).toBe("deck")
-    expect(s.liveSlideIndex).toBe(1)
-    expect(programShows(bs, s.liveItem, s.liveSlideIndex)).toBe(true)
-    expect(srcOf(bs.programSlide)).toBe(srcOf(before.programSlide))
-    expect(srcOf(bs.programSlide)).toMatch(/^asset:\/\/\/r\/2\.png/)
-    expect(s.cuedIndex).toBe(2)
-    expect(srcOf(bs.previewSlide)).toBe(srcOf(before.previewSlide))
-    expect(warnMock).toHaveBeenCalledTimes(1)
-    expect(warnMock.mock.calls[0][0]).toBe("Couldn't re-render Deck from PowerPoint")
-    expect(warnMock.mock.calls[0][1].detail).toMatch(/^Showing the last good render\./)
-    expect(usePresentationStore.getState().items[0]).toBe(deck)
-    // Take still airs the cued slide of the last good render.
-    scheduleActions.commitLive()
-    expect(srcOf(useBroadcastStore.getState().programSlide)).toMatch(/^asset:\/\/\/r\/3\.png/)
+    await bring(["huge 2.harkpres"])
+    expect(notify.warn).toHaveBeenLastCalledWith("Imported 1 presentation", {
+      detail:
+        "2 pictures were too big to show, so they were left out. Check the deck before the service.",
+    })
   })
 
-  it("keeps the Black snapshot", async () => {
-    const deck = seedDeck()
-    scheduleActions.cuePresentation(deck, 2)
-    scheduleActions.commitLive()
-    useBroadcastStore.getState().toggleBlack()
-    reject()
+  it("says once how a mix of both kinds went, so nothing covers the bad file", async () => {
+    await bring(["bad.harkpres", "fine.pptx"])
 
-    await refreshRenderedDeck("deck")
-    useBroadcastStore.getState().toggleBlack()
-
-    const { liveItem, liveSlideIndex } = useScheduleStore.getState()
-    const bs = useBroadcastStore.getState()
-    expect(srcOf(bs.programSlide)).toMatch(/^asset:\/\/\/r\/3\.png/)
-    expect(programShows(bs, liveItem, liveSlideIndex)).toBe(true)
+    expect(titles()).toEqual(["fine"])
+    expect(notify.success).not.toHaveBeenCalled()
+    expect(notify.error).toHaveBeenCalledExactlyOnceWith("Imported 1 of 2 presentations", {
+      detail: `bad.harkpres: ${NEWER}`,
+    })
   })
 
-  it("keeps the deck's schedule copy", async () => {
-    const deck = seedDeck()
-    useScheduleStore.setState({ items: [] })
-    useScheduleStore.getState().addPresentation(deck)
-    reject()
+  it("names the file when it was the only one", async () => {
+    await bring(["bad.pptx"])
 
-    await refreshRenderedDeck("deck")
+    expect(titles()).toEqual([])
+    expect(notify.error).toHaveBeenCalledExactlyOnceWith("Couldn't import bad.pptx", {
+      detail: NOT_POWERPOINT,
+    })
+  })
 
-    const item = useScheduleStore.getState().items[0]
-    // The row's slides are the deck's shown slides, a new array, so compare by value.
-    expect(item.kind === "presentation" && item.slides).toEqual(deck.slides)
+  it("shows that it is working until the last file is in", async () => {
+    await bring(["first.pptx", "bad.pptx"])
+
+    expect(notify.busy).toHaveBeenCalledExactlyOnceWith("Opening 2 decks…")
+    expect(notify.done).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps what PowerPoint drew when it goes away part way through", async () => {
+    backend({ powerPoint: (name) => name === "first.pptx" })
+    await bring(["first.pptx", "second.pptx"])
+
+    const items = usePresentationStore.getState().items
+    expect(items.map((p) => p.title).sort()).toEqual(["first", "second"])
+    expect(items.find((p) => p.title === "first")!.id).toBe("r-first.pptx")
+    expect(invokeMock).not.toHaveBeenCalledWith("delete_pptx", expect.anything())
+    expect(notify.success).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("a dropped PowerPoint deck", () => {
+  it.each([
+    ["PowerPoint", true, ["render_pptx_bytes"]],
+    ["the converter", false, ["render_pptx_bytes", "import_pptx_bytes"]],
+  ])("goes to %s as it is, under its own name", async (_, powerPoint, commands) => {
+    backend({ powerPoint: () => powerPoint })
+    const read = vi.fn(async () => new Uint8Array([1, 2, 255]).buffer)
+    await withApi((api) => api.importDroppedPptx([dropped("Noël 🎄 100%.pptx", read)]))
+
+    expect(titles()).toEqual(["Noël 🎄 100%"])
+    expect(read).toHaveBeenCalledTimes(1)
+    const sent = invokeMock.mock.calls.filter(([cmd]) => String(cmd).endsWith("_pptx_bytes"))
+    expect(sent.map(([cmd]) => cmd)).toEqual(commands)
+    for (const [, body, { headers }] of sent) {
+      expect(body).toEqual(new Uint8Array([1, 2, 255]))
+      // A header holds nothing else.
+      expect(headers.name).toMatch(/^[!-~]+$/)
+      expect(decodeURIComponent(headers.name)).toBe("Noël 🎄 100%.pptx")
+    }
+  })
+})
+
+describe("a dropped deck too large for the window", () => {
+  it.each([
+    ["Easter.pptx", "This deck is too large to open."],
+    ["Easter.harkpres", "This deck is too large to drop. Use Import to add it."],
+  ])("is refused before %s is read", async (name, why) => {
+    const read = vi.fn()
+    const file = Object.defineProperty(dropped(name, read), "size", { value: 2 * 1024 ** 3 + 1 })
+    await withApi((api) => api.importDroppedPptx([file]))
+
+    expect(read).not.toHaveBeenCalled()
+    expect(notify.error).toHaveBeenCalledExactlyOnceWith(`Couldn't import ${name}`, { detail: why })
+  })
+})
+
+describe("a dropped deck that can't be read", () => {
+  it("says so and still brings in the others", async () => {
+    // What a browser gives for a file on a USB stick that was pulled out.
+    const gone = () =>
+      Promise.reject(new DOMException("The requested file could not be read", "NotReadableError"))
+    await withApi((api) =>
+      api.importDroppedPptx([dropped("gone.pptx", gone), dropped("fine.pptx")]),
+    )
+
+    expect(titles()).toEqual(["fine"])
+    expect(notify.error).toHaveBeenCalledExactlyOnceWith("Imported 1 of 2 presentations", {
+      detail: "gone.pptx: Hark couldn't read this file. Check it's still there and try again.",
+    })
+    expect(notify.done).toHaveBeenCalledTimes(1)
   })
 })
 
 describe("editing today's summary deck", () => {
   it("stays out of the Studio and says where to change it", async () => {
-    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-    const deck = seedDeck()
+    usePresentationStore.setState({ items: [deckNamed("Summary")] })
     useSummaryDeck.setState({
-      decks: { deck: { startedAt: 1, points: 3, title: "", themeId: null } },
+      decks: { "from-the-file": { startedAt: 1, points: 3, title: "", themeId: null } },
     })
-    let api: ReturnType<typeof usePresentations> | null = null
-    const Probe = ({ onApi }: { onApi: (a: ReturnType<typeof usePresentations>) => void }) => {
-      onApi(usePresentations())
-      return null
-    }
-    const root = createRoot(document.createElement("div"))
-    await act(async () => root.render(createElement(Probe, { onApi: (a) => (api = a) })))
+    await withApi(async (api) => {
+      act(() => api.edit("from-the-file"))
+      expect(usePresentationStore.getState().isEditorOpen).toBe(false)
+      expect(notify.info).toHaveBeenCalledWith(
+        "The summary changes with each rewrite",
+        expect.anything(),
+      )
 
-    act(() => api!.edit(deck.id))
-    expect(usePresentationStore.getState().isEditorOpen).toBe(false)
-    expect(infoMock).toHaveBeenCalledWith(
-      "The summary changes with each rewrite",
-      expect.anything(),
-    )
-
-    useSummaryDeck.setState({ decks: {} })
-    act(() => api!.edit(deck.id))
-    expect(usePresentationStore.getState().isEditorOpen).toBe(true)
+      useSummaryDeck.setState({ decks: {} })
+      act(() => api.edit("from-the-file"))
+      expect(usePresentationStore.getState().isEditorOpen).toBe(true)
+    })
     usePresentationStore.setState({ isEditorOpen: false })
-    act(() => root.unmount())
   })
 })
 
-describe("removing a live PowerPoint deck", () => {
-  it("takes it off Program before its folder is deleted", async () => {
-    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-    const deck = seedDeck()
-    scheduleActions.cuePresentation(deck, 1)
-    scheduleActions.commitLive()
-    let api: ReturnType<typeof usePresentations> | null = null
-    const Probe = ({ onApi }: { onApi: (a: ReturnType<typeof usePresentations>) => void }) => {
-      onApi(usePresentations())
-      return null
-    }
-    const root = createRoot(document.createElement("div"))
-    await act(async () => root.render(createElement(Probe, { onApi: (a) => (api = a) })))
+describe("Edit in PowerPoint", () => {
+  const deck = { id: "d1", title: "Sunday" } as Presentation
 
-    await act(async () => api!.remove("deck"))
+  it("says it is opening only while it is, then what to do after", async () => {
+    let opened = () => {}
+    invokeMock.mockReturnValueOnce(new Promise<void>((resolve) => (opened = resolve)))
+    await withApi(async (api) => {
+      await act(async () => api.editInPowerPoint(deck))
+      expect(notify.busy).toHaveBeenCalledExactlyOnceWith("Opening in PowerPoint…")
+      expect(notify.info).not.toHaveBeenCalled()
 
-    expect(invokeMock).toHaveBeenCalledWith("delete_pptx", { id: "deck" })
-    expect(useBroadcastStore.getState().programSlide).toBeNull()
-    expect(useScheduleStore.getState().liveItem).toBeNull()
-    act(() => root.unmount())
-  })
-})
-
-describe("programHasSlide", () => {
-  it("does not match an older render of the same slide", () => {
-    const deck = seedDeck()
-    scheduleActions.cuePresentation(deck, 0)
-    scheduleActions.commitLive()
-    const { liveItem } = useScheduleStore.getState()
-    const newer = { ...liveItem!, slides: renderedSlides(paths, "deck", 2) }
-
-    expect(programHasSlide(useBroadcastStore.getState(), slidesForItem(liveItem!)[0])).toBe(true)
-    expect(programHasSlide(useBroadcastStore.getState(), slidesForItem(newer)[0])).toBe(false)
-  })
-})
-
-// The real deck folder layout: `<root>/<id>/r<millis>/slideNNN.png`, or the
-// frames at the top of `<root>/<id>/` for decks rendered before folders.
-const frames = (folder: string, n = 3) =>
-  Array.from(
-    { length: n },
-    (_, i) => `/data/pptx/deck/${folder ? `${folder}/` : ""}slide00${i + 1}.png`,
-  )
-
-const reply = (slidePaths: string[]) => ({
-  id: "deck",
-  sourcePath: "/data/pptx/deck/source.pptx",
-  slidePaths,
-  width: 1,
-  height: 1,
-})
-
-function renderTo(slidePaths: string[]) {
-  invokeMock.mockImplementation(async (cmd: string) =>
-    cmd === "rerender_pptx" ? reply(slidePaths) : undefined,
-  )
-}
-
-/** Hold `rerender_pptx` until `finish` or `fail` is called. */
-function renderLater() {
-  let settle: { ok: (v: unknown) => void; err: (e: unknown) => void } | null = null
-  invokeMock.mockImplementation((cmd: string) =>
-    cmd === "rerender_pptx"
-      ? new Promise((ok, err) => (settle = { ok, err }))
-      : Promise.resolve(undefined),
-  )
-  return {
-    /** Wait until `rerender_pptx` is called. */
-    started: () => vi.waitFor(() => expect(settle).not.toBeNull()),
-    finish: (slidePaths: string[]) => settle!.ok(reply(slidePaths)),
-    fail: () => settle!.err("PowerPoint export failed"),
-  }
-}
-
-const renderCalls = () => invokeMock.mock.calls.filter((c) => c[0] === "rerender_pptx")
-const lastKeep = () => (renderCalls().at(-1)![1] as { keep: string[] }).keep
-/** Let the saves that run without a delay finish. The delayed ones take 500 ms. */
-const settle = () => new Promise((r) => setTimeout(r, 0))
-
-function clearStage() {
-  useScheduleStore.setState({ items: [], liveItem: null, cuedItem: null })
-  useBroadcastStore.getState().clearProgram()
-  useBroadcastStore.getState().setPreview(null)
-  invokeMock.mockClear()
-  successMock.mockClear()
-  warnMock.mockClear()
-}
-
-async function mountApi() {
-  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-  let api: ReturnType<typeof usePresentations> | null = null
-  const Probe = ({ onApi }: { onApi: (a: ReturnType<typeof usePresentations>) => void }) => {
-    onApi(usePresentations())
-    return null
-  }
-  const root = createRoot(document.createElement("div"))
-  await act(async () => root.render(createElement(Probe, { onApi: (a) => (api = a) })))
-  return { api: api!, unmount: () => act(() => root.unmount()) }
-}
-
-const savedLibraryDeck = () =>
-  (libraryFile.disk.items as Presentation[] | undefined)?.find((p) => p.id === "deck")
-const savedScheduleSrcs = () =>
-  ((scheduleFile.disk.items ?? []) as { slides?: Slide[] }[]).flatMap((i) =>
-    (i.slides ?? []).map(srcOf),
-  )
-
-describe("a re-render keeps the render folders the deck still uses", () => {
-  it("keeps the folder the saved library names while its save keeps failing", async () => {
-    clearStage()
-    seedDeck(frames("r1"))
-    expect(await saveLibraryNow()).toBe(true)
-    libraryFile.save.mockRejectedValue(new Error("disk full"))
-
-    renderTo(frames("r2"))
-    await refreshRenderedDeck("deck")
-    renderTo(frames("r3"))
-    await refreshRenderedDeck("deck")
-
-    expect(savedLibraryDeck()?.source).toMatchObject({ slidePaths: frames("r1") })
-    expect(lastKeep()).toEqual(expect.arrayContaining(["r1", "r2"]))
-  })
-
-  it("keeps the folder the saved schedule names while its save keeps failing", async () => {
-    clearStage()
-    const deck = seedDeck(frames("r1"))
-    useScheduleStore.getState().addPresentation(deck)
-    expect(await saveLibraryNow()).toBe(true)
-    expect(await saveScheduleNow()).toBe(true)
-    scheduleFile.save.mockRejectedValue(new Error("disk full"))
-
-    renderTo(frames("r2"))
-    await refreshRenderedDeck("deck")
-    renderTo(frames("r3"))
-    await refreshRenderedDeck("deck")
-    await settle()
-
-    expect(savedLibraryDeck()?.source).toMatchObject({ slidePaths: frames("r3") })
-    expect(savedScheduleSrcs()[0]).toMatch(/r1\/slide001\.png/)
-    expect(lastKeep()).toEqual(expect.arrayContaining(["r1", "r2"]))
-  })
-
-  it("keeps the folder only Program still shows, and the legacy top level", async () => {
-    clearStage()
-    const deck = seedDeck(frames(""))
-    scheduleActions.cuePresentation(deck, 1)
-    scheduleActions.commitLive()
-    // The library has moved on to another folder. Program has not.
-    seedDeck(frames("r2"))
-    useScheduleStore.setState({ liveItem: null, cuedItem: null })
-    renderTo(frames("r3"))
-
-    await refreshRenderedDeck("deck")
-
-    expect(lastKeep()).toEqual(expect.arrayContaining(["", "r2"]))
-  })
-
-  it("saves the library and the schedule straight after a re-render", async () => {
-    clearStage()
-    const deck = seedDeck(frames("r1"))
-    useScheduleStore.getState().addPresentation(deck)
-    renderTo(frames("r2"))
-
-    await refreshRenderedDeck("deck")
-    await settle()
-
-    expect(savedLibraryDeck()?.source).toMatchObject({ slidePaths: frames("r2") })
-    expect(savedScheduleSrcs()).toEqual(
-      frames("r2").map((p) => expect.stringMatching(new RegExp(`^asset://${p}\\?v=`))),
-    )
-  })
-})
-
-describe("refreshRenderedDeck with no schedule row behind the screens", () => {
-  /** Put the deck's last slide live from its schedule row, then remove the row. */
-  function lastSlideLiveThenRowRemoved() {
-    clearStage()
-    const deck = seedDeck(frames("r1"))
-    useScheduleStore.getState().addPresentation(deck)
-    const row = useScheduleStore.getState().items[0]
-    scheduleActions.selectItem(row.id)
-    scheduleActions.commitLive()
-    scheduleActions.selectSlide(2)
-    return row
-  }
-
-  it("moves Program to the new last slide of a shorter deck", async () => {
-    const row = lastSlideLiveThenRowRemoved()
-    expect(srcOf(useBroadcastStore.getState().programSlide)).toMatch(/r1\/slide003\.png/)
-    useScheduleStore.getState().removeItem(row.id)
-    renderTo(frames("r2", 2))
-
-    await refreshRenderedDeck("deck")
-
-    expect(srcOf(useBroadcastStore.getState().programSlide)).toMatch(
-      /^asset:\/\/\/data\/pptx\/deck\/r2\/slide002\.png\?v=/,
-    )
-  })
-
-  it("moves the Black snapshot to the new last slide of a shorter deck", async () => {
-    const row = lastSlideLiveThenRowRemoved()
-    useBroadcastStore.getState().toggleBlack()
-    useScheduleStore.getState().removeItem(row.id)
-    renderTo(frames("r2", 2))
-
-    await refreshRenderedDeck("deck")
-
-    expect(srcOf(useBroadcastStore.getState().preBlackSlide)).toMatch(/r2\/slide002\.png\?v=/)
-    useBroadcastStore.getState().toggleBlack()
-    expect(srcOf(useBroadcastStore.getState().programSlide)).toMatch(/r2\/slide002\.png\?v=/)
-  })
-})
-
-describe("refreshRenderedDeck when the deck changes while it renders", () => {
-  it("drops the reply for a deck deleted while it rendered", async () => {
-    clearStage()
-    const deck = seedDeck(frames("r1"))
-    useScheduleStore.getState().addPresentation(deck)
-    const render = renderLater()
-    const refresh = refreshRenderedDeck("deck")
-    await render.started()
-    const { api, unmount } = await mountApi()
-
-    await act(async () => api.remove("deck"))
-    render.finish(frames("r2"))
-    await refresh
-    await settle()
-
-    expect(usePresentationStore.getState().items.some((p) => p.id === "deck")).toBe(false)
-    expect(useScheduleStore.getState().items).toEqual([])
-    expect(savedLibraryDeck()).toBeUndefined()
-    expect(successMock).not.toHaveBeenCalled()
-    unmount()
-  })
-
-  it("does not warn when a deck deleted while it rendered fails to render", async () => {
-    clearStage()
-    seedDeck(frames("r1"))
-    const render = renderLater()
-    const refresh = refreshRenderedDeck("deck")
-    await render.started()
-    const { api, unmount } = await mountApi()
-
-    await act(async () => api.remove("deck"))
-    render.fail()
-    await refresh
-
-    expect(warnMock).not.toHaveBeenCalled()
-    unmount()
-  })
-
-  it("keeps a title the operator gave the deck while it rendered", async () => {
-    clearStage()
-    const deck = seedDeck(frames("r1"))
-    useScheduleStore.getState().addPresentation(deck)
-    const render = renderLater()
-    const refresh = refreshRenderedDeck("deck")
-    await render.started()
-
-    usePresentationStore.getState().renameDeck("deck", "Renamed")
-    render.finish(frames("r2"))
-    await refresh
-
-    const lib = usePresentationStore.getState().items.find((p) => p.id === "deck")!
-    expect(lib.title).toBe("Renamed")
-    expect(lib.source).toMatchObject({ slidePaths: frames("r2") })
-    expect(useScheduleStore.getState().items[0].kind === "presentation").toBe(true)
-    expect((useScheduleStore.getState().items[0] as { title: string }).title).toBe("Renamed")
-  })
-
-  it("renders once more for refreshes that arrive while one is running", async () => {
-    clearStage()
-    seedDeck(frames("r1"))
-    const render = renderLater()
-
-    const first = refreshRenderedDeck("deck")
-    await render.started()
-    // PowerPoint saves again while the first render runs, and the watcher
-    // and a click both ask.
-    const second = refreshRenderedDeck("deck")
-    const third = refreshRenderedDeck("deck")
-    expect(renderCalls()).toHaveLength(1)
-    const again = renderLater()
-    render.finish(frames("r2"))
-    await vi.waitFor(() => expect(renderCalls()).toHaveLength(2))
-    again.finish(frames("r3"))
-    await Promise.all([first, second, third])
-
-    expect(renderCalls()).toHaveLength(2)
-    expect(successMock).toHaveBeenCalledTimes(2)
-    const lib = usePresentationStore.getState().items.find((p) => p.id === "deck")!
-    expect(lib.source).toMatchObject({ slidePaths: frames("r3") })
-
-    // A refresh after it finished renders again.
-    renderTo(frames("r4"))
-    await refreshRenderedDeck("deck")
-    expect(renderCalls()).toHaveLength(3)
-  })
-})
-
-describe("importing a PowerPoint deck while the boot cleanup runs", () => {
-  /** Hold `cleanup_pptx` until the returned function is called. */
-  function holdCleanup() {
-    let done = () => {}
-    const calls: string[] = []
-    invokeMock.mockImplementation(async (cmd: string) => {
-      calls.push(cmd)
-      if (cmd === "cleanup_pptx") await new Promise<void>((ok) => (done = ok))
-      if (cmd === "render_pptx") return reply(frames("r1"))
-      if (cmd === "render_pptx_bytes") return [reply(frames("r1"))]
-      return undefined
+      await act(async () => opened())
+      expect(notify.done).toHaveBeenCalledTimes(1)
+      expect(notify.info).toHaveBeenCalledExactlyOnceWith("Opened in PowerPoint", {
+        detail: "When you save and close, click the deck's refresh button to update the slides.",
+      })
     })
-    return { calls, release: () => done() }
-  }
+  })
 
-  const imports: [string, (api: ReturnType<typeof usePresentations>) => Promise<void>][] = [
-    [
-      "a dropped deck",
-      // jsdom's File cannot read its bytes, so this one brings its own.
-      (api) =>
-        api.importDroppedPptx([
-          Object.assign(new File([], "Dropped.pptx"), {
-            arrayBuffer: async () => new Uint8Array([1, 2]).buffer,
-          }),
-        ]),
-    ],
-    [
-      "a picked deck",
-      async (api) => {
-        vi.mocked(open).mockResolvedValueOnce(["/decks/Picked.pptx"])
-        await api.importPptx()
-      },
-    ],
-  ]
-
-  it.each(imports)("renders %s only after the cleanup finished", async (_, start) => {
-    clearStage()
-    usePresentationStore.setState({ items: [] })
-    const cleanup = holdCleanup()
-    const booted = cleanupRenderedDecks([])
-    const { api, unmount } = await mountApi()
-
-    const importing = start(api)
-    await vi.waitFor(() => expect(cleanup.calls).toContain("cleanup_pptx"))
-    await settle()
-    expect(cleanup.calls.filter((c) => c.startsWith("render_pptx"))).toEqual([])
-
-    // The drop waits for the cleanup. It is not lost.
-    cleanup.release()
-    await act(async () => {
-      await booted
-      await importing
+  it("says why when it didn't open", async () => {
+    invokeMock.mockRejectedValueOnce("Hark couldn't reach PowerPoint.")
+    await withApi(async (api) => {
+      await act(async () => api.editInPowerPoint(deck))
     })
-    expect(cleanup.calls.indexOf("cleanup_pptx")).toBeLessThan(
-      cleanup.calls.findIndex((c) => c.startsWith("render_pptx")),
-    )
-    expect(usePresentationStore.getState().items.map((p) => p.id)).toEqual(["deck"])
-    unmount()
+
+    expect(notify.done).toHaveBeenCalledTimes(1)
+    expect(notify.info).not.toHaveBeenCalled()
+    expect(notify.error).toHaveBeenCalledExactlyOnceWith("Couldn't open the deck in PowerPoint", {
+      detail: "Hark couldn't reach PowerPoint.",
+    })
   })
 })
 
-describe("refreshing a PowerPoint deck while the boot cleanup runs", () => {
-  // The cleanup names the renders the saved files show. A render that
-  // finished before it would not be on that list, so the cleanup would
-  // remove the folder the deck now shows.
-  it("renders only after the cleanup finished", async () => {
-    clearStage()
-    seedDeck(frames("r1"))
-    let release = () => {}
-    const calls: string[] = []
-    invokeMock.mockImplementation(async (cmd: string) => {
-      calls.push(cmd)
-      if (cmd === "cleanup_pptx") await new Promise<void>((ok) => (release = ok))
-      return cmd === "rerender_pptx" ? reply(frames("r2")) : undefined
+describe("the file picker", () => {
+  it("says so when it can't open", async () => {
+    openMock.mockRejectedValueOnce(new Error("no portal"))
+    await withApi((api) => api.importPptx())
+
+    expect(notify.error).toHaveBeenCalledExactlyOnceWith("Hark couldn't open the file picker", {
+      id: "picker",
+      detail: "no portal",
     })
-    const booted = cleanupRenderedDecks([])
-
-    const refreshing = refreshRenderedDeck("deck")
-    await vi.waitFor(() => expect(calls).toContain("cleanup_pptx"))
-    await settle()
-    expect(calls).not.toContain("rerender_pptx")
-
-    release()
-    await booted
-    await refreshing
-    expect(calls.indexOf("cleanup_pptx")).toBeLessThan(calls.indexOf("rerender_pptx"))
-    const lib = usePresentationStore.getState().items.find((p) => p.id === "deck")!
-    expect(lib.source).toMatchObject({ slidePaths: frames("r2") })
-  })
-})
-
-describe("removing a PowerPoint deck", () => {
-  it("saves the library and the schedule without it before its folder is deleted", async () => {
-    clearStage()
-    const deck = seedDeck(frames("r1"))
-    useScheduleStore.getState().addPresentation(deck)
-    expect(await saveLibraryNow()).toBe(true)
-    expect(await saveScheduleNow()).toBe(true)
-    let onDisk: { deck: unknown; schedule: string[] } | null = null
-    invokeMock.mockImplementation(async (cmd: string) => {
-      if (cmd === "delete_pptx")
-        onDisk = { deck: savedLibraryDeck(), schedule: savedScheduleSrcs() }
-    })
-    const { api, unmount } = await mountApi()
-
-    await act(async () => api.remove("deck"))
-
-    expect(invokeMock).toHaveBeenCalledWith("delete_pptx", { id: "deck" })
-    expect(onDisk).toEqual({ deck: undefined, schedule: [] })
-    unmount()
   })
 
-  it("keeps the folder when the library save fails", async () => {
-    clearStage()
-    seedDeck(frames("r1"))
-    // The deck is on disk, so removing it is a delete that has to land.
-    expect(await saveLibraryNow()).toBe(true)
-    libraryFile.save.mockRejectedValue(new Error("disk full"))
-    const { api, unmount } = await mountApi()
+  it("does nothing when it is closed", async () => {
+    openMock.mockResolvedValueOnce(null)
+    await withApi((api) => api.importPptx())
 
-    await act(async () => api.remove("deck"))
-
-    expect(invokeMock).not.toHaveBeenCalledWith("delete_pptx", expect.anything())
-    unmount()
-  })
-
-  it("drops its row so Page Down cues the next remaining deck without airing it", async () => {
-    clearStage()
-    const deck = seedDeck(frames("r1"))
-    const plain = (id: string): Presentation => ({
-      ...deck,
-      id,
-      title: id,
-      source: undefined,
-      slides: renderedSlides([`/${id}.png`], id, 1),
-    })
-    const sched = useScheduleStore.getState()
-    sched.addPresentation(plain("before"))
-    sched.addPresentation(deck)
-    sched.addPresentation(plain("after"))
-    const [before, , after] = useScheduleStore.getState().items
-    scheduleActions.takeItem(before.id)
-    const { api, unmount } = await mountApi()
-
-    await act(async () => api.remove("deck"))
-    scheduleActions.liveNextItem()
-    expect(useScheduleStore.getState().liveItem?.id).toBe(before.id)
-
-    scheduleActions.selectItem(before.id)
-    scheduleActions.nextItem()
-    expect(useScheduleStore.getState().cuedItem?.id).toBe(after.id)
-    expect(useScheduleStore.getState().liveItem?.id).toBe(before.id)
-    expect(useScheduleStore.getState().items.map((i) => i.id)).toEqual([before.id, after.id])
-    unmount()
-  })
-
-  it("saves the schedule without its row, so the boot cleanup can remove the folder", async () => {
-    clearStage()
-    const deck = seedDeck(frames("r1"))
-    useScheduleStore.getState().addPresentation(deck)
-    expect(await saveScheduleNow()).toBe(true)
-    const { api, unmount } = await mountApi()
-
-    await act(async () => api.remove("deck"))
-
-    const savedRows = (scheduleFile.disk.items ?? []) as { presentationId?: string }[]
-    expect(savedRows.map((i) => i.presentationId)).not.toContain("deck")
-    unmount()
-  })
-
-  it("leaves a countdown on Program when only Black holds the deck", async () => {
-    clearStage()
-    const deck = seedDeck(frames("r1"))
-    scheduleActions.cuePresentation(deck, 1)
-    scheduleActions.commitLive()
-    useBroadcastStore.getState().toggleBlack()
-    const countdown = { endsAtEpochMs: Date.now() + 60_000, message: "", onZero: "black" as const }
-    useBroadcastStore.getState().startCountdown(countdown)
-    const { api, unmount } = await mountApi()
-
-    await act(async () => api.remove("deck"))
-
-    const bs = useBroadcastStore.getState()
-    expect(bs.programCountdown).toEqual(countdown)
-    expect(bs.preBlackSlide).toBeNull()
-    expect(bs.preBlackSource).toBeNull()
-    unmount()
-  })
-})
-
-describe("a re-render keeps the folder of a save still writing", () => {
-  /** Hold the next save of `file` until `land` is called. */
-  function holdSave(file: typeof libraryFile) {
-    let land = () => {}
-    file.save.mockImplementationOnce(
-      () =>
-        new Promise<void>((ok) => {
-          land = () => {
-            file.disk = { ...file.disk, ...file.pending }
-            ok()
-          }
-        }),
-    )
-    return () => land()
-  }
-
-  it("keeps the folder a library save is still writing", async () => {
-    clearStage()
-    seedDeck(frames("r1"))
-    expect(await saveLibraryNow()).toBe(true)
-    const land = holdSave(libraryFile)
-    try {
-      // The save of r2 is still writing when r3 arrives and r4 starts.
-      renderTo(frames("r2"))
-      await refreshRenderedDeck("deck")
-      renderTo(frames("r3"))
-      await refreshRenderedDeck("deck")
-      renderTo(frames("r4"))
-      await refreshRenderedDeck("deck")
-
-      expect(lastKeep()).toEqual(expect.arrayContaining(["r1", "r2", "r3"]))
-    } finally {
-      land()
-    }
-    await saveLibraryNow()
-    expect(savedLibraryDeck()?.source).toMatchObject({ slidePaths: frames("r4") })
-  })
-
-  it("keeps the folder a schedule save is still writing", async () => {
-    clearStage()
-    const deck = seedDeck(frames("r1"))
-    useScheduleStore.getState().addPresentation(deck)
-    expect(await saveLibraryNow()).toBe(true)
-    expect(await saveScheduleNow()).toBe(true)
-    const land = holdSave(scheduleFile)
-    try {
-      renderTo(frames("r2"))
-      await refreshRenderedDeck("deck")
-      await settle()
-      renderTo(frames("r3"))
-      await refreshRenderedDeck("deck")
-      await settle()
-      // The library saved r3. Only the schedule's write still names r2.
-      expect(savedLibraryDeck()?.source).toMatchObject({ slidePaths: frames("r3") })
-      renderTo(frames("r4"))
-      await refreshRenderedDeck("deck")
-
-      expect(lastKeep()).toEqual(expect.arrayContaining(["r2"]))
-    } finally {
-      land()
-    }
-    await saveScheduleNow()
-    expect(savedScheduleSrcs()[0]).toMatch(/r4\/slide001\.png/)
-  })
-})
-
-describe("the frame Rust holds for the output windows", () => {
-  /** Rust holds `slide` for the outputs, and `set_live_output` replaces it. */
-  function rustHolds(slide: Slide | null, opts: { replaces?: boolean } = {}) {
-    let held: { slide: Slide | null } | null = { slide }
-    const base = invokeMock.getMockImplementation()
-    invokeMock.mockImplementation(async (cmd: string, args?: { payload?: { slide: Slide } }) => {
-      if (cmd === "get_live_output") return held
-      if (cmd === "set_live_output") {
-        if (opts.replaces !== false) held = { slide: args!.payload!.slide }
-        return undefined
-      }
-      return base?.(cmd, args)
-    })
-    return () => held?.slide ?? null
-  }
-
-  it("is kept by a re-render after the operator window reloaded", async () => {
-    clearStage()
-    const onAir = renderedSlides(frames("r1"), "deck", 1)[1]
-    // The operator window reloaded: its Program is empty, the library is on r2.
-    seedDeck(frames("r2"))
-    renderTo(frames("r3"))
-    rustHolds(onAir)
-
-    await refreshRenderedDeck("deck")
-
-    expect(lastKeep()).toEqual(expect.arrayContaining(["r1", "r2"]))
-  })
-
-  it("is replaced before its deck's folder is deleted", async () => {
-    clearStage()
-    const onAir = renderedSlides(frames("r1"), "deck", 1)[1]
-    seedDeck(frames("r1"))
-    const held = rustHolds(onAir)
-    const { api, unmount } = await mountApi()
-
-    await act(async () => api.remove("deck"))
-
-    const order = (cmd: string) =>
-      invokeMock.mock.invocationCallOrder[invokeMock.mock.calls.findIndex((c) => c[0] === cmd)]
-    expect(invokeMock).toHaveBeenCalledWith("delete_pptx", { id: "deck" })
-    expect(order("set_live_output")).toBeLessThan(order("delete_pptx"))
-    expect(held()).toBeNull()
-    unmount()
-  })
-
-  it("keeps its deck's folder when it cannot be replaced", async () => {
-    clearStage()
-    const onAir = renderedSlides(frames("r1"), "deck", 1)[1]
-    seedDeck(frames("r1"))
-    rustHolds(onAir, { replaces: false })
-    const { api, unmount } = await mountApi()
-
-    await act(async () => api.remove("deck"))
-
-    expect(invokeMock).not.toHaveBeenCalledWith("delete_pptx", expect.anything())
-    unmount()
-  })
-})
-
-describe("PowerPoint going away part way through a batch", () => {
-  it("deletes the decks it already rendered before the parser imports the batch", async () => {
-    invokeMock.mockImplementation(async () => undefined)
-    clearStage()
-    vi.mocked(open).mockResolvedValueOnce(["/in/one.pptx", "/in/two.pptx"])
-    const order: string[] = []
-    invokeMock.mockImplementation(async (cmd: string, args?: { path?: string; id?: string }) => {
-      order.push(cmd)
-      if (cmd === "render_pptx") {
-        if (args!.path === "/in/one.pptx")
-          return {
-            id: "one",
-            sourcePath: "/data/pptx/one/source.pptx",
-            slidePaths: [],
-            width: 1,
-            height: 1,
-          }
-        throw new Error("POWERPOINT_UNAVAILABLE")
-      }
-      if (cmd === "import_pptx") throw new Error("parser failed")
-      return undefined
-    })
-    const { api, unmount } = await mountApi()
-    await act(async () => api.importPptx())
-
-    expect(invokeMock).toHaveBeenCalledWith("delete_pptx", { id: "one" })
-    expect(order.indexOf("delete_pptx")).toBeLessThan(order.indexOf("import_pptx"))
-    expect(usePresentationStore.getState().items.some((p) => p.id === "one")).toBe(false)
-    unmount()
-  })
-})
-
-describe("a parsed import that left something out", () => {
-  it("warns with the converter's note and keeps it out of the saved deck", async () => {
-    clearStage()
-    vi.mocked(open).mockResolvedValueOnce(["/in/sunday.pptx"])
-    const note = "1 slide couldn't be read and became blank. Check the deck before the service."
-    invokeMock.mockImplementation(async (cmd: string) => {
-      if (cmd === "render_pptx") throw new Error("POWERPOINT_UNAVAILABLE")
-      if (cmd === "import_pptx")
-        return [JSON.stringify({ version: 2, slides: [], importNote: note })]
-      return undefined
-    })
-    const { api, unmount } = await mountApi()
-    await act(async () => api.importPptx())
-
-    expect(warnMock).toHaveBeenCalledWith("Imported 1 presentation", { detail: note })
-    expect(successMock).not.toHaveBeenCalled()
-    const deck = usePresentationStore.getState().items.find((p) => p.title === "sunday")
-    expect(deck).toBeDefined()
-    expect(deck).not.toHaveProperty("importNote")
-    unmount()
+    expect(notify.busy).not.toHaveBeenCalled()
+    expect(notify.error).not.toHaveBeenCalled()
   })
 })

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
-const { saved, last, apply, set, save, load, close } = vi.hoisted(() => {
+const { saved, last, apply, set, save, load } = vi.hoisted(() => {
   const saved = new Map<string, unknown>()
   const last = new Map<string, number>()
   /**
@@ -28,7 +28,6 @@ const { saved, last, apply, set, save, load, close } = vi.hoisted(() => {
     ),
     save: vi.fn(() => Promise.resolve()),
     load: vi.fn(),
-    close: { handler: null as null | (() => Promise<void>) },
   }
 })
 // desks.json parses, so the check before the store opens passes.
@@ -49,16 +48,6 @@ vi.mock("@tauri-apps/plugin-store", () => ({
       close: () => Promise.resolve(),
     }),
   ),
-}))
-vi.mock("@tauri-apps/api/window", () => ({
-  getCurrentWindow: () => ({
-    onCloseRequested: (h: () => Promise<void>) => {
-      close.handler = h
-      return Promise.resolve(() => {
-        close.handler = null
-      })
-    },
-  }),
 }))
 
 import { island } from "@/engine/island"
@@ -95,11 +84,11 @@ describe("saving desks as the window goes", () => {
     vi.useRealTimers()
   })
 
-  it("saves a change made just before the window closes, before it closes", async () => {
+  it("saves a change made just before a close, once", async () => {
     desks.rename("main", "Front")
     expect(save).not.toHaveBeenCalled()
 
-    await close.handler!()
+    await flushDesks()
     expect(save).toHaveBeenCalledTimes(1)
     expect(savedNames()).toEqual(["Front", "Worship", "Sermon"])
 
@@ -110,14 +99,14 @@ describe("saving desks as the window goes", () => {
 
   it("saves an edit when Quit comes right after Done", async () => {
     // Quit in the macOS menu closes the main window (src-tauri/src/quit.rs),
-    // so it reaches the page as this close request.
+    // and a close flushes the desks (src/components/studio/save-on-close.ts).
     desks.switchTo("sermon")
     desks.startEdit()
     desks.removePiece("heard")
     desks.finishEdit()
     expect(save).not.toHaveBeenCalled()
 
-    await close.handler!()
+    await flushDesks()
     const sermon = (saved.get("saved") as { desks: { id: string; pieces: object }[] }).desks.find(
       (d) => d.id === "sermon",
     )!
@@ -133,8 +122,9 @@ describe("saving desks as the window goes", () => {
     expect(one().activeId).toBe("sermon")
     expect(savedNames()).toEqual(["Main", "Worship", "Talk"])
     expect(save).toHaveBeenCalledTimes(1)
-    // The store saves itself after a set, so the write does not need the page.
-    expect(load).toHaveBeenCalledWith("desks.json", expect.objectContaining({ autoSave: 100 }))
+    // Hark writes the store itself after a set, so the write does not need the page.
+    // The plugin's own auto save would empty the file first.
+    expect(load).toHaveBeenCalledWith("desks.json", expect.objectContaining({ autoSave: false }))
   })
 
   it("hands each change to the store at once, so an exit the page never hears of keeps it", () => {
@@ -165,21 +155,21 @@ describe("saving desks as the window goes", () => {
     expect(one().activeId).toBe("main")
   })
 
-  it("saves a change made during a slow close save before the window closes", async () => {
+  it("saves a change made while a close waits on a slow save", async () => {
     let finish = () => {}
     save.mockImplementationOnce(() => new Promise<void>((r) => (finish = r)))
     desks.rename("main", "Front")
     await vi.advanceTimersByTimeAsync(500)
     expect(save).toHaveBeenCalledTimes(1)
 
-    let closed = false
-    void close.handler!().then(() => (closed = true))
+    let flushed = false
+    void flushDesks().then(() => (flushed = true))
     await vi.advanceTimersByTimeAsync(0)
     // The operator renames again while the first save is still on disk.
     desks.rename("worship", "Songs")
     finish()
     await vi.advanceTimersByTimeAsync(0)
-    expect(closed).toBe(true)
+    expect(flushed).toBe(true)
     expect(savedNames()).toEqual(["Front", "Songs", "Sermon"])
     expect(save).toHaveBeenCalledTimes(2)
     // Nothing is left on the timer.
@@ -535,26 +525,6 @@ describe("saving desks as the window goes", () => {
     desks.rename("main", "Front")
     window.dispatchEvent(new Event("beforeunload"))
     await vi.advanceTimersByTimeAsync(0)
-    expect(close.handler).toBeNull()
     expect(save).not.toHaveBeenCalled()
-  })
-
-  it("does not hold the window open when the disk never answers", async () => {
-    // A fresh store module, so the save that never settles holds up only its
-    // own saves and not those of the tests after it.
-    stop()
-    saved.set("saved", { desks: desks.get().desks, activeId: "main" })
-    vi.resetModules()
-    const next = await import("./store")
-    await next.hydrateDesks()
-    stop = next.startDeskSaving()
-    save.mockImplementationOnce(() => new Promise(() => {}))
-    next.desks.rename("main", "Front")
-    let closed = false
-    void close.handler!().then(() => (closed = true))
-    await vi.advanceTimersByTimeAsync(1999)
-    expect(closed).toBe(false)
-    await vi.advanceTimersByTimeAsync(1)
-    expect(closed).toBe(true)
   })
 })

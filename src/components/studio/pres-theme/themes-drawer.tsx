@@ -6,7 +6,7 @@
 import { useMemo } from "react"
 import { PlusIcon, StarIcon, Trash2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { cn } from "@/lib/utils"
+import { cn, SKIP_OUT_OF_VIEW } from "@/lib/utils"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { PresentationTheme } from "@/types"
 import { flattenForDisplay } from "@/lib/flatten-slide"
@@ -74,7 +74,11 @@ function Tile({
             open && "ring-2 ring-chalk ring-offset-2 ring-offset-surface",
           )}
         >
-          <ScaledSlideView slide={slide} className="absolute inset-0" />
+          <ScaledSlideView
+            slide={slide}
+            videos="still"
+            className={cn("absolute inset-0", SKIP_OUT_OF_VIEW)}
+          />
           {hard && (
             <span
               title="Hard to read on long points"
@@ -90,7 +94,9 @@ function Tile({
             </span>
           )}
         </span>
-        <span className="mt-1 block truncate pr-14 text-compact text-text-2">{theme.name}</span>
+        <span className="mt-0.5 block truncate pr-14 text-compact leading-7 text-text-2">
+          {theme.name}
+        </span>
       </button>
       <div className="absolute right-0 bottom-0 flex gap-0.5">
         <button
@@ -105,7 +111,7 @@ function Tile({
           disabled={isDefault}
           title="Use for new presentations"
           onClick={() => usePresentationStore.getState().setDefaultPresentationTheme(theme.id)}
-          className="grid size-7 place-items-center rounded-full text-text-2 outline-none hover:bg-control-hover focus-visible:shadow-focus disabled:text-text"
+          className="relative grid size-7 place-items-center rounded-full text-text-2 outline-none after:absolute after:-inset-x-px after:-inset-y-1 hover:bg-control-hover focus-visible:shadow-focus disabled:text-text"
         >
           <StarIcon className={cn("size-4", isDefault && "fill-current")} aria-hidden />
         </button>
@@ -119,7 +125,7 @@ function Tile({
               onClick={() => presThemeUi.set({ deleting: theme.id })}
               variant="ghost"
               size="icon"
-              className="size-7 text-text-2"
+              className="relative size-7 text-text-2 after:absolute after:-inset-x-px after:-inset-y-1"
             >
               <Trash2Icon className="size-4" aria-hidden />
             </Button>
@@ -147,7 +153,7 @@ export function ThemesTab() {
         <PlusIcon />
         New theme
       </Button>
-      <div className="mt-4 grid grid-cols-2 gap-x-2 gap-y-3">
+      <div className="mt-4 grid grid-cols-2 gap-x-2 gap-y-1.5">
         {themes.map((t) => (
           <Tile
             key={t.id}

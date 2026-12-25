@@ -11,6 +11,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { startKeymap } from "@/engine/keymap"
 import { scheduleActions } from "@/stores/schedule-store"
+import { pass } from "@/test/clock"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./select"
 import {
   DropdownMenu,
@@ -37,7 +38,7 @@ function key(target: Element, k: string) {
 }
 
 /** Radix moves focus on close from a zero timeout. */
-const settle = () => act(() => new Promise((r) => setTimeout(r, 10)))
+const settle = () => pass(0)
 
 const option = (name: string) =>
   [...document.querySelectorAll('[role="option"],[role="menuitem"]')].find(
@@ -50,6 +51,7 @@ describe("focus after a select or menu closes", () => {
   let take: ReturnType<typeof vi.spyOn>
 
   beforeEach(async () => {
+    vi.useFakeTimers()
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     Element.prototype.scrollIntoView = () => {}
     Element.prototype.hasPointerCapture = () => false
@@ -85,6 +87,7 @@ describe("focus after a select or menu closes", () => {
     act(() => root.unmount())
     stopKeys()
     vi.restoreAllMocks()
+    vi.useRealTimers()
   })
 
   const selectTrigger = () => document.querySelector('[aria-label="Translation"]') as HTMLElement
@@ -143,5 +146,30 @@ describe("focus after a select or menu closes", () => {
 
     expect(isOpen()).toBe(false)
     expect(document.activeElement).toBe(menuTrigger())
+  })
+
+  // A pick can open a window that has focus while the menu fades out, and a
+  // popover closes as soon as focus goes anywhere else.
+  it("leaves focus alone while a closed menu fades out under the pointer", async () => {
+    const real = window.getComputedStyle.bind(window)
+    vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+      const animationName = el.getAttribute("data-state") === "closed" ? "exit" : "enter"
+      return new Proxy(real(el, pseudo), {
+        get: (styles, name) =>
+          name === "animationName" ? animationName : (Reflect.get(styles, name) as unknown),
+      })
+    })
+    const opened = document.body.appendChild(document.createElement("button"))
+
+    pointer(menuTrigger(), "pointerdown")
+    const item = option("Duplicate")
+    act(() => item.click())
+    act(() => opened.focus())
+    expect(isOpen()).toBe(true)
+
+    pointer(item, "pointermove")
+    expect(document.activeElement).toBe(opened)
+    pointer(item, "pointerout")
+    expect(document.activeElement).toBe(opened)
   })
 })

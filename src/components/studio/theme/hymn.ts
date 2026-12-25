@@ -88,8 +88,6 @@ export function hymnSlides(
   }))
 }
 
-export const SAMPLE_SLIDES = hymnSlides(SAMPLE_HYMN, true)
-
 /** The first slide of a kind, or -1. The title slide is neither. */
 export function firstSlide(samples: Sample[], chorus: boolean): number {
   return samples.findIndex(

@@ -1,24 +1,21 @@
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::cache::EmbeddingCache;
-use super::chunker::Chunker;
 use super::embedder::{StubEmbedder, TextEmbedder};
-use super::ensemble::EnsembleSearcher;
 use super::index::{StubIndex, VectorIndex};
-use super::synonyms::SynonymExpander;
 use crate::types::{Detection, DetectionSource, VerseRef};
-
-/// Number of text chunks the embedding cache holds.
-const DEFAULT_CACHE_CAPACITY: usize = 256;
+use crate::DetectionError;
 
 /// Results with lower cosine similarity are dropped.
 pub const DEFAULT_CONFIDENCE_THRESHOLD: f64 = 0.50;
 
+/// Fewer words than this carry too little meaning to embed usefully.
+const MIN_WORDS: usize = 5;
+
 /// Most verses a search returns.
 const MAX_HITS: usize = 5;
 
-/// How deep a single-embedding search looks. The verse at this rank shows how
+/// How deep a search looks. The verse at this rank shows how
 /// close an ordinary verse comes to the sentence, which [`VectorHits::crowd`]
 /// reports. The index scans every verse anyway, so looking deeper costs
 /// nothing.
@@ -31,7 +28,7 @@ pub struct VectorHits {
     pub detections: Vec<Detection>,
     /// Similarity of the tenth-best verse, the level a crowd of loosely
     /// related verses reaches. A real quote stands well above it. `None` when
-    /// the search ranked fewer verses or ran the synonym ensemble.
+    /// the search ranked fewer verses.
     pub crowd: Option<f64>,
 }
 
@@ -40,30 +37,11 @@ pub struct VectorHits {
 pub struct SemanticDetector {
     embedder: Box<dyn TextEmbedder>,
     index: Box<dyn VectorIndex>,
-    #[allow(dead_code)]
-    chunker: Chunker,
-    cache: EmbeddingCache,
-    confidence_threshold: f64,
-    #[allow(dead_code)]
-    synonym_expander: SynonymExpander,
-    ensemble: EnsembleSearcher,
-    /// True runs the three-way ensemble search, which catches paraphrases.
-    /// False embeds the text once, which is about three times cheaper.
-    use_synonyms: bool,
 }
 
 impl SemanticDetector {
     pub fn new(embedder: Box<dyn TextEmbedder>, index: Box<dyn VectorIndex>) -> Self {
-        Self {
-            embedder,
-            index,
-            chunker: Chunker::new(),
-            cache: EmbeddingCache::new(DEFAULT_CACHE_CAPACITY),
-            confidence_threshold: DEFAULT_CONFIDENCE_THRESHOLD,
-            synonym_expander: SynonymExpander::new(),
-            ensemble: EnsembleSearcher::new(),
-            use_synonyms: false, // toggle_paraphrase_detection turns this on
-        }
+        Self { embedder, index }
     }
 
     /// A detector that needs no model files. Its index is empty, so it never
@@ -72,87 +50,31 @@ impl SemanticDetector {
         Self::new(Box::new(StubEmbedder::new(1024)), Box::new(StubIndex))
     }
 
-    /// Switches between ensemble search and a single embedding.
-    pub fn set_use_synonyms(&mut self, enabled: bool) {
-        self.use_synonyms = enabled;
-    }
-
-    pub fn use_synonyms(&self) -> bool {
-        self.use_synonyms
-    }
-
     /// True when the index has vectors to search.
     pub fn is_ready(&self) -> bool {
         !self.index.is_empty()
     }
 
-    /// Returns up to five verses whose similarity to `text` clears the
-    /// confidence threshold.
+    /// Returns up to five verses close enough to what was said, and the crowd
+    /// they stand in. The caller puts these together with the word matches.
     ///
     /// Each `VerseRef` is a placeholder of zeros and an empty name. The
     /// caller resolves it from `verse_id`.
-    pub fn detect(&mut self, text: &str) -> Vec<Detection> {
-        self.search(text).detections
-    }
-
-    /// Like [`Self::detect`], and also reports the crowd level.
-    pub fn search(&mut self, text: &str) -> VectorHits {
-        if !self.is_ready() {
-            return VectorHits::default();
+    pub fn search(&mut self, text: &str) -> Result<VectorHits, DetectionError> {
+        if !self.is_ready() || text.split_whitespace().nth(MIN_WORDS - 1).is_none() {
+            return Ok(VectorHits::default());
         }
 
+        let embedding = self.embedder.embed(text)?;
+        let results = self.index.search(&embedding, CROWD_RANK)?;
+        let crowd = results.get(CROWD_RANK - 1).map(|r| r.similarity);
+
+        let now = Self::timestamp_ms();
         let mut detections = Vec::new();
-        let mut crowd = None;
-
-        if self.use_synonyms {
-            // About three embed calls: the original text, a synonym rewrite
-            // and a concept query.
-            match self.ensemble.search(
-                text,
-                self.embedder.as_ref(),
-                self.index.as_ref(),
-                MAX_HITS,
-            ) {
-                Ok(results) => {
-                    let now = Self::timestamp_ms();
-                    for result in results {
-                        if result.best_similarity >= self.confidence_threshold {
-                            detections.push(Self::make_detection(
-                                result.verse_id,
-                                result.best_similarity,
-                                text,
-                                now,
-                            ));
-                        }
-                    }
-                }
-                Err(e) => {
-                    log::warn!("[SEMANTIC] Ensemble search failed: {e}");
-                }
-            }
-        } else {
-            // One embed call. This works well for exact quotes.
-            let Ok(embedding) = self.embedder.embed(text) else { return VectorHits::default() };
-
-            let Ok(results) = self.index.search(&embedding, CROWD_RANK) else { return VectorHits::default() };
-            crowd = results.get(CROWD_RANK - 1).map(|r| r.similarity);
-
-            self.cache
-                .insert(text.to_string(), (embedding, results.clone()));
-
-            let now = Self::timestamp_ms();
-            let mut seen_verse_ids = HashSet::new();
-            for result in &results {
-                if result.similarity >= self.confidence_threshold
-                    && seen_verse_ids.insert(result.verse_id)
-                {
-                    detections.push(Self::make_detection(
-                        result.verse_id,
-                        result.similarity,
-                        text,
-                        now,
-                    ));
-                }
+        let mut seen_verse_ids = HashSet::new();
+        for result in &results {
+            if result.similarity >= DEFAULT_CONFIDENCE_THRESHOLD && seen_verse_ids.insert(result.verse_id) {
+                detections.push(Self::make_detection(result.verse_id, result.similarity, text, now));
             }
         }
 
@@ -163,24 +85,15 @@ impl SemanticDetector {
         });
         detections.truncate(MAX_HITS);
 
-        VectorHits { detections, crowd }
-    }
-
-    pub fn set_confidence_threshold(&mut self, threshold: f64) {
-        self.confidence_threshold = threshold;
+        Ok(VectorHits { detections, crowd })
     }
 
     /// Searches for `query` as typed in the search UI. Returns
     /// `(verse_id, similarity)` pairs with no threshold applied.
-    pub fn search_query(&mut self, query: &str, k: usize) -> Vec<(i64, f64)> {
-        if !self.is_ready() {
-            return vec![];
-        }
-        let Ok(embedding) = self.embedder.embed(query) else { return vec![] };
-        match self.index.search(&embedding, k) {
-            Ok(results) => results.iter().map(|r| (r.verse_id, r.similarity)).collect(),
-            Err(_) => vec![],
-        }
+    pub fn search_query(&mut self, query: &str, k: usize) -> Result<Vec<(i64, f64)>, DetectionError> {
+        let embedding = self.embedder.embed(query)?;
+        let found = self.index.search(&embedding, k)?;
+        Ok(found.iter().map(|r| (r.verse_id, r.similarity)).collect())
     }
 
     #[expect(clippy::cast_possible_truncation, reason = "timestamp millis won't exceed u64 for centuries")]
@@ -208,6 +121,7 @@ impl SemanticDetector {
             transcript_snippet: snippet.to_string(),
             detected_at,
             is_chapter_only: false,
+            from_memory: false,
         }
     }
 }
@@ -216,7 +130,6 @@ impl SemanticDetector {
 mod tests {
     use super::*;
     use crate::semantic::index::SearchResult;
-    use crate::DetectionError;
 
     /// A fake index that always returns a fixed set of results.
     struct FakeIndex {
@@ -236,8 +149,8 @@ mod tests {
     #[test]
     fn test_stub_returns_empty() {
         let mut detector = SemanticDetector::stub();
-        let results = detector.detect("for God so loved the world");
-        assert!(results.is_empty());
+        let hits = detector.search("for God so loved the world").unwrap();
+        assert!(hits.detections.is_empty());
     }
 
     #[test]
@@ -268,18 +181,20 @@ mod tests {
 
         assert!(detector.is_ready());
 
-        let detections =
-            detector.detect("for God so loved the world that he gave his only begotten son");
+        let hits =
+            detector.search("for God so loved the world that he gave his only begotten son").unwrap();
 
         // The 0.20 result must be filtered out.
-        assert!(!detections.is_empty());
-        for d in &detections {
-            assert!(d.confidence >= 0.35);
-            assert!(matches!(
-                d.source,
-                DetectionSource::Semantic { .. }
-            ));
-        }
+        assert_eq!(hits.detections.len(), 1);
+        assert_eq!(hits.detections[0].verse_id, Some(1001));
+        assert!((hits.detections[0].confidence - 0.85).abs() < f64::EPSILON);
+        assert!(matches!(
+            hits.detections[0].source,
+            DetectionSource::Semantic { .. }
+        ));
+
+        // Too few words to mean anything, so nothing is embedded.
+        assert!(detector.search("so loved the world").unwrap().detections.is_empty());
     }
 
     #[test]
@@ -288,35 +203,30 @@ mod tests {
             .map(|i: i32| SearchResult { verse_id: 2000 + i64::from(i), similarity: 0.80 - 0.02 * f64::from(i) })
             .collect();
         let mut detector = SemanticDetector::new(Box::new(StubEmbedder::new(128)), Box::new(FakeIndex { results }));
-        let hits = detector.search("let not your heart be troubled, believe in God");
+        let hits = detector.search("let not your heart be troubled, believe in God").unwrap();
         assert_eq!(hits.detections.len(), 5);
         assert!((hits.crowd.unwrap() - 0.62).abs() < 1e-9);
 
         let results = vec![SearchResult { verse_id: 1001, similarity: 0.70 }];
         let mut detector = SemanticDetector::new(Box::new(StubEmbedder::new(128)), Box::new(FakeIndex { results }));
-        assert_eq!(detector.search("let not your heart be troubled, believe in God").crowd, None);
+        assert_eq!(detector.search("let not your heart be troubled, believe in God").unwrap().crowd, None);
     }
 
     #[test]
-    fn test_threshold_adjustment() {
-        let fake_results = vec![SearchResult {
-            verse_id: 1001,
-            similarity: 0.60,
-        }];
+    fn a_search_that_breaks_says_so() {
+        struct BrokenIndex;
+        impl VectorIndex for BrokenIndex {
+            fn search(&self, _query: &[f32], _k: usize) -> Result<Vec<SearchResult>, DetectionError> {
+                Err(DetectionError::Internal("the vectors are gone".into()))
+            }
 
-        let mut detector = SemanticDetector::new(
-            Box::new(StubEmbedder::new(128)),
-            Box::new(FakeIndex {
-                results: fake_results,
-            }),
-        );
+            fn len(&self) -> usize {
+                1
+            }
+        }
 
-        // 0.60 clears the default threshold of 0.50.
-        let detections = detector.detect("for God so loved the world that he gave his son");
-        assert!(!detections.is_empty());
-
-        detector.set_confidence_threshold(0.70);
-        let detections = detector.detect("whoever believes in him shall not perish but have everlasting life");
-        assert!(detections.is_empty());
+        let mut detector = SemanticDetector::new(Box::new(StubEmbedder::new(128)), Box::new(BrokenIndex));
+        assert!(detector.search_query("the prodigal son", 10).is_err());
+        assert!(detector.search("let not your heart be troubled, believe in God").is_err());
     }
 }

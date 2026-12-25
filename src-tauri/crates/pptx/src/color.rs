@@ -251,7 +251,7 @@ pub(crate) fn rgb_to_hsl(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
     let (r, g, b) = (r / 255.0, g / 255.0, b / 255.0);
     let max = r.max(g).max(b);
     let min = r.min(g).min(b);
-    let l = (max + min) / 2.0;
+    let l = f64::midpoint(max, min);
     let d = max - min;
     if d.abs() < 1e-9 {
         return (0.0, 0.0, l);
@@ -327,21 +327,21 @@ pub(crate) mod tests {
     fn lum_mod_and_off_work_in_hsl() {
         let c = res(r#"<a:schemeClr val="accent1"><a:lumMod val="50000"/></a:schemeClr>"#);
         let r = Rgba::from_hex(&c).unwrap();
-        assert!(r.r < 0x44 as f64 && r.b < 0xC4 as f64);
+        assert!(r.r < f64::from(0x44) && r.b < f64::from(0xC4));
         let lighter = res(
             r#"<a:schemeClr val="accent1"><a:lumMod val="40000"/><a:lumOff val="60000"/></a:schemeClr>"#,
         );
         let l = Rgba::from_hex(&lighter).unwrap();
-        assert!(l.r > 0xB0 as f64 && l.b > 0xE0 as f64);
+        assert!(l.r > f64::from(0xB0) && l.b > f64::from(0xE0));
     }
 
     #[test]
     fn tint_runs_in_linear_light() {
         let c = res(r#"<a:schemeClr val="accent1"><a:tint val="40000"/></a:schemeClr>"#);
         let r = Rgba::from_hex(&c).unwrap();
-        assert!((r.r - 0xCF as f64).abs() <= 2.0, "{c}");
-        assert!((r.g - 0xD5 as f64).abs() <= 2.0, "{c}");
-        assert!((r.b - 0xEA as f64).abs() <= 2.0, "{c}");
+        assert!((r.r - f64::from(0xCF)).abs() <= 2.0, "{c}");
+        assert!((r.g - f64::from(0xD5)).abs() <= 2.0, "{c}");
+        assert!((r.b - f64::from(0xEA)).abs() <= 2.0, "{c}");
     }
 
     #[test]
@@ -357,17 +357,84 @@ pub(crate) mod tests {
 
     #[test]
     fn comp_inv_gray() {
-        assert_eq!(
-            res(r#"<a:srgbClr val="FF0000"><a:inv/></a:srgbClr>"#),
-            "#00ffff"
-        );
-        assert_eq!(
-            res(r#"<a:srgbClr val="FF0000"><a:comp/></a:srgbClr>"#),
-            "#00ffff"
-        );
-        let g = res(r#"<a:srgbClr val="FF0000"><a:gray/></a:srgbClr>"#);
-        let r = Rgba::from_hex(&g).unwrap();
-        assert!((r.r - r.g).abs() < 1.0 && (r.g - r.b).abs() < 1.0);
+        let dark_red = |how: &str| res(&format!(r#"<a:srgbClr val="800000">{how}</a:srgbClr>"#));
+        assert_eq!(dark_red("<a:inv/>"), "#7fffff");
+        assert_eq!(dark_red("<a:comp/>"), "#008080");
+        // Red looks darker than a third of white.
+        assert_eq!(dark_red("<a:gray/>"), "#262626");
+    }
+
+    #[test]
+    fn every_way_to_write_a_colour_is_read() {
+        for (xml, hex) in [
+            (r#"<a:srgbClr val="12AB9F"/>"#, "#12ab9f"),
+            (r#"<a:sysClr val="windowText" lastClr="123456"/>"#, "#123456"),
+            (r#"<a:sysClr val="window"/>"#, "#ffffff"),
+            (r#"<a:sysClr val="windowText"/>"#, "#000000"),
+            (r#"<a:scrgbClr r="100000" g="0" b="0"/>"#, "#ff0000"),
+            (r#"<a:scrgbClr r="0" g="100000" b="0"/>"#, "#00ff00"),
+            (r#"<a:hslClr hue="7200000" sat="100000" lum="50000"/>"#, "#00ff00"),
+            (r#"<a:hslClr hue="14400000" sat="100000" lum="50000"/>"#, "#0000ff"),
+        ] {
+            assert_eq!(res(xml), hex, "{xml}");
+        }
+    }
+
+    #[test]
+    fn a_colour_with_a_name_is_the_one_powerpoint_means() {
+        for (names, hex) in [
+            ("black", "#000000"),
+            ("white", "#ffffff"),
+            ("red", "#ff0000"),
+            ("green", "#008000"),
+            ("lime", "#00ff00"),
+            ("blue", "#0000ff"),
+            ("yellow", "#ffff00"),
+            ("gray grey", "#808080"),
+            ("darkGray darkGrey", "#a9a9a9"),
+            ("lightGray lightGrey", "#d3d3d3"),
+            ("silver", "#c0c0c0"),
+            ("orange", "#ffa500"),
+            ("gold", "#ffd700"),
+            ("purple", "#800080"),
+            ("pink", "#ffc0cb"),
+            ("brown", "#a52a2a"),
+            ("cyan aqua", "#00ffff"),
+            ("magenta fuchsia", "#ff00ff"),
+            ("navy", "#000080"),
+            ("maroon", "#800000"),
+            ("olive", "#808000"),
+            ("teal", "#008080"),
+            ("darkRed", "#8b0000"),
+            ("darkGreen", "#006400"),
+            ("darkBlue", "#00008b"),
+            ("lightBlue", "#add8e6"),
+            ("lightGreen", "#90ee90"),
+            ("lightYellow", "#ffffe0"),
+        ] {
+            for name in names.split(' ') {
+                assert_eq!(res(&format!(r#"<a:prstClr val="{name}"/>"#)), hex, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_change_to_a_colour_is_made_the_way_it_says() {
+        for (changes, hex) in [
+            (r#"<a:hueOff val="7200000"/>"#, "#00ff00"),
+            (r#"<a:hue val="14400000"/>"#, "#0000ff"),
+            (r#"<a:sat val="0"/>"#, "#808080"),
+            (r#"<a:satOff val="-100000"/>"#, "#808080"),
+            (r#"<a:lum val="100000"/>"#, "#ffffff"),
+            (r#"<a:lumOff val="50000"/>"#, "#ffffff"),
+            (r#"<a:lumMod val="0"/>"#, "#000000"),
+            (r#"<a:alpha val="50000"/>"#, "#ff000080"),
+            (r#"<a:alphaOff val="-50000"/>"#, "#ff000080"),
+            (r#"<a:alpha val="50000"/><a:alphaMod val="50000"/>"#, "#ff000040"),
+        ] {
+            let xml = format!(r#"<a:srgbClr val="FF0000">{changes}</a:srgbClr>"#);
+            assert_eq!(res(&xml), hex, "{changes}");
+        }
     }
 
     #[test]
@@ -375,7 +442,7 @@ pub(crate) mod tests {
         let c = res(r#"<a:srgbClr val="4472C4"><a:satMod val="0"/></a:srgbClr>"#);
         let r = Rgba::from_hex(&c).unwrap();
         assert!((r.r - r.b).abs() < 1.0);
-        let h = res(r#"<a:srgbClr val="FF0000"><a:hueMod val="200000"/></a:srgbClr>"#);
-        assert_eq!(h, "#ff0000");
+        let h = res(r#"<a:srgbClr val="00FF00"><a:hueMod val="200000"/></a:srgbClr>"#);
+        assert_eq!(h, "#0000ff");
     }
 }

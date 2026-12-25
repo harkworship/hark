@@ -28,6 +28,7 @@ const { display, monitors } = vi.hoisted(() => {
 vi.mock("@tauri-apps/api/window", () => ({
   availableMonitors: vi.fn(() => Promise.resolve(monitors.list)),
   primaryMonitor: vi.fn(() => Promise.resolve(null)),
+  currentMonitor: vi.fn(() => Promise.resolve(null)),
 }))
 
 import { invoke } from "@tauri-apps/api/core"
@@ -37,8 +38,9 @@ import { useOutputStore } from "@/stores/output-store"
 import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
 import { mainSwitch } from "@/engine/main-switch"
 import { useBroadcastStore } from "@/stores"
+import { useSettingsStore } from "@/stores/settings-store"
 import { useUiStore } from "@/stores/ui-store"
-import { availableMonitors } from "@tauri-apps/api/window"
+import { availableMonitors, currentMonitor } from "@tauri-apps/api/window"
 import { BroadcastSettings } from "./broadcast-settings"
 
 declare global {
@@ -108,6 +110,52 @@ describe("the Screens dialog", () => {
     expect(rows[1]).toContain("Display 2")
   })
 
+  describe("with Hark's own window on the first of three displays", () => {
+    const [DESK, ROOM, STAGE] = [0, 1920, 3840].map((x, i) =>
+      display(["Laptop", "TV", "Foldback"][i]!, x),
+    )
+    beforeEach(() => {
+      monitors.list = [DESK!, ROOM!, STAGE!]
+      vi.mocked(currentMonitor).mockResolvedValue(DESK as never)
+      // Opening the window asks which screens are on.
+      vi.mocked(invoke).mockImplementation((command) =>
+        Promise.resolve(command === "stage_display_is_open" ? true : null),
+      )
+      useOutputStore.setState({
+        monitorIndex: 1,
+        monitor: ROOM,
+        stageMonitorIndex: 2,
+        stageMonitor: STAGE,
+        stageOpen: true,
+      })
+    })
+    afterEach(() => {
+      vi.mocked(currentMonitor).mockResolvedValue(null)
+      vi.mocked(invoke).mockImplementation(() => Promise.resolve(null))
+      useOutputStore.setState({ stageMonitorIndex: 0, stageMonitor: null, stageOpen: false })
+    })
+
+    it("says in the list where Hark and the other screen are", async () => {
+      await openScreens()
+      await act(async () => {
+        roomPicker().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+      })
+      const rows = [...document.querySelectorAll('[role="option"]')].map((o) => o.textContent)
+      expect(rows[0]).toContain("Hark is here")
+      expect(rows[1]).toBe("TV1920×1080 · 16:9")
+      expect(rows[2]).toContain("Stage screen is here")
+    })
+
+    it("says Esc brings Hark back once the screen covers it", async () => {
+      await openScreens()
+      expect(document.body.textContent).not.toContain("Esc brings Hark back")
+      await act(async () => useOutputStore.setState({ monitorIndex: 0, monitor: DESK }))
+      expect(document.body.textContent).toContain(
+        "Hark is on this display too. While the main screen is on, it covers Hark. Esc brings Hark back.",
+      )
+    })
+  })
+
   it("lets the operator try display shapes in Guides without changing the display or Program", async () => {
     const square = { ...display("0x1394", 1920), size: { width: 1080, height: 1080 } }
     monitors.list = [display("Built-in Display", 0), square]
@@ -171,6 +219,20 @@ describe("the Screens dialog", () => {
     })
     const names = [...document.querySelectorAll('[role="option"]')].map((o) => o.textContent)
     expect(names.some((n) => n?.includes("Samsung TV"))).toBe(false)
+  })
+
+  it("reads the list again when the chosen display changes in the same place", async () => {
+    const projector = display("Epson Projector", 1920)
+    monitors.list = [display("Built-in Display", 0), projector]
+    useOutputStore.setState({ monitorIndex: 1, monitor: projector })
+    await openScreens()
+    expect(roomPicker().textContent).toContain("1920×1080")
+
+    const smaller = { ...projector, size: { width: 1280, height: 720 } }
+    monitors.list = [display("Built-in Display", 0), smaller]
+    await act(async () => useOutputStore.setState({ monitor: smaller }))
+    await act(async () => {})
+    expect(roomPicker().textContent).toContain("1280×720")
   })
 
   it("shows the display again when it comes back while the dialog is open", async () => {
@@ -384,6 +446,10 @@ describe("the Set up screens window", () => {
     await act(async () => root.render(<BroadcastSettings open onOpenChange={() => {}} tab="ndi" />))
     expect(tabEl("ndi").getAttribute("aria-selected")).toBe("true")
     expect(document.getElementById("screens-pane-title")?.textContent).toBe("NDI stream")
+    // The arrows its foot names work at once.
+    expect(document.activeElement).toBe(tabEl("ndi"))
+    await key(tabEl("ndi"), "ArrowUp")
+    expect(tabEl("stage").getAttribute("aria-selected")).toBe("true")
   })
 
   it("changes the panel with the arrow keys, Home and End", async () => {
@@ -432,6 +498,25 @@ describe("the Set up screens window", () => {
     })
     expect(document.body.textContent).not.toContain("Turn off the main screen?")
     expect(onOpenChange).not.toHaveBeenCalledWith(false)
+  })
+
+  it("doesn't ask again when it opens after being closed with the question up", async () => {
+    useOutputStore.setState({ outputOpen: true })
+    await openScreens()
+    await act(async () => paneSwitch().click())
+    expect(document.body.textContent).toContain("Turn off the main screen?")
+    await act(async () => root.render(<div />))
+    await openScreens()
+    expect(document.body.textContent).not.toContain("Turn off the main screen?")
+  })
+
+  it("drops the question when Main goes off another way", async () => {
+    useOutputStore.setState({ outputOpen: true })
+    await openScreens()
+    await act(async () => paneSwitch().click())
+    await act(async () => useOutputStore.setState({ outputOpen: false }))
+    expect(document.body.textContent).not.toContain("Turn off the main screen?")
+    expect(mainSwitch.isAsking()).toBe(false)
   })
 
   it("turns Main off from Turn off", async () => {
@@ -508,6 +593,27 @@ describe("the Set up screens window", () => {
     expect(useNdiStore.getState().audience.enabled).toBe(false)
   })
 
+  it("shows the stream empty while a slide is on air, since NDI sends only verses and lyrics", async () => {
+    useNdiFeeds.setState((s) => ({ audience: { ...s.audience, on: true } }))
+    useBroadcastStore.getState().setProgram({ reference: "John 11:35", segments: [] })
+    try {
+      await act(async () =>
+        root.render(<BroadcastSettings open onOpenChange={() => {}} tab="ndi" />),
+      )
+      const sent = () => document.querySelector('[role="tabpanel"] canvas')
+      expect(sent()).toBeTruthy()
+
+      // A slide goes on air with its deck's name where a verse has its reference.
+      const deck = { reference: "Notices", segments: [] }
+      const slide = { id: "s1", elements: [], background: {} } as never
+      await act(async () => useBroadcastStore.getState().setProgram(deck, null, slide))
+      expect(sent()).toBeNull()
+    } finally {
+      useBroadcastStore.getState().clearProgram()
+      useNdiFeeds.setState((s) => ({ audience: { ...s.audience, on: false } }))
+    }
+  })
+
   it("shows a missing NDI library in words, with the paths kept in the title", async () => {
     const paths =
       "unable to locate NDI library at sdk/ndi/linux/libndi.so, sdk/ndi/linux/libndi.so.6"
@@ -552,6 +658,22 @@ describe("the Set up screens window", () => {
     expect(useOutputStore.getState().monitorIndex).toBe(1)
   })
 
+  it("numbers displays of one name, so two projectors alike can be told apart", async () => {
+    const EPSONS = [display("Epson Projector", 1920), display("Epson Projector", 3840)]
+    monitors.list = [display("Built-in Display", 0), ...EPSONS]
+    useOutputStore.setState({ outputOpen: false, monitorIndex: 2, monitor: EPSONS[1] })
+    await openScreens()
+    expect(roomPicker().textContent).toContain("Epson Projector 2 · ")
+    await act(async () => {
+      roomPicker().focus()
+      roomPicker().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    })
+    const names = [...document.querySelectorAll('[role="option"] [title]')].map(
+      (o) => o.textContent,
+    )
+    expect(names).toEqual(["Built-in Display", "Epson Projector 1", "Epson Projector 2"])
+  })
+
   it("reads the displays again from Look for screens again, without changing the choice", async () => {
     useOutputStore.setState({ outputOpen: false, monitorIndex: 1 })
     await openScreens()
@@ -567,6 +689,42 @@ describe("the Set up screens window", () => {
     await act(async () => {})
     expect(vi.mocked(availableMonitors).mock.calls.length).toBeGreaterThan(before)
     expect(useOutputStore.getState().monitorIndex).toBe(1)
+  })
+
+  it("says it is looking, with no warning, until the displays are first read", async () => {
+    const monitor = display("Samsung TV", 3840)
+    useOutputStore.setState({ outputOpen: false, monitorIndex: 1, monitor })
+    let answer!: (list: never) => void
+    vi.mocked(availableMonitors).mockImplementation(
+      () => new Promise((resolve) => (answer = resolve)),
+    )
+    await openScreens()
+    expect(roomPicker().textContent).toBe("Looking for screens")
+    expect(roomPicker().className).not.toContain("text-warning")
+
+    await act(async () => answer([] as never))
+    expect(roomPicker().textContent).toBe("No monitors detected")
+    expect(roomPicker().className).toContain("text-warning")
+    vi.mocked(availableMonitors).mockImplementation(() => Promise.resolve(monitors.list as never))
+  })
+
+  it("says it couldn't read the displays, not that there are none, and reads them when asked", async () => {
+    useOutputStore.setState({ outputOpen: false, monitorIndex: 1 })
+    vi.mocked(availableMonitors).mockRejectedValue("no window system")
+    await openScreens()
+    expect(roomPicker().textContent).toBe("Couldn't read the displays")
+
+    vi.mocked(availableMonitors).mockImplementation(() => Promise.resolve(monitors.list as never))
+    await act(async () => {
+      roomPicker().focus()
+      roomPicker().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    })
+    const again = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) =>
+      o.textContent?.includes("Look for screens again"),
+    )!
+    await act(async () => again.click())
+    await act(async () => {})
+    expect(roomPicker().textContent).toContain("Samsung TV")
   })
 
   it("explains a lone display and offers Look again", async () => {
@@ -588,11 +746,61 @@ describe("the Set up screens window", () => {
     expect(document.body.textContent).toContain("Not found. Plug it back in")
   })
 
+  it.each([
+    ["unconfirmed", "It's connected, but Hark couldn't confirm the projector is showing on it."],
+    ["unsure", "One of two displays with this name went"],
+  ] as const)("never calls a connected display unplugged (%s)", async (why, note) => {
+    island.setScreenLost([
+      { screen: "live", name: "Epson Projector", onScreen: null, kept: false, why },
+    ])
+    await openScreens()
+    const text = document.body.textContent
+    expect(roomPicker().textContent).toContain("Epson Projector not confirmed")
+    expect(text).toContain(note)
+    expect(text).toContain("Check Epson Projector")
+    expect(text).not.toContain("Plug it back in")
+    expect(text).not.toContain("Waiting for Epson Projector")
+  })
+
   it("keeps the default themes and the transition", async () => {
     await openScreens()
     expect(document.getElementById("screens-scripture-theme")).toBeTruthy()
     expect(document.getElementById("screens-song-theme")).toBeTruthy()
     expect(document.getElementById("screens-transition")?.textContent).toContain("Fade")
+  })
+
+  it("offers how long and how smooth a transition is, but not for None", async () => {
+    const before = useSettingsStore.getState().defaultTransition
+    try {
+      await openScreens()
+      await act(async () => button("More transition settings").click())
+      const more = document.querySelector('[data-slot="popover-content"]')!
+      expect(more.textContent).toContain("Duration")
+      expect(more.textContent).toContain("Easing")
+      await act(async () =>
+        useSettingsStore.getState().setDefaultTransition({ ...before, type: "none" }),
+      )
+      expect(more.textContent).not.toContain("Duration")
+      expect(more.textContent).not.toContain("Easing")
+    } finally {
+      useSettingsStore.setState({ defaultTransition: before })
+    }
+  })
+
+  it("counts down while the numbers show, then offers Identify screens again", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    try {
+      useBroadcastStore.setState({ program: null, programSlide: null })
+      await openScreens()
+      await act(async () => button("Identify screens").click())
+      expect(button("Showing numbers · 5s")).toBeDefined()
+      act(() => vi.advanceTimersByTime(4000))
+      expect(button("Showing numbers · 1s")).toBeDefined()
+      act(() => vi.advanceTimersByTime(1000))
+      expect(button("Identify screens")).toBeDefined()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("explains the stage and NDI looks instead of offering themes", async () => {

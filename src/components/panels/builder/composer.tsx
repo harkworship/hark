@@ -1,8 +1,8 @@
 import { FileTextIcon, ImageIcon, PlusIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { BuilderGlyph } from "@/components/ui/marks"
-import { useBuilderBlock } from "@/lib/ai-deck/cloud"
-import { canBuild, draft, useDraft } from "@/lib/ai-deck/draft"
+import { useBuilderBlock } from "@/engine/ai-deck/cloud"
+import { canBuild, draft, useDraft } from "@/engine/ai-deck/draft"
 import { cn } from "@/lib/utils"
 import { AttachChips } from "./attach"
 import { useAttach } from "./use-attach"
@@ -111,8 +111,8 @@ export function Composer({
         />
         <Tile
           icon={<FileTextIcon />}
-          title="Import PowerPoint"
-          detail="Drop .pptx files here or choose files. Nothing leaves this computer."
+          title="Import a deck"
+          detail="Drop PowerPoint or .harkpres files here, or choose them. Nothing leaves this computer."
           onClick={onImport}
           className="border-dashed border-field-edge"
         />

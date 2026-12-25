@@ -159,3 +159,28 @@ pub(super) fn verse_limit(book: i32, chapter: i32) -> Option<i32> {
     let chapter = usize::try_from(chapter.checked_sub(1)?).ok()?;
     LAST_VERSES.get(book)?.get(chapter).copied().map(i32::from)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::verse_limit;
+
+    /// One row lost or added moves every book after it, so the ends are looked at.
+    #[test]
+    fn the_first_the_longest_and_the_last_chapters_end_where_they_should() {
+        for (book, chapter, last) in [
+            (1, 1, Some(31)),
+            (1, 50, Some(26)),
+            (1, 51, None),
+            (19, 119, Some(176)),
+            (40, 28, Some(20)),
+            (65, 1, Some(25)),
+            (65, 2, None),
+            (66, 22, Some(21)),
+            (67, 1, None),
+            (0, 1, None),
+            (1, 0, None),
+        ] {
+            assert_eq!(verse_limit(book, chapter), last, "{book} {chapter}");
+        }
+    }
+}

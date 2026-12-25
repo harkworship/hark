@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core"
-import { bibleActions } from "@/hooks/use-bible"
+import { bibleActions } from "@/search/bible"
 import { useBibleStore } from "@/stores/bible-store"
 import { currentProgramRevision, isHeld, useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
@@ -11,7 +11,7 @@ import {
 } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useSongDetectionStore } from "@/stores/song-detection-store"
-import { practicing } from "@/lib/first-launch"
+import { practicing } from "@/engine/first-launch"
 import type {
   DetectionResult,
   HymnalMissing,
@@ -28,8 +28,8 @@ import { onSession, transcription } from "./transcription"
 
 /**
  * Counts batches that can put something in front of the operator as they
- * arrive. Lookups finish out of order, so a batch may take or change the
- * active item only while it is still the newest one heard. An older batch
+ * arrive. Lookups finish out of order, so a batch may take only while it is
+ * still the newest one heard. An older batch
  * that finishes late still reaches the schedule and the heard queue, behind
  * newer items. Semantic-only batches never stage, so they do not count and
  * cannot cancel a direct hit whose lookup is still in flight.
@@ -43,9 +43,9 @@ let heard = 0
  * labelled with the translation it is in. When that is not the Bible the
  * operator has picked since, or the detection has no words (a verse past the
  * end of the chapter, or one this Bible leaves out), there is nothing to
- * offer: null.
+ * offer: null. Undefined means it couldn't be read, so it may well be there.
  */
-async function resolveDetectionVerse(d: DetectionResult): Promise<Verse | null> {
+async function resolveDetectionVerse(d: DetectionResult): Promise<Verse | null | undefined> {
   const translationId = useBibleStore.getState().activeTranslationId
   const fallback: Verse | null =
     d.translation_id === translationId && d.verse_text.trim()
@@ -68,8 +68,9 @@ async function resolveDetectionVerse(d: DetectionResult): Promise<Verse | null> 
       verse: d.verse,
     })
     return full?.text ? full : fallback
-  } catch {
-    return fallback
+  } catch (e) {
+    console.error("[detection] a heard verse was not read", e)
+    return fallback ?? undefined
   }
 }
 
@@ -141,6 +142,9 @@ function onAir() {
   return programShows(useBroadcastStore.getState(), liveItem, liveSlideIndex) ? liveItem : null
 }
 
+/** Where a verse is, without its words. */
+type Place = Pick<Verse, "translation_id" | "book_number" | "chapter" | "verse">
+
 /**
  * The room can already see what a card would offer, so offering it would be
  * noise. One verse counts only on the slide on Program: a passage spans
@@ -148,10 +152,10 @@ function onAir() {
  * of a passage count anywhere in the passage on air, and a chapter counts
  * when a passage from it is on air. Another translation is always offered.
  */
-function onAirAlready(verses: Verse[], chapterOnly: boolean): boolean {
+function onAirAlready(verses: Place[], chapterOnly: boolean): boolean {
   const live = onAir()
   if (live?.kind !== "scripture") return false
-  const same = (a: Verse, b: Verse) =>
+  const same = (a: Place, b: Place) =>
     a.translation_id === b.translation_id &&
     a.book_number === b.book_number &&
     a.chapter === b.chapter &&
@@ -161,6 +165,18 @@ function onAirAlready(verses: Verse[], chapterOnly: boolean): boolean {
   if (verses.length > 1) return true
   const slide = useBroadcastStore.getState().program
   return !!slide?.segments.some((s) => s.verseNumber === verses[0]?.verse)
+}
+
+/** What On screen held when a passage was last named, until something else goes on screen. */
+let namedOver: string | undefined
+
+/**
+ * A song went on screen after the passage being read was named, so a verse
+ * called now is more likely the song's: "Verse two, everybody."
+ */
+function songSinceNamed(): boolean {
+  const live = onAir()
+  return live?.kind === "song" && live.id !== namedOver
 }
 
 function songOnAir(d: SongDetectionResult): boolean {
@@ -182,6 +198,8 @@ interface Heard {
   confidence: number
   /** The backend marked a hit of it auto-queueable. */
   autoQueued: boolean
+  /** No hit of it named its chapter, so a song put up since may be what was meant. */
+  fromMemory: boolean
 }
 
 /** The heard card's key: the verses it offers, or the chapter. */
@@ -228,9 +246,10 @@ function byChapter(hits: DetectionResult[]): DetectionResult[][] {
 /**
  * Load the words of hits in one chapter. A passage loads its chapter once.
  * One verse, a chapter's first verse, or a passage whose chapter would not
- * load, falls back to the verse lookup, so a hit is never lost to it.
+ * load, falls back to the verse lookup, so a hit is never lost to it. Null
+ * when there is nothing to offer, undefined when it couldn't be read.
  */
-async function loadHeard(group: DetectionResult[]): Promise<Heard | null> {
+async function loadHeard(group: DetectionResult[]): Promise<Heard | null | undefined> {
   const [first] = group
   if (!first) return null
   const chapterOnly = first.is_chapter_only
@@ -240,7 +259,8 @@ async function loadHeard(group: DetectionResult[]): Promise<Heard | null> {
   }
   if (verses.length === 0) {
     const looked = await Promise.all(group.map(resolveDetectionVerse))
-    verses = looked.filter((v): v is Verse => v !== null)
+    verses = looked.filter((v) => v != null)
+    if (verses.length === 0 && looked.includes(undefined)) return undefined
   }
   if (verses.length === 0) return null
   const one = group.length === 1 && verses.length === 1 && !first.verse_end
@@ -250,15 +270,32 @@ async function loadHeard(group: DetectionResult[]): Promise<Heard | null> {
     chapterOnly,
     confidence: Math.min(...group.map((d) => d.confidence)),
     autoQueued: group.some((d) => d.auto_queued),
+    fromMemory: group.every((d) => d.from_memory),
   }
+}
+
+/** What was heard in one chapter is what the room sees now, in the Bible picked now. */
+function hitsOnAir(group: DetectionResult[]): boolean {
+  const translation_id = useBibleStore.getState().activeTranslationId
+  const places = group.flatMap((d) => spanOf(d).map((verse) => ({ ...d, translation_id, verse })))
+  return onAirAlready(places, !!group[0]?.is_chapter_only)
+}
+
+/** Hark is sure of what it heard, but its words can't be read, so no card comes up. */
+function sayUnread(name: string, where: "Bible" | "song") {
+  notify.warn(`Heard ${name}, but couldn't open it`, {
+    id: "heard-load",
+    detail: `Nothing changed. Find it in the ${where} search instead.`,
+  })
 }
 
 /**
  * Handle a detection batch. Direct hits go to the island's heard card, one
  * card for each chapter heard, where the operator previews or shows them,
  * unless hands-off mode takes a sure verse or passage live. A chapter alone
- * only says where to look, so it always waits on its card. Sure hits are
- * added to the schedule when Settings allows it.
+ * only says where to look, so it always waits on its card, and so does "verse
+ * two" over a song shown since its passage was named. Sure hits are added to
+ * the schedule when Settings allows it.
  */
 export async function handleDetections(detections: DetectionResult[]): Promise<void> {
   // Practice stays in setup and Heard today. It never opens a heard card, which
@@ -267,23 +304,32 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
   if (practicing()) return
   const direct = detections.filter(isStageable)
   const batch = direct.length > 0 ? ++heard : heard
+  // "Verse two" names no passage. It goes on from the one named before it.
+  if (direct.some((d) => !d.from_memory)) namedOver = useScheduleStore.getState().liveItem?.id
   const session = transcription.session()
   const rev = currentProgramRevision()
+  const groups = byChapter(direct)
   const [passages, others] = await Promise.all([
-    Promise.all(byChapter(direct).map(loadHeard)),
+    Promise.all(groups.map(loadHeard)),
     Promise.all(
       detections
         .filter((d) => !isStageable(d))
         .map(async (d) => ({ d, verse: await resolveDetectionVerse(d) })),
     ),
   ])
-  const heardNow = passages.filter((p): p is Heard => p !== null)
+  const heardNow = passages.filter((p) => p != null)
   // Heard in a transcription that has since stopped: nothing may stage or queue.
   if (session !== transcription.session()) return
   const newest = batch === heard
 
+  const unread = groups.find(
+    (g, i) => passages[i] === undefined && !g.some((d) => isMaybe(d.confidence)) && !hitsOnAir(g),
+  )
+  if (unread && newest) sayUnread(unread[0]!.verse_ref, "Bible")
+
+  const cardOnly = new Set(heardNow.filter((p) => p.fromMemory && songSinceNamed()))
   for (const passage of heardNow) {
-    const sure = isSure(passage.autoQueued, passage.confidence)
+    const sure = isSure(passage.autoQueued, passage.confidence) && !cardOnly.has(passage)
     if (newest && !passage.chapterOnly && autoTakes(sure, rev)) {
       bibleActions.showVerses(passage.verses, passage.title)
     } else {
@@ -294,6 +340,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
   // Add sure detections to the schedule, with their resolved text.
   if (!addsToSchedule()) return
   for (const passage of heardNow) {
+    if (cardOnly.has(passage)) continue
     const { verses, title, chapterOnly, confidence } = passage
     const schedule = useScheduleStore.getState()
     // A chapter added earlier takes the verses heard next in its place.
@@ -311,9 +358,8 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
         )
       : schedule.findDuplicateScripture(book, chapter, ...verses.map((v) => v.verse))
     if (dupIdx !== -1) {
-      const existing = schedule.items[dupIdx]
+      const existing = schedule.items[dupIdx]!
       schedule.flashItem(existing.id)
-      if (newest && !chapterOnly) schedule.setActiveItem(existing.id)
       continue
     }
     schedule.addScripture(verses, title, {
@@ -327,9 +373,8 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
     const schedule = useScheduleStore.getState()
     const dupIdx = schedule.findDuplicateScripture(d.book_number, d.chapter, d.verse)
     if (dupIdx !== -1) {
-      const existing = schedule.items[dupIdx]
+      const existing = schedule.items[dupIdx]!
       schedule.flashItem(existing.id)
-      if (newest) schedule.setActiveItem(existing.id)
       continue
     }
     schedule.addScripture([verse], d.verse_ref, {
@@ -392,8 +437,10 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   const newest = batch === heard
 
   // Auto-queueable songs are numbers and exactly cued titles.
-  const top = sorted[0]
+  const top = sorted[0]!
   const topSong = resolved.get(`${top.hymnalSlug}:${top.songId}`)
+  if (!topSong && newest && !isMaybe(top.confidence) && !songOnAir(top))
+    sayUnread(top.number === null ? top.title : `Hymn ${top.number}`, "song")
   if (topSong) {
     const sure = isSure(top.autoQueued, top.confidence)
     if (newest && autoTakes(sure, rev)) {
@@ -426,7 +473,6 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
     )
     if (existing) {
       schedule.flashItem(existing.id)
-      if (newest) schedule.setActiveItem(existing.id)
       continue
     }
     schedule.addSong(song, { source: "ai-direct", confidence: d.confidence })
@@ -465,19 +511,40 @@ function whyMissing({ hymnal, number, code, lacks }: HymnalMissing): string {
   return "That hymnal isn't in Hark. Search Songs by its title."
 }
 
-/** The session the operator was last told that songs can't be read in. */
-let toldUnread = 0
+/** The session each lookup that broke was last told in. */
+const toldBroken = new Map<string, number>()
 
-/** The song library couldn't be read, so a hymn called may not come up. Say so once a session. */
-export function handleSongsUnread(): void {
+/** What is asked for aloud may not come up, because it couldn't be read. Say so once a session. */
+function warnUnread(id: string, title: string, detail: string): void {
   const session = transcription.session()
-  if (practicing() || toldUnread === session) return
-  toldUnread = session
-  notify.warn("Couldn't read the songs", {
-    id: "songs-unread",
-    detail:
-      "Hymns called now may not come up. Pick them yourself, and restart Hark after the service.",
-  })
+  if (practicing() || toldBroken.get(id) === session) return
+  toldBroken.set(id, session)
+  notify.warn(title, { id, detail })
+}
+
+export function handleSongsUnread(): void {
+  warnUnread(
+    "songs-unread",
+    "Couldn't read the songs",
+    "Hymns called now may not come up. Pick them yourself, and restart Hark after the service.",
+  )
+}
+
+export function handleQuotesUnread(): void {
+  warnUnread(
+    "quotes-unread",
+    "Couldn't look up a quoted verse",
+    "Verses quoted now may not come up, but references still do. Restart Hark after the service.",
+  )
+}
+
+/** A chapter ("chapter seven") or a Bible ("switch to KJV") asked for couldn't be looked up. */
+export function handleBibleUnread(): void {
+  warnUnread(
+    "bible-unread",
+    "Couldn't read the Bible",
+    "A chapter or Bible asked for now may not come up. Pick it yourself, and restart Hark after the service.",
+  )
 }
 
 /** Cancels the verse reading mode is holding until the cooldown ends. */
@@ -519,10 +586,32 @@ function holdTake(ms: number, take: () => void): void {
   cancelHeld = cancel
 }
 
+/** List the verse reading mode moved to in Heard today, as any other verse heard. */
+function listReading(advance: ReadingAdvance, verse_ref: string): void {
+  const { book_number, book_name, chapter, verse, verse_text, translation_id } = advance
+  useDetectionStore.getState().addDetections([
+    {
+      verse_ref,
+      verse_text,
+      book_name,
+      book_number,
+      chapter,
+      verse,
+      translation_id,
+      confidence: 1,
+      source: "direct",
+      auto_queued: true,
+      transcript_snippet: "",
+      is_chapter_only: false,
+    },
+  ])
+}
+
 /**
- * Reading mode moved to the next verse. Without hands-off mode, or while Blank
- * holds the screen, it goes to the heard card like any other hit, so it never
- * replaces what the operator cued in Preview. Hands-off mode follows it in the
+ * Reading mode moved to the next verse. Without hands-off mode, while Blank
+ * holds the screen, or over a song shown since the passage was named, it goes
+ * to the heard card like any other hit, so it never replaces what the operator
+ * cued in Preview. Hands-off mode follows it in the
  * Bible panel and takes it live under the same cooldown as any other hit, so a
  * quick run of verses does not flicker the screen. A verse read inside the
  * cooldown goes live when it ends, unless something newer was heard, anything
@@ -544,13 +633,22 @@ export function handleReadingAdvance(advance: ReadingAdvance): void {
     verse: advance.verse,
     text: advance.verse_text,
   }
-  // Inside the passage on screen: the operator can page to it, so no card.
+  // Inside the passage on screen: the operator can page to it, so no card, and
+  // no row in Heard today, which a long reading would fill.
   // Hands-off mode steps the passage to it instead of replacing it.
   if (followLivePassage(verse, mayTake())) return
-  if (!mayTake()) {
-    const title = `${advance.book_name} ${advance.chapter}:${advance.verse}`
+  const title = `${advance.book_name} ${advance.chapter}:${advance.verse}`
+  listReading(advance, title)
+  if (!mayTake() || songSinceNamed()) {
     offerHeard(
-      { verses: [verse], title, chapterOnly: false, confidence: 1, autoQueued: true },
+      {
+        verses: [verse],
+        title,
+        chapterOnly: false,
+        confidence: 1,
+        autoQueued: true,
+        fromMemory: true,
+      },
       seq,
       false,
     )
@@ -599,6 +697,11 @@ export function startDetectionEvents(): () => void {
     }),
     onDetection<HymnalMissing>("song_hymnal_missing", handleHymnalMissing),
     onDetection<null>("songs_unread", handleSongsUnread),
+    onDetection<null>("quotes_unread", handleQuotesUnread),
+    onDetection<null>("bible_unread", handleBibleUnread),
     onDetection<ReadingAdvance>("reading_mode_verse", handleReadingAdvance),
+    useScheduleStore.subscribe((s, p) => {
+      if (s.liveItem?.id !== p.liveItem?.id) namedOver = undefined
+    }),
   ])
 }

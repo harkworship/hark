@@ -16,7 +16,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 const summaryFlush = vi.hoisted(() => vi.fn<() => Promise<boolean>>())
 vi.mock("@/stores/sermon-summary-persist", () => ({ flushSermonSummary: summaryFlush }))
 const saveLatest = vi.hoisted(() => vi.fn<() => Promise<boolean>>())
-vi.mock("@/lib/save-on-close", () => ({ saveLatest }))
+vi.mock("@/lib/save-latest", () => ({ saveLatest }))
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
@@ -27,7 +27,7 @@ import { startKeymap } from "@/engine/keymap"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
-import { LOOP_WITHIN_MS, noteCrash, SAVE_WAIT_MS } from "@/lib/crash-recovery"
+import { LOOP_WITHIN_MS, noteCrash, SAVE_WAIT_MS } from "@/engine/crash-recovery"
 import { CrashCard } from "./crash-card"
 import { ErrorBoundary } from "./error-boundary"
 
@@ -230,7 +230,7 @@ describe("Reload Hark", () => {
     crash()
     await act(async () => button("Reload Hark")!.click())
     expect(reload).not.toHaveBeenCalled()
-    expect(host.textContent).toContain("could not be saved")
+    expect(host.textContent).toContain("couldn't be saved")
   })
 
   it("does not wait on a write that hangs", async () => {
@@ -243,7 +243,7 @@ describe("Reload Hark", () => {
     vi.useRealTimers()
     // It could not say the work is saved, so it asks again before it reloads.
     expect(reload).not.toHaveBeenCalled()
-    expect(host.textContent).toContain("could not be saved")
+    expect(host.textContent).toContain("couldn't be saved")
     await act(async () => button("Reload anyway")!.click())
     expect(reload).toHaveBeenCalledTimes(1)
   })
@@ -358,19 +358,5 @@ describe("keys on the crash card", () => {
     expect(useBroadcastStore.getState().program).toBe(live)
     press({ key: " ", code: "Space" })
     expect(useBroadcastStore.getState().program).toBe(live)
-  })
-})
-
-describe("the error boundary on a room screen", () => {
-  it("goes black with no words, so the room never sees an error", () => {
-    act(() =>
-      root.render(
-        <ErrorBoundary>
-          <Boom />
-        </ErrorBoundary>,
-      ),
-    )
-    expect(host.querySelector(".bg-black")).not.toBeNull()
-    expect(host.textContent).toBe("")
   })
 })

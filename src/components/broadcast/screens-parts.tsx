@@ -23,18 +23,28 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { computeNext, currentOf, useStageStore } from "@/lib/stage-sync"
+import { comingUp, useStageStore } from "@/lib/stage-sync"
+import { currentOf } from "@/lib/stage-text"
+import type { LostWhy } from "@/engine/island"
 import { displayKey } from "@/engine/screen-watch"
-import { isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
-import { useBroadcastStore, useScheduleStore } from "@/stores"
+import { isOnAir, pickThemeForKind, programTheme } from "@/stores/broadcast-store"
+import { useBroadcastStore, usePreviewHolds, useScheduleStore } from "@/stores"
 import { useOutputStore } from "@/stores/output-store"
 import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
 import { cn } from "@/lib/utils"
 import { displayLabel, useDisplayLabels } from "@/lib/display-labels"
 
-/** What a display is called in the picker. A lone display is this computer's. */
-function displayName(m: DisplayInfo, index: number, count: number): string {
-  return count === 1 ? "This computer" : displayLabel(m.name, `Display ${index + 1}`)
+/**
+ * What each display is called in the picker. A lone display is this computer's.
+ * Displays of one model can share a name, so those are numbered.
+ */
+function displayNames(list: DisplayInfo[]): string[] {
+  if (list.length === 1) return ["This computer"]
+  const names = list.map((m, i) => displayLabel(m.name, `Display ${i + 1}`))
+  return names.map((name, i) => {
+    const nth = names.slice(0, i + 1).filter((n) => n === name).length
+    return nth > 1 || names.includes(name, i + 1) ? `${name} ${nth}` : name
+  })
 }
 
 const LOOK_AGAIN = "__look-again"
@@ -43,34 +53,51 @@ const LOOK_AGAIN = "__look-again"
  * The Display field of a screen. Its list is the connected displays
  * and a "Look for screens again" row, which reads the list again and changes
  * no choice. `value` is the chosen display's key, or empty while it is lost or
- * not in the list, and `missing` names a display to show as not found.
+ * not in the list. `missing` names a display to show as not found, or as not
+ * confirmed when `why` says it may be there. `marks` says what else is on a
+ * display, by its key.
  */
 export function DisplayPicker({
   screen,
   monitors,
+  looking,
+  unread,
   value,
   missing,
+  why = "missing",
+  marks,
   onPick,
   onLookAgain,
 }: {
   screen: string
   monitors: DisplayInfo[]
+  /** The list hasn't been read yet, so an empty one is no trouble. */
+  looking: boolean
+  /** The list couldn't be read, so it says nothing about what is plugged in. */
+  unread: boolean
   value: string
   missing: string | null
+  why?: LostWhy
+  marks: Record<string, string>
   onPick: (key: string) => void
   onLookAgain: () => void
 }) {
   useDisplayLabels() // names the backend learns redraw the list
   const index = monitors.findIndex((m) => displayKey(m) === value)
-  const label =
-    monitors.length === 0
-      ? "No monitors detected"
-      : missing
-        ? `${missing} not found`
+  const names = displayNames(monitors)
+  const none = monitors.length === 0 && !looking
+  const label = none
+    ? unread
+      ? "Couldn't read the displays"
+      : "No monitors detected"
+    : missing
+      ? `${missing} not ${why === "missing" ? "found" : "confirmed"}`
+      : looking
+        ? "Looking for screens"
         : index >= 0
-          ? `${displayName(monitors[index], index, monitors.length)} · ${screenSize(monitors[index].size)}`
+          ? `${names[index]} · ${screenSize(monitors[index]!.size)}`
           : "Choose a display"
-  const trouble = monitors.length === 0 || !!missing
+  const trouble = none || !!missing
   return (
     <Select
       value={value}
@@ -86,7 +113,12 @@ export function DisplayPicker({
         {monitors.map((m, i) => (
           <SelectItem key={i} value={displayKey(m)} className="*:[span]:last:flex-1">
             <span className="flex w-full items-center justify-between gap-6">
-              <span title={m.name ?? undefined}>{displayName(m, i, monitors.length)}</span>
+              <span>
+                <span title={m.name ?? undefined}>{names[i]}</span>
+                {marks[displayKey(m)] && (
+                  <span className="ml-2 text-text-3">{marks[displayKey(m)]}</span>
+                )}
+              </span>
               <span className="text-text-3 tabular-nums">{screenSize(m.size)}</span>
             </span>
           </SelectItem>
@@ -103,15 +135,11 @@ export function DisplayPicker({
 
 /** The picture a monitor shows: the live frame the Program piece shows. */
 function LivePicture({ size }: { size?: ScreenSize }) {
-  const themes = useBroadcastStore((s) => s.themes)
-  const scriptureThemeId = useBroadcastStore((s) => s.scriptureThemeId)
-  const songThemeId = useBroadcastStore((s) => s.songThemeId)
-  const programKind = useBroadcastStore((s) => s.programKind)
+  const theme = useBroadcastStore(programTheme)
   const program = useBroadcastStore((s) => s.program)
   const programMedia = useBroadcastStore((s) => s.programMedia)
   const programSlide = useBroadcastStore((s) => s.programSlide)
   const programCountdown = useBroadcastStore((s) => s.programCountdown)
-  const theme = pickThemeForKind(themes, scriptureThemeId, songThemeId, programKind)
   return (
     <StagePreview
       className="size-full rounded-none"
@@ -136,14 +164,10 @@ const SEE_THROUGH =
  * background either.
  */
 function NdiPicture() {
-  const themes = useBroadcastStore((s) => s.themes)
-  const scriptureThemeId = useBroadcastStore((s) => s.scriptureThemeId)
-  const songThemeId = useBroadcastStore((s) => s.songThemeId)
-  const programKind = useBroadcastStore((s) => s.programKind)
+  const theme = useBroadcastStore(programTheme)
   const program = useBroadcastStore((s) => s.program)
   const other = useBroadcastStore((s) => !!(s.programMedia || s.programSlide || s.programCountdown))
   const seeThrough = useNdiStore((s) => s.audience.alphaMode !== "noneOpaque")
-  const theme = pickThemeForKind(themes, scriptureThemeId, songThemeId, programKind)
   const backdrop = seeThrough ? SEE_THROUGH : "bg-black"
   if (other || !program)
     return <div className={cn("aspect-video w-full rounded-md", backdrop, STAGE_FIT)} />
@@ -214,29 +238,29 @@ function ScreenFrame({
 export function MainPreview({
   open,
   size,
-  waitingFor = null,
+  trouble = null,
   thumb = false,
 }: {
   open: boolean
   size?: ScreenSize
-  /** The name of the lost display, while Main waits for it. */
-  waitingFor?: string | null
+  /** What to say about its display while that is lost. */
+  trouble?: string | null
   thumb?: boolean
 }) {
   const onAir = useOnAir()
-  const live = open && onAir && !waitingFor
+  const live = open && onAir && !trouble
   return (
     <Monitor
       live={live}
-      warn={!!waitingFor}
+      warn={!!trouble}
       tag={
         !thumb &&
         (live ? (
           <OnAirTag />
         ) : (
-          waitingFor && (
+          trouble && (
             <span className="inline-flex h-6 items-center rounded-full bg-warning px-2.5 text-sm font-semibold text-ink">
-              Waiting for {waitingFor}
+              {trouble}
             </span>
           )
         ))
@@ -357,27 +381,25 @@ export function StagePicture({
   size?: ScreenSize
   thumb?: boolean
 }) {
-  const themes = useBroadcastStore((s) => s.themes)
-  const scriptureThemeId = useBroadcastStore((s) => s.scriptureThemeId)
-  const songThemeId = useBroadcastStore((s) => s.songThemeId)
-  const programKind = useBroadcastStore((s) => s.programKind)
+  const theme = useBroadcastStore(programTheme)
   const program = useBroadcastStore((s) => s.program)
   const media = useBroadcastStore((s) => s.programMedia)
   const slide = useBroadcastStore((s) => s.programSlide)
   const countdown = useBroadcastStore((s) => s.programCountdown)
   const message = useStageStore((s) => s.message)
-  // The next slide follows the schedule's cursor.
+  // The next slide follows the schedule's cursor, or what Preview holds.
   useScheduleStore((s) => s.liveItem)
   useScheduleStore((s) => s.liveSlideIndex)
+  useScheduleStore((s) => s.cuedItem)
+  useScheduleStore((s) => s.cuedIndex)
+  usePreviewHolds()
   const now = useClock()
-  const theme = pickThemeForKind(themes, scriptureThemeId, songThemeId, programKind)
   const current = currentOf({ theme, verse: program, media, slide, countdown }, now)
-  const next = computeNext()
   const clock = new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
   return (
     <Monitor className={SHRINK}>
       <ScreenFrame size={size}>
-        <StageLayout current={current} clock={clock} next={next} message={message} />
+        <StageLayout current={current} clock={clock} coming={comingUp()} message={message} />
       </ScreenFrame>
       {!open && (
         <Cover icon={MonitorIcon} thumb={thumb}>
@@ -397,7 +419,8 @@ const DOT: Record<"live" | "on" | "off" | "warn", string> = {
 
 /**
  * The dot beside a status: red is on air, white is on, grey is off, amber is
- * wrong. On a selected card, which is white, "on" takes the card's text colour.
+ * wrong. On a selected card, which is white, "on" takes the card's text colour,
+ * and a dark ring keeps the others, amber most of all, plain to see.
  */
 export function StatusDot({
   dot,
@@ -411,6 +434,7 @@ export function StatusDot({
       aria-hidden
       className={cn(
         "size-2 shrink-0 rounded-full",
+        selected && "ring-1 ring-sel-text",
         selected && dot === "on" ? "bg-sel-text" : DOT[dot],
       )}
     />

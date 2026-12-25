@@ -1,7 +1,7 @@
 import { RotateCcwIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
 import chromeUrl from "@/assets/brand/hark-builder-chrome.svg"
 import { Button } from "@/components/ui/button"
-import { cancelJob, dismissJob, retryJob, useJobStore } from "@/lib/ai-deck/run"
+import { cancelJob, dismissJob, retryJob, useJobStore } from "@/engine/ai-deck/run"
 import { cn } from "@/lib/utils"
 
 /**

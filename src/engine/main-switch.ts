@@ -43,6 +43,7 @@ export function useMainSwitch() {
   const asking = useMainAsk((s) => s.asking) && open
   const onAir = useBroadcastStore(isOnAir)
   const switchRef = useRef<HTMLButtonElement>(null)
+  const keepRef = useRef<HTMLButtonElement>(null)
 
   // Closing the menu or window while the ask is up drops it.
   useEffect(() => mainSwitch.keepOn, [])
@@ -53,6 +54,8 @@ export function useMainSwitch() {
     asking,
     canBlank: onAir,
     switchRef,
+    /** "Keep it on", the safe answer, which has focus while the ask is up. */
+    keepRef,
     change: mainSwitch.change,
     keepOn() {
       mainSwitch.keepOn()

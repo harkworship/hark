@@ -171,7 +171,7 @@ function textItems(frame: Frame, content: FrameContent): TextItem[] {
 }
 
 function measure(item: TextItem, meter: Meter): void {
-  const key = item.layers[0].key
+  const key = item.layers[0]!.key
   const r = wrap(item.words, item.box.w, (k) => fontOf(item.style, item.size, k, key), meter)
   item.lines = r.lines
   item.widest = r.widest
@@ -226,10 +226,10 @@ function flow(items: FlowItem[], area: Box): Flow {
   const rows = rowsOf(items)
   for (const r of rows) r.h = Math.max(...r.items.map(heightOf))
   const gaps = rows.map((r, i) =>
-    i === 0 ? 0 : Math.max(0, Math.min(MAX_GAP, r.top - rows[i - 1].bottom)),
+    i === 0 ? 0 : Math.max(0, Math.min(MAX_GAP, r.top - rows[i - 1]!.bottom)),
   )
-  const total = rows.reduce((s, r, i) => s + r.h + gaps[i], 0)
-  const designTop = rows[0].top
+  const total = rows.reduce((s, r, i) => s + r.h + gaps[i]!, 0)
+  const designTop = rows[0]!.top
   const designBottom = Math.max(...rows.map((r) => r.bottom))
   const areaMid = area.y + area.h / 2
   let start: number
@@ -240,7 +240,7 @@ function flow(items: FlowItem[], area: Box): Flow {
   const placed: Placed[] = []
   let y = start
   rows.forEach((r, i) => {
-    y += gaps[i]
+    y += gaps[i]!
     for (const it of r.items) {
       const off = it.design.y - r.top
       placed.push({ item: it, y: y + Math.max(0, Math.min(off, r.h - heightOf(it))) })
@@ -636,8 +636,8 @@ export function renderFrame(
           floor: it.floor,
           z: z++,
           role: ROLE_OF_SLOT[it.slot],
-          key: it.layers[0].key,
-          shadow: it.layers[0].shadow,
+          key: it.layers[0]!.key,
+          shadow: it.layers[0]!.shadow,
           name: it.slot,
         }),
       )

@@ -1,6 +1,6 @@
 import type { ParsedReference } from "@/lib/reference-parser"
-import type { Book, MediaItem, Presentation, SongHit, Verse } from "@/types"
-import { bookLabel, readReference } from "./reference"
+import type { Book, MediaItem, Presentation, SongHit, SongSummary, Verse } from "@/types"
+import { bookLabel, readReference } from "@/lib/bible-reference"
 import type { Scope } from "./store"
 
 /** One line in the finder. */
@@ -35,14 +35,41 @@ export function answerKey(scope: Scope, query: string, translationId: number): s
 const FEW = 4
 const MANY = 200
 
+/** How near a name is to the words: 0 is the name itself, 1 starts with them, 2 is any other hit. */
+function distance(name: string, q: string): number {
+  const at = name.trim().toLowerCase()
+  const words = q.toLowerCase()
+  if (at === words) return 0
+  return at.startsWith(words) ? 1 : 2
+}
+
+/** The nearest first, and otherwise in the order they came. */
+function nearest<T>(list: T[], of: (t: T) => number): T[] {
+  const at: T[][] = [[], [], []]
+  for (const t of list) at[of(t)]!.push(t)
+  return at.flat()
+}
+
 function named<T>(list: T[], name: (t: T) => string, q: string, cap: number): T[] {
+  if (!q) return list.slice(0, cap)
   const lower = q.toLowerCase()
-  const out: T[] = []
-  for (const t of list) {
-    if (out.length >= cap) break
-    if (!lower || name(t).toLowerCase().includes(lower)) out.push(t)
-  }
-  return out
+  const found = list.filter((t) => name(t).toLowerCase().includes(lower))
+  return nearest(found, (t) => distance(name(t), q)).slice(0, cap)
+}
+
+function songDistance(song: SongSummary, q: string): number {
+  return String(song.number) === q ? 0 : distance(song.title, q)
+}
+
+/** The songs found for the words, with that number or name first, then names that start with them. */
+export function nearestSongs(songs: SongSummary[], q: string): SongSummary[] {
+  return nearest(songs, (s) => songDistance(s, q))
+}
+
+function rowDistance(row: Row, q: string): number {
+  if (row.kind === "song") return songDistance(row.hit, q)
+  if (row.kind === "media") return distance(row.item.name, q)
+  return row.kind === "deck" ? distance(row.deck.title, q) : 2
 }
 
 /** "John 3:16–18" or "John 3" for a typed reference. */
@@ -55,13 +82,15 @@ export function referenceLabel(ref: ParsedReference): string {
 
 /**
  * The finder's lines for the text and scope. A typed reference comes first,
- * then hymns, verse text, media and slides. An empty field in All or Bible
- * offers the Bible picker; in Media or Slides it lists the whole library.
+ * then anything with exactly that name, then names that start with the words.
+ * The rest follow as hymns, verse text, media and slides. An empty field in All
+ * or Bible offers the Bible picker; in Media or Slides it lists the whole library.
  */
 export function buildRows(src: RowSources): Row[] {
   const q = src.query.trim()
   const { scope } = src
   const all = scope === "all"
+  const reference: Row[] = []
   const rows: Row[] = []
   // Until the backend answers the new text in this Bible, the old answer
   // would put the wrong row on top, or a verse from another translation.
@@ -71,7 +100,7 @@ export function buildRows(src: RowSources): Row[] {
     const ref = q ? readReference(q, src.books) : null
     // A chapter past the end of the book is no place, so it does not take the top row.
     if (ref && ref.chapter <= ref.book.chapters)
-      rows.push({ kind: "reference", key: "ref", ref, label: referenceLabel(ref) })
+      reference.push({ kind: "reference", key: "ref", ref, label: referenceLabel(ref) })
   }
   if (fresh && (all || scope === "songs")) {
     for (const hit of src.songs)
@@ -93,8 +122,8 @@ export function buildRows(src: RowSources): Row[] {
       rows.push({ kind: "deck", key: `d:${deck.id}`, deck })
     }
   }
-  if (scope === "bible" || (all && !q)) rows.push({ kind: "picker", key: "picker" })
-  return rows
+  const picker: Row[] = scope === "bible" || (all && !q) ? [{ kind: "picker", key: "picker" }] : []
+  return [...reference, ...(q ? nearest(rows, (r) => rowDistance(r, q)) : rows), ...picker]
 }
 
 /** What the count beside the field says. */

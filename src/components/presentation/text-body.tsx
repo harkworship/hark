@@ -1,7 +1,7 @@
 import { type CSSProperties, type ReactNode } from "react"
-import { motion } from "motion/react"
 import type { TargetAndTransition } from "motion/react"
 import type { ElementAnimation, TextBody, TextInset, TextParagraph } from "@/types/presentation"
+import { MotionDiv } from "@/components/ui/motion-div"
 import { hasRichText, runStyle } from "@/lib/rich-text"
 import { autoNumbers, formatAutoNumber } from "@/lib/bullets"
 import { fontStack } from "@/lib/font-stack"
@@ -69,11 +69,12 @@ function Para({
   const a = build.animation
   const t = paragraphTargets(a)
   // In a click-driven build, each paragraph toggles with the build cursor.
+  // On a slide that comes up already built, it is simply there.
   if (build.revealedCount !== undefined) {
     const revealed = index < build.revealedCount
     return (
-      <motion.div
-        initial={t.initial}
+      <MotionDiv
+        initial={revealed ? t.animate : t.initial}
         animate={revealed ? t.animate : t.initial}
         transition={
           !revealed
@@ -96,12 +97,12 @@ function Para({
         style={style}
       >
         {children}
-      </motion.div>
+      </MotionDiv>
     )
   }
   const delay = build.delaySeconds + index * PARAGRAPH_STAGGER
   return (
-    <motion.div
+    <MotionDiv
       initial={t.initial}
       animate={t.animate}
       transition={
@@ -112,7 +113,7 @@ function Para({
       style={style}
     >
       {children}
-    </motion.div>
+    </MotionDiv>
   )
 }
 
@@ -199,7 +200,8 @@ export function TextContent({ el, build }: { el: TextBody; build?: ParagraphBuil
             fontSize: p.fontSize,
             textAlign: align,
             lineHeight: cssLineHeight(p.lineHeight),
-            // Padding, not margin: PowerPoint adds the space after one paragraph to the space before the next.
+            // Padding, not margin: PowerPoint adds the space after one paragraph
+            // to the space before the next.
             paddingTop: pi > 0 ? p.spaceBefore : undefined,
             paddingBottom: p.spaceAfter,
           }
@@ -217,7 +219,7 @@ export function TextContent({ el, build }: { el: TextBody; build?: ParagraphBuil
                   textIndent: hang || undefined,
                 }}
               >
-                {!empty && <BulletMark p={p} body={el} number={numbers[pi]} />}
+                {!empty && <BulletMark p={p} body={el} number={numbers[pi] ?? null} />}
                 {spans}
               </Para>
             )

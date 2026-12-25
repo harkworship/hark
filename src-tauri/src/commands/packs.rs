@@ -11,11 +11,13 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use crate::commands::hymnal_import::parse_hymnal_pack;
 use crate::events::EVENT_PACK_DOWNLOAD;
-use crate::state::{bible_change, bible_db, lock_or_recover, off_workers, AppState};
+use crate::state::{
+    bible_change, bible_db, lasting_db, lock_or_recover, off_workers, AppState,
+};
 use hark_bible::{BiblePack, HymnalInfo, NewHymnal, Translation};
 
 const CATALOGUE_URL: &str =
@@ -189,37 +191,31 @@ impl Drop for Adding<'_> {
 }
 
 /// The file the list points at, checked against the list's size and sha256.
-async fn fetch_checked(
-    app: &AppHandle,
+async fn fetch_checked<R: Runtime>(
+    app: &AppHandle<R>,
     key: &str,
     name: &str,
     url: &str,
     bytes: u64,
     sha256: &str,
 ) -> Result<Vec<u8>, String> {
-    let body = download(app, key, name, url, bytes).await?;
-    if format!("{:x}", Sha256::digest(&body)) != sha256 {
-        return Err(format!("{name} arrived damaged. Try again."));
-    }
+    let body = checked(download(app, key, name, url, bytes).await?, name, sha256)?;
     emit(app, key, bytes, bytes, "install");
     Ok(body)
 }
 
-/// The user database, if what goes into it will still be there after a
-/// restart. Otherwise an Add would say done and the pack would be gone next
-/// time Hark opens.
-fn lasting_db(state: &Mutex<AppState>) -> Result<std::sync::Arc<hark_bible::BibleDb>, String> {
-    let db = bible_db(state)?;
-    if !db.keeps_additions() {
-        return Err("Hark couldn't open its library file, so anything added now would be gone after a restart. Restart Hark, then try again.".into());
+/// The download, unless it isn't the file the list names.
+fn checked(body: Vec<u8>, name: &str, sha256: &str) -> Result<Vec<u8>, String> {
+    if format!("{:x}", Sha256::digest(&body)) != sha256 {
+        return Err(format!("{name} arrived damaged. Try again."));
     }
-    Ok(db)
+    Ok(body)
 }
 
 /// Downloads a Bible from the list and adds it. Replies with the new Bible.
 #[tauri::command]
-pub async fn add_bible(
-    app: AppHandle,
+pub async fn add_bible<R: Runtime>(
+    app: AppHandle<R>,
     packs: State<'_, Packs>,
     state: State<'_, Mutex<AppState>>,
     abbreviation: String,
@@ -238,21 +234,26 @@ pub async fn add_bible(
 
     let body = fetch_checked(&app, &key, &abbreviation, &entry.url, entry.bytes, &entry.sha256).await?;
     off_workers(move || {
-        let pack = BiblePack::from_json(&unzip(&body)?).map_err(|e| e.to_string())?;
-        if pack.abbreviation != entry.abbreviation {
-            return Err(format!("{abbreviation} arrived as a different Bible. Try again later."));
-        }
-        db.install_bible(&pack).map_err(|e| e.to_string())
+        db.install_bible(&bible_in(&body, &abbreviation)?).map_err(|e| e.to_string())
     })
     .await
+}
+
+/// The Bible in a downloaded pack, unless it isn't the one asked for.
+fn bible_in(body: &[u8], abbreviation: &str) -> Result<BiblePack, String> {
+    let pack = BiblePack::from_json(&unzip(body)?).map_err(|e| e.to_string())?;
+    if pack.abbreviation != abbreviation {
+        return Err(format!("{abbreviation} arrived as a different Bible. Try again later."));
+    }
+    Ok(pack)
 }
 
 /// Downloads a hymnal pack from the list and adds every hymnal in it that
 /// isn't here yet, so a pack with one language deleted can be put right.
 /// Replies with the new hymnals.
 #[tauri::command]
-pub async fn add_hymnal(
-    app: AppHandle,
+pub async fn add_hymnal<R: Runtime>(
+    app: AppHandle<R>,
     packs: State<'_, Packs>,
     state: State<'_, Mutex<AppState>>,
     id: String,
@@ -316,8 +317,8 @@ fn install_hymnals(
 }
 
 /// Reads the whole file, telling the window how far it has got.
-async fn download(
-    app: &AppHandle,
+async fn download<R: Runtime>(
+    app: &AppHandle<R>,
     key: &str,
     name: &str,
     url: &str,
@@ -371,7 +372,7 @@ fn unzip(body: &[u8]) -> Result<Vec<u8>, String> {
     Ok(json)
 }
 
-fn emit(app: &AppHandle, pack: &str, received: u64, total: u64, stage: &'static str) {
+fn emit<R: Runtime>(app: &AppHandle<R>, pack: &str, received: u64, total: u64, stage: &'static str) {
     let _ = app.emit(
         EVENT_PACK_DOWNLOAD,
         Progress {
@@ -385,7 +386,7 @@ fn emit(app: &AppHandle, pack: &str, received: u64, total: u64, stage: &'static 
 
 /// Removes an added Bible. The Bible in use stays until another is chosen.
 #[tauri::command]
-pub async fn remove_bible(app: AppHandle, translation_id: i64) -> Result<(), String> {
+pub async fn remove_bible<R: Runtime>(app: AppHandle<R>, translation_id: i64) -> Result<(), String> {
     off_workers(move || remove_unused_bible(&app.state::<Mutex<AppState>>(), translation_id)).await
 }
 
@@ -405,7 +406,15 @@ fn remove_unused_bible(state: &Mutex<AppState>, translation_id: i64) -> Result<(
 mod tests {
     use super::*;
     use crate::commands::bible::switch_translation;
-    use std::sync::Arc;
+    use crate::state::testing::stuck_on_the_library;
+    use std::sync::{mpsc, Arc};
+
+    #[test]
+    fn a_pack_that_is_not_the_file_on_the_list_is_refused() {
+        let sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!(checked(b"abc".to_vec(), "WEB", sha256).unwrap(), b"abc");
+        assert_eq!(checked(b"abd".to_vec(), "WEB", sha256).unwrap_err(), "WEB arrived damaged. Try again.");
+    }
 
     #[test]
     fn a_hymnal_pack_puts_back_a_deleted_language_and_leaves_the_rest() {
@@ -471,14 +480,35 @@ mod tests {
         assert!(lasting_db(&state).unwrap_err().contains("gone after a restart"));
     }
 
-    fn bible(abbreviation: &str) -> BiblePack {
+    fn bible_json(abbreviation: &str) -> Vec<u8> {
         let json = serde_json::json!({
             "format": 1, "abbreviation": abbreviation, "title": abbreviation,
             "language": "en", "license": "PD",
             "books": [{"number": 43, "name": "John", "abbreviation": "John", "testament": "NT",
                 "chapters": [{"chapter": 3, "verses": [{"verse": 16, "text": "For God so loved"}]}]}]
         });
-        BiblePack::from_json(json.to_string().as_bytes()).unwrap()
+        json.to_string().into_bytes()
+    }
+
+    fn bible(abbreviation: &str) -> BiblePack {
+        BiblePack::from_json(&bible_json(abbreviation)).unwrap()
+    }
+
+    fn zipped(json: &[u8]) -> Vec<u8> {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file("pack.json", zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut zip, json).unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn a_pack_that_holds_another_bible_is_refused() {
+        let body = zipped(&bible_json("BSB"));
+        assert_eq!(bible_in(&body, "BSB").unwrap().abbreviation, "BSB");
+        assert_eq!(
+            bible_in(&body, "WEB").unwrap_err(),
+            "WEB arrived as a different Bible. Try again later."
+        );
     }
 
     #[test]
@@ -504,18 +534,19 @@ mod tests {
             state.lock().unwrap().bible_db = Some(Arc::clone(&db));
             // The database is busy, so the switch and the removal both wait.
             let busy = db.hold_connection();
-            let switch = std::thread::spawn({
-                let state = Arc::clone(&state);
-                move || switch_translation(&state, added.id)
-            });
-            std::thread::sleep(Duration::from_millis(20));
+            let switch =
+                stuck_on_the_library(&state, &db, move |state| switch_translation(state, added.id));
+            let (asked, asking) = mpsc::channel();
             let remove = std::thread::spawn({
                 let state = Arc::clone(&state);
-                move || remove_unused_bible(&state, added.id)
+                move || {
+                    asked.send(()).unwrap();
+                    remove_unused_bible(&state, added.id)
+                }
             });
-            std::thread::sleep(Duration::from_millis(20));
+            asking.recv().unwrap();
             drop(busy);
-            let switched = switch.join().unwrap();
+            let switched = switch.recv().unwrap();
             let removed = remove.join().unwrap();
             // One of them wins, never both.
             assert!(switched.is_ok() != removed.is_ok(), "{switched:?} {removed:?}");
@@ -547,14 +578,7 @@ mod tests {
 
     #[test]
     fn a_pack_unzips_to_its_json() {
-        let mut buf = std::io::Cursor::new(Vec::new());
-        {
-            let mut zip = zip::ZipWriter::new(&mut buf);
-            zip.start_file("pack.json", zip::write::SimpleFileOptions::default()).unwrap();
-            std::io::Write::write_all(&mut zip, b"{\"format\":1}").unwrap();
-            zip.finish().unwrap();
-        }
-        assert_eq!(unzip(buf.get_ref()).unwrap(), b"{\"format\":1}");
+        assert_eq!(unzip(&zipped(b"{\"format\":1}")).unwrap(), b"{\"format\":1}");
         assert!(unzip(b"not a zip").is_err());
     }
 }

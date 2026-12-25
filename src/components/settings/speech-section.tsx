@@ -7,7 +7,7 @@ import { SPEED_CHOICES } from "@/lib/speed-choices"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useSpeechModel } from "@/lib/speech-model"
-import { cn } from "@/lib/utils"
+import { cn, TALL_HIT } from "@/lib/utils"
 import { Card, SectionHead, SwitchRow } from "./parts"
 import { SpeechModel } from "./speech-model"
 
@@ -32,36 +32,48 @@ export function SpeechSection() {
         title="Speech to text"
         intro="Hark turns the sermon into words, then looks for verses in them. Choose where that happens."
       />
-      <RadioGroup
-        aria-label="Where speech turns into words"
-        value={provider}
-        onValueChange={(v) => setProvider(v as typeof provider)}
-        className="gap-3"
-      >
-        <Choice
-          value="deepgram"
-          title="Online with Deepgram"
-          detail="Most accurate. Needs an internet connection and a Deepgram key."
-          aside={
-            hasKey ? (
-              <span className="flex items-center gap-1.5">
-                <CheckIcon className="size-4" aria-hidden />
-                Key saved
-              </span>
-            ) : (
-              <Button variant="link" size="xs" onClick={() => openSettings("api-keys")}>
-                Add a key
-              </Button>
-            )
-          }
-        />
-        <Choice
-          value="whisper"
-          title="On this computer with Whisper"
-          detail="Works offline after a one-time download. Needs a fast computer."
-          aside="No key needed"
-        />
-      </RadioGroup>
+      <div className="relative">
+        <RadioGroup
+          aria-label="Where speech turns into words"
+          value={provider}
+          onValueChange={(v) => setProvider(v as typeof provider)}
+          className="gap-3"
+        >
+          <Choice
+            value="deepgram"
+            title="Online with Deepgram"
+            detail="Most accurate. Needs an internet connection and a Deepgram key."
+            aside={
+              hasKey ? (
+                <span className="flex items-center gap-1.5">
+                  <CheckIcon className="size-4" aria-hidden />
+                  Key saved
+                </span>
+              ) : (
+                <span className="block w-20" />
+              )
+            }
+          />
+          <Choice
+            value="whisper"
+            title="On this computer with Whisper"
+            detail="Works offline after a one-time download. Needs a fast computer."
+            aside="No key needed"
+          />
+        </RadioGroup>
+        {/* Drawn in the corner of the first choice but kept out of the group:
+            Shift+Tab can't get past another control inside one. */}
+        {!hasKey && (
+          <Button
+            variant="link"
+            size="xs"
+            className={cn(TALL_HIT, "absolute top-4 right-5")}
+            onClick={() => openSettings("api-keys")}
+          >
+            Add a key
+          </Button>
+        )}
+      </div>
       {listening && <NextTime />}
       {/* A download keeps its progress and Cancel in view after a switch to Deepgram. */}
       {(provider === "whisper" || downloading) && (

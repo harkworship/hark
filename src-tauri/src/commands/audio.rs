@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Runtime, State};
 
 use crate::events::{AudioLevelPayload, EVENT_AUDIO_LEVEL};
 use crate::state::{lock_or_recover, AppState};
@@ -80,8 +80,8 @@ pub fn set_mic_gain(state: State<'_, Mutex<AppState>>, gain: f32) {
 /// `mic_check_ended` when the mic can't open or goes away, but not when the
 /// check is stopped.
 #[tauri::command]
-pub fn start_mic_check(
-    app: AppHandle,
+pub fn start_mic_check<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, Mutex<AppState>>,
     device_id: Option<String>,
     check: Option<u64>,
@@ -122,7 +122,7 @@ pub fn start_mic_check(
                 match frames_rx.recv_timeout(Duration::from_millis(100)) {
                     Ok(frame) => {
                         count += 1;
-                        if count % 4 == 0 {
+                        if count.is_multiple_of(4) {
                             let level = hark_audio::meter::compute_level(&frame.samples);
                             let _ = app.emit(EVENT_AUDIO_LEVEL, check_level(level.rms, level.peak));
                         }
@@ -138,7 +138,7 @@ pub fn start_mic_check(
             }
         })
         .map(|_| ())
-        .map_err(|e| format!("Could not start the mic check: {e}"))
+        .map_err(|e| format!("Couldn't start the mic check: {e}"))
 }
 
 /// A mic check's level as `audio_level` carries it. Transcription sends

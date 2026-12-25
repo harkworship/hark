@@ -3,6 +3,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hark_bible::BibleDb;
 
+use crate::library::LibraryFault;
+
 /// Lock a mutex, recovering the guard if the mutex was poisoned.
 ///
 /// Detection state sits behind shared mutexes on the live transcription hot
@@ -28,13 +30,42 @@ pub async fn off_workers<T: Send + 'static, E: std::fmt::Display + Send + 'stati
         .map_err(|e| e.to_string())
 }
 
+/// Run slow file work on a blocking thread. A command that isn't `async` runs
+/// on the app's main thread, where a slow stick or a network folder that has
+/// gone away freezes every window. `stopped` is what the operator reads if the
+/// work panics.
+pub async fn off_main<T: Send + 'static>(
+    stopped: &'static str,
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work).await.map_err(|e| {
+        log::error!("[FILES] {stopped} ({e})");
+        stopped.to_string()
+    })?
+}
+
+/// What any lookup says when the library did not open.
+pub const NO_LIBRARY: &str =
+    "Hark's library of Bibles and hymns didn't open. Restart Hark. If this comes back, install Hark again.";
+
 /// The Bible database, taken out so the caller reads it after the lock is
 /// released. A slow query then holds only the database, not `AppState`.
 pub fn bible_db(state: &Mutex<AppState>) -> Result<Arc<BibleDb>, String> {
     lock_or_recover(state)
         .bible_db
         .clone()
-        .ok_or_else(|| "Bible database not loaded".to_string())
+        .ok_or_else(|| NO_LIBRARY.to_string())
+}
+
+/// The Bible database, if what goes into it will still be there after a
+/// restart. Otherwise an add or an import would say done and be gone next
+/// time Hark opens.
+pub fn lasting_db(state: &Mutex<AppState>) -> Result<Arc<BibleDb>, String> {
+    let db = bible_db(state)?;
+    if !db.keeps_additions() {
+        return Err("Hark couldn't open its library file, so anything added now would be gone after a restart. Restart Hark, then try again.".into());
+    }
+    Ok(db)
 }
 
 /// How many Bible switches have been numbered. It sits outside `AppState`,
@@ -71,6 +102,8 @@ pub struct ActiveTranslation {
 pub struct AppState {
     /// Shared so a long query can hold the database without holding this lock.
     pub bible_db: Option<Arc<BibleDb>>,
+    /// What went wrong when the library opened, if anything did.
+    pub library_fault: Option<LibraryFault>,
     pub active_translation_id: i64,
     /// The number of the switch that set `active_translation_id`, from
     /// `number_switch`. An older switch that finishes later leaves it alone.
@@ -93,23 +126,17 @@ pub struct AppState {
     /// Mic boost. Capture reads it on every callback, so `set_mic_gain` applies
     /// to a running transcription or mic check without restarting it.
     pub mic_gain: hark_audio::Gain,
-    #[expect(dead_code, reason = "reserved for future Deepgram key injection")]
-    pub deepgram_api_key: Option<String>,
     /// AI inference device preference. "auto" tries the GPU and falls back to
     /// the CPU, and "cpu" uses only the CPU. It mirrors the frontend setting.
     /// The embedder also reads the persisted store at boot, before hydration.
     pub ai_acceleration: String,
-    /// Active embedder device, set once at boot. Either "CPU" or "GPU (`DirectML`)".
-    pub embedder_device: String,
-    /// Active Whisper device, set for each transcription session. One of
-    /// "CPU", "GPU (Vulkan)" or "n/a (cloud)".
-    pub whisper_device: String,
 }
 
 impl AppState {
     pub fn new() -> Self {
         Self {
             bible_db: None,
+            library_fault: None,
             active_translation_id: 1, // Default to first translation (KJV)
             translation_revision: 0,
             number_hymnal: "sda".to_string(),
@@ -119,10 +146,7 @@ impl AppState {
             stt_session: 0,
             stt_stopped_through: 0,
             mic_gain: hark_audio::Gain::default(),
-            deepgram_api_key: None,
             ai_acceleration: "auto".to_string(),
-            embedder_device: "CPU".to_string(),
-            whisper_device: "CPU".to_string(),
         }
     }
 }
@@ -148,13 +172,49 @@ impl AppState {
 }
 
 #[cfg(test)]
+pub(crate) mod testing {
+    use super::AppState;
+    use hark_bible::BibleDb;
+    use std::sync::{mpsc, Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    /// Start `work` on its own thread while every library connection is out, and come back
+    /// once it waits for one with `AppState` free. Panics if it holds `AppState` meanwhile,
+    /// which would stall the whole app for as long as the library is busy.
+    pub(crate) fn stuck_on_the_library<T: Send + 'static>(
+        state: &Arc<Mutex<AppState>>,
+        db: &Arc<BibleDb>,
+        work: impl FnOnce(&Mutex<AppState>) -> T + Send + 'static,
+    ) -> mpsc::Receiver<T> {
+        let handles = Arc::strong_count(db);
+        let (tx, rx) = mpsc::channel();
+        let state_for_work = Arc::clone(state);
+        std::thread::spawn(move || {
+            let _ = tx.send(work(&state_for_work));
+        });
+        // Taking a handle on the library is the last thing it does with `AppState`.
+        until("the work never reached the library", || Arc::strong_count(db) > handles);
+        until("the work holds AppState while it waits for the library", || state.try_lock().is_ok());
+        rx
+    }
+
+    fn until(otherwise: &str, met: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !met() {
+            assert!(Instant::now() < deadline, "{otherwise}");
+            std::thread::yield_now();
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::{lock_or_recover, AppState};
     use std::sync::Mutex;
 
     #[test]
     fn a_query_waiting_for_a_connection_leaves_the_async_worker_free() {
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
         let (db, _file) = hark_bible::testing::bible_with(&[(1, "KJV")]);
         let db = std::sync::Arc::new(db);
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -162,14 +222,17 @@ mod tests {
             .build()
             .unwrap();
         std::thread::scope(|s| {
-            // Every connection is out, as during an import and two searches.
+            // Every connection is out, as during an import and two searches, until the
+            // async worker says it ran.
             let (held_tx, held_rx) = std::sync::mpsc::channel();
+            let (ran_tx, ran_rx) = std::sync::mpsc::channel();
             let holder = &db;
-            s.spawn(move || {
+            let let_go = s.spawn(move || {
                 let held = holder.hold_connection();
                 held_tx.send(()).unwrap();
-                std::thread::sleep(Duration::from_millis(600));
+                let ran = ran_rx.recv_timeout(Duration::from_secs(20));
                 drop(held);
+                ran
             });
             held_rx.recv().unwrap();
             let query_db = std::sync::Arc::clone(&db);
@@ -178,13 +241,34 @@ mod tests {
                     query_db.load_translation_verses_for_search(1)
                 }));
                 // The only async worker runs other work while the search waits.
-                let started = Instant::now();
                 tokio::time::sleep(Duration::from_millis(20)).await;
-                assert!(started.elapsed() < Duration::from_millis(300));
                 assert!(!search.is_finished(), "The search can't run until a connection frees");
+                ran_tx.send(()).unwrap();
                 assert_eq!(search.await.unwrap().unwrap().len(), 1);
             });
+            let_go.join().unwrap().expect("the search held up the async worker");
         });
+    }
+
+    #[test]
+    fn a_lookup_without_a_library_says_what_to_do() {
+        let state = Mutex::new(AppState::new());
+
+        let refused = super::bible_db(&state).err().unwrap();
+
+        assert!(refused.contains("Restart Hark"), "{refused}");
+        assert_eq!(super::lasting_db(&state).err().unwrap(), refused);
+    }
+
+    #[test]
+    fn nothing_is_added_to_a_library_that_forgets_it() {
+        // Opened by itself, so additions would live in memory only.
+        let (db, _file) = hark_bible::testing::bible_with(&[(1, "KJV")]);
+        let state = Mutex::new(AppState::new());
+        lock_or_recover(&state).bible_db = Some(std::sync::Arc::new(db));
+
+        assert!(super::bible_db(&state).is_ok());
+        assert!(super::lasting_db(&state).err().unwrap().contains("gone after a restart"));
     }
 
     #[test]
@@ -196,8 +280,6 @@ mod tests {
     fn app_state_ai_acceleration_defaults_to_auto() {
         let s = AppState::new();
         assert_eq!(s.ai_acceleration, "auto");
-        assert_eq!(s.embedder_device, "CPU");
-        assert_eq!(s.whisper_device, "CPU");
     }
 
     #[test]

@@ -13,6 +13,7 @@ import {
   type Tracked,
 } from "@/lib/summary-points"
 import { sameValue } from "@/lib/same-value"
+import { mainWords } from "@/lib/stage-text"
 import { summaryToPresentation } from "@/lib/summary-presentation"
 import { pickSummaryTheme } from "@/lib/summary-theme"
 import { useBroadcastStore } from "@/stores/broadcast-store"
@@ -68,11 +69,8 @@ const lost = new Map<string, { reason: "merged" | "dropped"; into: string | null
  * The words of a point's slide. Only the point box counts when the theme has
  * one, so a new title or number alone doesn't call the wording older.
  */
-const textOf = (slide: Slide | null | undefined): string => {
-  const all = (slide?.elements ?? []).filter((e) => e.type === "text")
-  const points = all.filter((e) => e.role === "summaryPoint")
-  return (points.length > 0 ? points : all).map((e) => e.text).join("\n")
-}
+const textOf = (slide: Slide | null | undefined): string =>
+  mainWords(slide?.elements ?? []).join("\n")
 
 /** Words with the cut-off ellipsis and line breaks of a split slide taken out, to compare with the point. */
 const wordsOf = (text: string): string => text.replace(/…/g, " ").replace(/\s+/g, " ").trim()
@@ -249,7 +247,7 @@ export function syncSummaryDeck(
   if (fresh?.kind === "presentation" && !sameSlides(fresh.slides, slides)) {
     useScheduleStore
       .getState()
-      .updatePresentationItem(presentationId, slides, deck.title, false, deck.size)
+      .updatePresentationItem(presentationId, slides, deck.title, deck.size)
   }
 
   if (held) followPreview(presentationId, row.id, held, oldKeys, slides)
@@ -460,12 +458,6 @@ function restyle(presentationId: string): void {
 const restyleAll = () => {
   for (const id of Object.keys(useSummaryDeck.getState().decks)) restyle(id)
   markInUse()
-}
-
-/** The look a summary deck has now: its own pick, else Settings, else Notes. */
-export function deckThemeId(presentationId: string | null | undefined): string | null {
-  const info = presentationId ? useSummaryDeck.getState().decks[presentationId] : undefined
-  return deckTheme(info?.themeId ?? null)?.id ?? null
 }
 
 /** Pick a look for one deck. Nothing reaches the room: the next point shown uses it. */

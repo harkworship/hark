@@ -33,9 +33,9 @@ import { useSettingsStore } from "@/stores/settings-store"
 import type { MenuEntry, MenuSpec } from "../shell"
 import { KEY } from "../keys"
 import type { AlignMode } from "../geometry"
-import { act, selectedElements } from "./actions"
+import { act, refocusIfLost, selectedElements } from "./actions"
 import { studioUi } from "./studio-ui"
-import { slideTitle } from "./ops"
+import { slideTitle } from "@/lib/slide-title"
 import type { TransitionType } from "@/types/transition"
 import { TYPE_OPTIONS } from "@/lib/transition"
 
@@ -126,7 +126,7 @@ export function emptyMenu(): MenuSpec {
     },
     {
       label: "Select all",
-      hint: "Ctrl A",
+      hint: KEY.selectAll,
       icon: SquareDashedMousePointerIcon,
       onSelect: act.selectAll,
     },
@@ -177,11 +177,15 @@ export function slideTargets(slideId: string): string[] {
 export function slideMenuTitle(slideId: string): string {
   const slides = usePresentationStore.getState().draft?.slides ?? []
   const i = slides.findIndex((x) => x.id === slideId)
-  return i === -1 ? "Slide" : `Slide ${i + 1} · ${slideTitle(slides[i].elements)}`
+  return i === -1 ? "Slide" : `Slide ${i + 1} · ${slideTitle(slides[i]!.elements)}`
 }
 
-/** One menu for a slide, shared by the grid and the page strip. */
-export function slideMenu(slideId: string): MenuSpec {
+/**
+ * One menu for a slide, shared by the grid and the page strip. With `hints`
+ * it names the grid's keys. Under the canvas those keys can mean the picked
+ * item, not the slide.
+ */
+export function slideMenu(slideId: string, hints = false): MenuSpec {
   const s = usePresentationStore.getState()
   const draft = s.draft
   const slide = draft?.slides.find((x) => x.id === slideId)
@@ -196,7 +200,7 @@ export function slideMenu(slideId: string): MenuSpec {
     { label: "Add slide after", icon: PlusIcon, onSelect: () => s.insertSlide(slideId) },
     {
       label: many ? `Duplicate ${targets.length} slides` : "Duplicate",
-      hint: KEY.duplicate,
+      hint: hints ? KEY.duplicate : undefined,
       icon: CopyPlusIcon,
       onSelect: () => s.duplicateSlides(targets),
     },
@@ -232,9 +236,12 @@ export function slideMenu(slideId: string): MenuSpec {
     "separator",
     {
       label: many ? `Delete ${targets.length} slides` : "Delete",
-      hint: KEY.delete,
+      hint: hints ? KEY.delete : undefined,
       icon: Trash2Icon,
-      onSelect: () => s.deleteSlides(targets),
+      onSelect: () => {
+        s.deleteSlides(targets)
+        refocusIfLost()
+      },
       disabled: targets.length >= draft.slides.length,
     },
   ]

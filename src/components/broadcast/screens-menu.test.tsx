@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(() => Promise.resolve(null)),
@@ -17,12 +17,14 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 vi.mock("@tauri-apps/api/window", () => ({
   availableMonitors: vi.fn(() => Promise.resolve([])),
   primaryMonitor: vi.fn(() => Promise.resolve(null)),
+  currentMonitor: vi.fn(() => Promise.resolve(null)),
 }))
 
 import { invoke } from "@tauri-apps/api/core"
 import { island } from "@/engine/island"
 import { mainSwitch } from "@/engine/main-switch"
 import { useStageStore } from "@/lib/stage-sync"
+import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
 import { useOutputStore } from "@/stores/output-store"
 import { useUiStore } from "@/stores/ui-store"
@@ -50,6 +52,7 @@ beforeAll(() => {
 beforeEach(() => {
   island.reset()
   useOutputStore.setState({ outputOpen: false, stageOpen: false })
+  useBroadcastStore.setState(useBroadcastStore.getInitialState(), true)
   useStageStore.setState({ message: "" })
   useUiStore.setState({ screens: null, screensMenu: true })
   useNdiFeeds.setState((s) => ({
@@ -83,6 +86,8 @@ const button = (label: string) =>
   [...document.querySelectorAll<HTMLButtonElement>("button")].find(
     (b) => b.textContent?.trim() === label,
   )!
+/** Radix hands focus back from a timer once the menu has gone. */
+const afterClose = () => act(() => new Promise<void>((r) => setTimeout(r, 0)))
 const typeInto = async (input: HTMLInputElement, value: string) =>
   act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value)
@@ -92,6 +97,24 @@ const press = async (el: Element, key: string) =>
   act(async () => void el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })))
 
 describe("the Screens menu", () => {
+  it("names a Windows display as the operator knows it, not by its slot", async () => {
+    const display = {
+      name: "\\\\.\\DISPLAY2",
+      position: { x: 0, y: 0 },
+      size: { width: 1920, height: 1080 },
+    }
+    useOutputStore.setState((s) => ({
+      outputOpen: true,
+      shownOn: { ...s.shownOn, live: display },
+    }))
+    onTestFinished(() =>
+      useOutputStore.setState((s) => ({ shownOn: { ...s.shownOn, live: null } })),
+    )
+    await openMenu()
+    const [main] = [...menu().querySelectorAll("li")].map((li) => li.textContent)
+    expect(main).toContain("On · Display 2")
+  })
+
   it("lists each screen with its status and counts what is on", async () => {
     useOutputStore.setState({ outputOpen: true })
     await openMenu()
@@ -108,6 +131,18 @@ describe("the Screens menu", () => {
     for (const id of ["main", "stage", "ndi"]) {
       expect(document.querySelector(`[role="switch"][aria-labelledby="menu-${id}"]`)).toBeTruthy()
     }
+  })
+
+  it("says the main screen is blanked, not on air, while Blank holds a verse", async () => {
+    useOutputStore.setState({ outputOpen: true })
+    useBroadcastStore.getState().setProgram({ reference: "John 11:35", segments: [] })
+    await openMenu()
+    const main = () => menu().querySelector("li")!.textContent
+    expect(main()).toContain("On air")
+
+    await act(async () => useBroadcastStore.getState().toggleBlack())
+    expect(main()).toContain("Blanked")
+    expect(main()).not.toContain("On air")
   })
 
   it("explains a lost screen and opens Set up on it", async () => {
@@ -269,6 +304,19 @@ describe("the Screens menu", () => {
     await act(async () => button("Set up screens").click())
     expect(useUiStore.getState().screens).toBe("ndi")
     useNdiFeeds.setState((s) => ({ audience: { ...s.audience, unknown: false } }))
+  })
+
+  it("gives focus back to Screens when Esc closes it", async () => {
+    await openMenu()
+    expect(menu().contains(document.activeElement)).toBe(true)
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      )
+    })
+    await afterClose()
+    expect(menu()).toBeNull()
+    expect(document.activeElement).toBe(button("Screens"))
   })
 
   it("turns the NDI stream on from its switch", async () => {

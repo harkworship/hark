@@ -1,0 +1,6 @@
+# The oldest Rust that Hark builds with, the same as `rust-version` in
+# Cargo.toml. Clippy won't ask for anything newer.
+msrv = "1.89"
+
+# Product names that look like code. ".." keeps Clippy's own list.
+doc-valid-idents = ["PowerPoint", "AppImage", "PowerShell", ".."]

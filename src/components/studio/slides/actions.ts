@@ -3,12 +3,14 @@
  * the keyboard, the toolbars and the right-click menu all call these, so a
  * command behaves the same wherever it starts. Each one is a single undo step.
  */
+import { notify } from "@/engine/notify"
 import { effectiveParagraphs, mergeRuns, RUN_STYLE_KEYS } from "@/lib/rich-text"
-import { usePresentationStore } from "@/stores/presentation-store"
+import { editableElements, usePresentationStore } from "@/stores/presentation-store"
 import type { Presentation, SlideElement, TextElement } from "@/types/presentation"
 import { SLIDE_H, SLIDE_W } from "@/types/presentation"
 import type { CanvasCommand } from "../keys"
 import { applyCrop, startCropBoxes } from "../crop"
+import { refocusWhenLost } from "../focus"
 import type { AlignMode } from "../geometry"
 import {
   alignEls,
@@ -31,13 +33,8 @@ import { studioUi } from "./studio-ui"
 
 const ps = () => usePresentationStore.getState()
 
-/** The elements being edited: the master's in master mode, else the active slide's. */
-export function currentElements(): SlideElement[] {
-  const s = ps()
-  if (!s.draft) return []
-  if (s.masterMode) return s.draft.master.elements
-  return s.draft.slides.find((x) => x.id === s.activeSlideId)?.elements ?? []
-}
+/** The elements being edited, either the master's or the active slide's. */
+export const currentElements = (): SlideElement[] => editableElements(ps())
 
 export function selectedElements(): SlideElement[] {
   const ids = new Set(ps().selectedIds)
@@ -47,6 +44,22 @@ export function selectedElements(): SlideElement[] {
 /** Select these elements, widened to whole groups. */
 export function select(ids: string[]) {
   ps().setSelection(withGroups(currentElements(), ids))
+}
+
+/** Put one slide on the canvas, from wherever it was picked. */
+export function openSlide(id: string) {
+  studioUi.set({ view: "canvas", slideSel: [id], templatePreview: null })
+  ps().setActiveSlide(id)
+}
+
+/** Delete these slides. The last ones stay, with a notice that says why. */
+export function deleteSlides(ids: string[]): boolean {
+  if (ids.length >= (ps().draft?.slides.length ?? 0)) {
+    notify.info("A deck keeps at least one slide", { id: "keep-a-slide" })
+    return false
+  }
+  ps().deleteSlides(ids)
+  return true
 }
 
 /** The run styles the toolbar sets on the open box. */
@@ -74,25 +87,23 @@ export function focusCanvas() {
 }
 
 /**
- * Focus is on nothing in particular: the page, a control that has gone, or
- * the studio itself, where the dialog's focus trap puts a lost focus.
+ * Give the keys to the work: the text box if one is still open, else the
+ * canvas, or the grid's current slide while the grid is up.
  */
-export function focusLost(): boolean {
-  const a = document.activeElement
-  return !a || a === document.body || !a.isConnected || a.matches("[data-studio-root]")
+export function focusWork() {
+  const { editingTextId, view } = studioUi.get()
+  if (editingTextId && liveText.current) liveText.current.focus()
+  else if (view === "grid")
+    document.querySelector<HTMLElement>('[data-grid-button][tabindex="0"]')?.focus()
+  else focusCanvas()
 }
 
 /**
  * After something that removes the focused control (a delete from a toolbar or
- * menu, or a side panel closing), put focus back once the old control has
- * gone: on the text box if one is still open, else on the canvas.
+ * menu, or a side panel closing), put focus back once the old control has gone.
  */
 export function refocusIfLost() {
-  requestAnimationFrame(() => {
-    if (!focusLost()) return
-    if (studioUi.get().editingTextId && liveText.current) liveText.current.focus()
-    else focusCanvas()
-  })
+  refocusWhenLost(focusWork)
 }
 
 /**
@@ -262,8 +273,11 @@ export const act = {
     if (sel.length === 0) return
     studioUi.set({ clipboard: structuredClone(sel), pasteCount: 0 })
   },
+  /** Locked items stay, so only the rest are copied. */
   cut() {
-    act.copy()
+    const sel = selectedElements().filter((e) => !e.locked)
+    if (sel.length === 0) return
+    studioUi.set({ clipboard: structuredClone(sel), pasteCount: 0 })
     act.remove()
   },
   paste() {
@@ -358,7 +372,7 @@ export const act = {
     const cur = els.findIndex((e) => e.id === ids()[0])
     const next =
       cur === -1 ? (back ? els.length - 1 : 0) : (cur + (back ? -1 : 1) + els.length) % els.length
-    ps().setSelection([els[next].id])
+    ps().setSelection([els[next]!.id])
   },
   /** Open the crop for the selected photo. */
   startCrop(natural?: { w: number; h: number }) {
@@ -470,8 +484,8 @@ export function runCanvasCommand(cmd: CanvasCommand, repeat = false): boolean {
     case "edit": {
       const sel = selectedElements()
       if (sel.length !== 1) return false
-      if (sel[0].type === "text") editText(sel[0].id)
-      else if (sel[0].type === "image") act.startCrop()
+      if (sel[0]!.type === "text") editText(sel[0]!.id)
+      else if (sel[0]!.type === "image") act.startCrop()
       else return false
       return true
     }

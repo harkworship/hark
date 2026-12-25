@@ -75,6 +75,13 @@ export function ScreensMenu({
         collisionPadding={8}
         aria-label="Screens"
         className="max-h-(--radix-popover-content-available-height) w-[400px] max-w-[96vw] gap-4 overflow-y-auto p-4"
+        onOpenAutoFocus={(e) => {
+          // On screen's More opens this with the ask up, and that menu takes
+          // focus back as it closes, before the ask's own button can keep it.
+          if (!mainSwitch.isAsking()) return
+          e.preventDefault()
+          main.keepRef.current?.focus()
+        }}
         onEscapeKeyDown={(e) => {
           // Esc closes the ask first, and the menu on the next press.
           if (mainSwitch.isAsking()) {

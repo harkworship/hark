@@ -1,9 +1,11 @@
 import { create } from "zustand"
 import type { Store } from "@tauri-apps/plugin-store"
 import { openStore, saveOrReport } from "@/lib/saved-store"
+import { flag, number, oneOf, text } from "@/lib/saved-value"
 import { invoke } from "@tauri-apps/api/core"
 import { DEFAULT_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
+import { normalizeLegacyTransition } from "@/lib/transition"
 import {
   clashedOverrides,
   KEY_LAYOUT,
@@ -215,33 +217,49 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setSummaryThemeId: (summaryThemeId) => set({ summaryThemeId }),
 }))
 
-const PERSISTED_KEYS = [
-  "deepgramApiKey",
-  "audioDeviceId",
-  "gain",
-  "addHeardToSchedule",
-  "autoTake",
-  "confidenceThreshold",
-  "sttProvider",
-  "saveTranscripts",
-  "preacherCanShowHeard",
-  "preacherCanBlank",
-  "defaultTransition",
-  "numberHymnal",
-  "hymnalsOff",
-  "aiAcceleration",
-  "sermonTargetMinutes",
-  "setupDone",
-  "tourOffered",
-  "hotkeys",
-  "keyLayout",
-  "keepWordsLarge",
-  "wordSize",
-  "summariesEnabled",
-  "autoSaveSummaries",
-  "summaryFolder",
-  "summaryThemeId",
-] as const satisfies readonly (keyof SettingsState)[]
+/** Mic boost runs from nothing to twice as loud, and 1 leaves the mic as it is. */
+function savedGain(v: unknown): number | undefined {
+  const gain = number(v)
+  return gain === undefined ? undefined : Math.min(2, Math.max(0, gain))
+}
+
+/**
+ * The settings on disk, each with how its saved value is read. One that isn't
+ * a value the setting can have reads as undefined, and its default stands.
+ */
+const SAVED = {
+  deepgramApiKey: text,
+  audioDeviceId: text,
+  gain: savedGain,
+  addHeardToSchedule: flag,
+  autoTake: flag,
+  // A threshold saved by an older version can sit below the floor.
+  confidenceThreshold: clampThreshold,
+  sttProvider: oneOf<SttProvider>("deepgram", "whisper"),
+  saveTranscripts: flag,
+  preacherCanShowHeard: flag,
+  preacherCanBlank: flag,
+  defaultTransition: normalizeLegacyTransition,
+  numberHymnal: (v) => text(v) || undefined,
+  hymnalsOff: (v) =>
+    Array.isArray(v) ? v.filter((slug): slug is string => typeof slug === "string") : undefined,
+  aiAcceleration: oneOf<"auto" | "cpu">("auto", "cpu"),
+  sermonTargetMinutes: clampSermonMinutes,
+  setupDone: flag,
+  tourOffered: flag,
+  // A saved key that is not a binding, or clashes, falls back to its default.
+  hotkeys: sanitizeOverrides,
+  keyLayout: number,
+  keepWordsLarge: flag,
+  wordSize: clampWordSize,
+  summariesEnabled: flag,
+  autoSaveSummaries: flag,
+  summaryFolder: text,
+  summaryThemeId: text,
+} satisfies { [K in keyof SettingsState]?: (saved: unknown) => SettingsState[K] | undefined }
+
+type PersistedKey = keyof typeof SAVED
+const PERSISTED_KEYS = Object.keys(SAVED) as PersistedKey[]
 
 /**
  * Settings an older Hark saved that no longer exist: the key and the model for
@@ -287,38 +305,18 @@ export function hydrateSettings(): Promise<void> {
   if (hydrationPromise) return hydrationPromise
   hydrationPromise = (async () => {
     const store = await getStore()
+    const saved: Partial<Record<PersistedKey, unknown>> = {}
     const patch: Partial<SettingsState> = {}
     for (const key of PERSISTED_KEYS) {
       const value = await store.get(key)
-      if (value !== undefined && value !== null) {
-        ;(patch as Record<string, unknown>)[key] = value
-      }
+      if (value === undefined || value === null) continue
+      saved[key] = value
+      const read = SAVED[key](value)
+      if (read !== undefined) Object.assign(patch, { [key]: read })
     }
     for (const key of RETIRED_KEYS) {
       if ((await store.get(key)) != null) retiredOnDisk = true
     }
-    // A threshold saved by an older version can sit below the floor.
-    if (patch.confidenceThreshold !== undefined) {
-      patch.confidenceThreshold = clampThreshold(patch.confidenceThreshold)
-    }
-    if (patch.sermonTargetMinutes !== undefined) {
-      patch.sermonTargetMinutes = clampSermonMinutes(patch.sermonTargetMinutes)
-    }
-    if (typeof patch.keepWordsLarge !== "boolean") delete patch.keepWordsLarge
-    if (typeof patch.summariesEnabled !== "boolean") delete patch.summariesEnabled
-    if (typeof patch.autoSaveSummaries !== "boolean") delete patch.autoSaveSummaries
-    if (typeof patch.summaryFolder !== "string") delete patch.summaryFolder
-    if (typeof patch.summaryThemeId !== "string") delete patch.summaryThemeId
-    if (patch.hymnalsOff !== undefined) {
-      const saved: unknown = patch.hymnalsOff
-      patch.hymnalsOff = Array.isArray(saved)
-        ? saved.filter((slug): slug is string => typeof slug === "string")
-        : []
-    }
-    if (patch.wordSize !== undefined) patch.wordSize = clampWordSize(patch.wordSize)
-    // A saved key that is not a binding, or clashes, falls back to its default.
-    const savedKeys = patch.hotkeys
-    if (savedKeys !== undefined) patch.hotkeys = sanitizeOverrides(savedKeys)
     // First launch setup is for a fresh install: no mic chosen and no
     // Deepgram key. A copy of Hark from before setup existed never stored
     // setupDone, so one with either skips it. So does one with a saved speech
@@ -328,14 +326,14 @@ export function hydrateSettings(): Promise<void> {
     // finished, so it shows again.
     if (
       patch.setupDone === undefined &&
-      (patch.audioDeviceId || patch.deepgramApiKey || patch.sttProvider)
+      (saved.audioDeviceId || saved.deepgramApiKey || saved.sttProvider)
     ) {
       patch.setupDone = true
     }
     // Someone past setup on an older layout learned other keys. A fresh
     // install has nothing to unlearn.
     const moved = patch.setupDone === true && (patch.keyLayout ?? 1) < KEY_LAYOUT
-    const clashed = clashedOverrides(savedKeys, patch.hotkeys ?? {})
+    const clashed = clashedOverrides(saved.hotkeys, patch.hotkeys ?? {})
     keyNotice = moved || clashed.length > 0 ? { moved, clashed } : null
     if (moved) patch.keyLayout = KEY_LAYOUT
     if (Object.keys(patch).length > 0) {

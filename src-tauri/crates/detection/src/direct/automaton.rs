@@ -130,26 +130,68 @@ mod tests {
     #[test]
     fn test_find_john() {
         let matcher = BookMatcher::new();
-        let matches = matcher.find_books("Jesus said in John 3:16");
-        assert_eq!(matches.len(), 1);
-        assert_eq!(matches[0].book_name, "John");
-        assert_eq!(matches[0].book_number, 43);
+        let found = matcher.find_books("Jesus said in John 3:16");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].book_name, "John");
+        assert_eq!(found[0].book_number, 43);
     }
 
     #[test]
     fn test_find_psalm() {
         let matcher = BookMatcher::new();
-        let matches = matcher.find_books("David in Psalm thirty two");
-        assert_eq!(matches.len(), 1);
-        assert_eq!(matches[0].book_name, "Psalms");
+        let found = matcher.find_books("David in Psalm thirty two");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].book_name, "Psalms");
     }
 
     #[test]
     fn test_find_numbered_book() {
         let matcher = BookMatcher::new();
-        let matches = matcher.find_books("Paul wrote in 1 Corinthians 13");
-        assert_eq!(matches.len(), 1);
-        assert_eq!(matches[0].book_name, "1 Corinthians");
+        let found = matcher.find_books("Paul wrote in 1 Corinthians 13");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].book_name, "1 Corinthians");
+    }
+
+    #[test]
+    fn every_name_a_book_goes_by_finds_that_book_and_no_other() {
+        let matcher = BookMatcher::new();
+        assert_eq!(BOOKS.len(), 66);
+        for (book, number) in BOOKS.iter().zip(1..) {
+            assert_eq!(book.number, number, "{} is out of order", book.name);
+            for name in [book.name, book.abbreviation].iter().chain(book.aliases) {
+                let found = matcher.find_books(&format!("turn to {name} 1"));
+                let found: Vec<_> = found.iter().map(|found| found.book_name).collect();
+                assert_eq!(found, [book.name], "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_numbered_book_is_the_one_its_number_says() {
+        let matcher = BookMatcher::new();
+        let ways = [
+            ["1 ", "1-", "First ", "First-", "1st ", "1st-", "One ", "I "],
+            ["2 ", "2-", "Second ", "Second-", "2nd ", "2nd-", "Two ", "II "],
+            ["3 ", "3-", "Third ", "Third-", "3rd ", "3rd-", "Three ", "III "],
+        ];
+        for (name, first, count) in [
+            ("Samuel", 9, 2),
+            ("Kings", 11, 2),
+            ("Chronicles", 13, 2),
+            ("Corinthians", 46, 2),
+            ("Thessalonians", 52, 2),
+            ("Timothy", 54, 2),
+            ("Peter", 60, 2),
+            ("John", 62, 3),
+        ] {
+            for (number, said) in (first..).zip(&ways[..count]) {
+                for text in said.map(|way| format!("{way}{name}")) {
+                    let found = matcher.find_books(&text);
+                    assert_eq!(found.len(), 1, "{text}");
+                    assert_eq!(found[0].book_number, number, "{text}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -158,8 +200,8 @@ mod tests {
         // so callers can slice it.
         let matcher = BookMatcher::new();
         let text = "ẞẞẞ John 3:16";
-        let matches = matcher.find_books(text);
-        assert_eq!(matches.len(), 1);
-        assert_eq!(&text[matches[0].start..matches[0].end], "John");
+        let found = matcher.find_books(text);
+        assert_eq!(found.len(), 1);
+        assert_eq!(&text[found[0].start..found[0].end], "John");
     }
 }

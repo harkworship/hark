@@ -36,6 +36,10 @@ struct Shared {
     allowed: Allowed,
 }
 
+/// How much of a clip is read at a time. The usual 4 KB costs a trip to the
+/// disk threads for every piece.
+const READ_BYTES: usize = 64 * 1024;
+
 /// `WebKitGTK` reads this to cap its download buffer by time. 0 caps it by size
 /// only.
 const BUFFER_TIME_VAR: &str = "WPE_SHELL_MEDIA_DISK_CACHE_SIZE_NSEC";
@@ -204,7 +208,7 @@ async fn respond(shared: &Shared, req: Request) -> Response<Body> {
                 return status(StatusCode::INTERNAL_SERVER_ERROR);
             }
         }
-        Body::from_stream(ReaderStream::new(file.take(end - start)))
+        Body::from_stream(ReaderStream::with_capacity(file.take(end - start), READ_BYTES))
     };
     res.body(body)
         .unwrap_or_else(|_| status(StatusCode::INTERNAL_SERVER_ERROR))
@@ -310,6 +314,30 @@ mod tests {
         tune_download_buffer();
         assert_eq!(std::env::var(BUFFER_TIME_VAR).as_deref(), Ok("5000000000"));
         std::env::remove_var(BUFFER_TIME_VAR);
+    }
+
+    #[test]
+    fn a_player_is_told_what_each_kind_of_file_is() {
+        for (extensions, mime) in [
+            ("mp4 m4v MP4", "video/mp4"),
+            ("mov", "video/quicktime"),
+            ("webm", "video/webm"),
+            ("mkv", "video/x-matroska"),
+            ("avi", "video/x-msvideo"),
+            ("ogv", "video/ogg"),
+            ("mp3", "audio/mpeg"),
+            ("m4a", "audio/mp4"),
+            ("aac", "audio/aac"),
+            ("wav", "audio/wav"),
+            ("ogg oga", "audio/ogg"),
+            ("flac", "audio/flac"),
+            ("txt", "application/octet-stream"),
+        ] {
+            for extension in extensions.split(' ') {
+                assert_eq!(mime_of(&Path::new("clip").with_extension(extension)), mime, "{extension}");
+            }
+        }
+        assert_eq!(mime_of(Path::new("clip")), "application/octet-stream");
     }
 
     #[test]

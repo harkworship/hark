@@ -2,7 +2,8 @@ import { create } from "zustand"
 import { notify } from "@/engine/notify"
 import { openStore, saveOrReport } from "@/lib/saved-store"
 import { invoke } from "@tauri-apps/api/core"
-import type { Translation, Verse, CrossReference } from "@/types"
+import type { Store } from "@tauri-apps/plugin-store"
+import type { Translation, Verse } from "@/types"
 
 /**
  * The backend's active translation and its revision. Every change there, from
@@ -21,10 +22,8 @@ export interface BibleState {
   translationRevision: number
   selectedVerse: Verse | null
   currentChapter: Verse[]
-  crossReferences: CrossReference[]
 
   setTranslations: (translations: Translation[]) => void
-  setActiveTranslation: (id: number) => void
   /**
    * Apply a translation from the backend, unless one with a newer revision
    * was already applied. Replies and events arrive out of order, so a late
@@ -33,7 +32,6 @@ export interface BibleState {
   followTranslation: (active: ActiveTranslation) => void
   selectVerse: (verse: Verse | null) => void
   setCurrentChapter: (verses: Verse[]) => void
-  setCrossReferences: (refs: CrossReference[]) => void
 }
 
 export const useBibleStore = create<BibleState>((set) => ({
@@ -42,10 +40,8 @@ export const useBibleStore = create<BibleState>((set) => ({
   translationRevision: 0,
   selectedVerse: null,
   currentChapter: [],
-  crossReferences: [],
 
   setTranslations: (translations) => set({ translations }),
-  setActiveTranslation: (activeTranslationId) => set({ activeTranslationId }),
   followTranslation: (active) =>
     set((s) =>
       active.revision > s.translationRevision
@@ -54,7 +50,6 @@ export const useBibleStore = create<BibleState>((set) => ({
     ),
   selectVerse: (selectedVerse) => set({ selectedVerse }),
   setCurrentChapter: (currentChapter) => set({ currentChapter }),
-  setCrossReferences: (crossReferences) => set({ crossReferences }),
 }))
 
 /**
@@ -85,28 +80,44 @@ export async function hydrateBibleStore(): Promise<void> {
   useBibleStore.getState().followTranslation(active)
 }
 
+let file: Store | null = null
+let saveTimer: ReturnType<typeof setTimeout> | null = null
+let pendingSave: Promise<void> = Promise.resolve()
+
+/**
+ * Write the picked Bible now if a write is waiting, and wait for it. A failed
+ * write reports itself. Used before the window closes.
+ */
+export function flushBible(): Promise<void> {
+  if (saveTimer) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+    pendingSave = pendingSave.then(() =>
+      saveOrReport("bible.json", "Bible translation", async () => {
+        await file?.set("activeTranslationId", useBibleStore.getState().activeTranslationId)
+        await file?.save()
+      }),
+    )
+  }
+  return pendingSave
+}
+
 /** Subscribe to activeTranslationId changes and persist to disk with debounce. */
 export async function initBiblePersistence(): Promise<void> {
   try {
-    const store = await openStore("bible.json")
-    let timer: ReturnType<typeof setTimeout> | null = null
+    file = await openStore("bible.json")
     let prev = useBibleStore.getState().activeTranslationId
 
     useBibleStore.subscribe((state) => {
       const id = state.activeTranslationId
       if (id === prev) return
       prev = id
-      if (timer) clearTimeout(timer)
-      timer = setTimeout(() => {
-        void saveOrReport("bible.json", "Bible translation", async () => {
-          await store.set("activeTranslationId", id)
-          await store.save()
-        })
-      }, 500)
+      if (saveTimer) clearTimeout(saveTimer)
+      saveTimer = setTimeout(() => void flushBible(), 500)
     })
   } catch (e) {
     console.error("[bible] Failed to init persistence subscription", e)
-    notify.error("Hark could not start saving the Bible translation", {
+    notify.error("Hark couldn't start saving the Bible translation", {
       detail: "The translation you pick will not be remembered after you quit.",
     })
   }

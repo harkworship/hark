@@ -66,11 +66,23 @@ export const hotkeys = {
     if (!other) return setHotkeys(withBinding(now, id, b))
     setHotkeys(withBinding(withBinding(now, id, b), other, bindings[id]))
   },
-  reset(id: ActionId) {
+  /**
+   * Give `id` its own key back. An action that has taken that key gets its own
+   * back too, and so on, so no key ever does two things. Returns those others.
+   */
+  reset(id: ActionId): ActionId[] {
     const { hotkeys: now, setHotkeys } = useSettingsStore.getState()
     const next = { ...now }
-    delete next[id]
+    const others: ActionId[] = []
+    // Default keys never clash, so each turn puts back one more changed key.
+    for (let at: ActionId | null = id; at; ) {
+      delete next[at]
+      const bindings = resolveBindings(next)
+      at = conflictOf(at, bindings[at], bindings)
+      if (at) others.push(at)
+    }
     setHotkeys(next)
+    return others
   },
   resetAll() {
     useSettingsStore.getState().setHotkeys({})

@@ -13,7 +13,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "
 import { dirname, join } from "node:path"
 import { createHash } from "node:crypto"
 
-const ROOT = join(import.meta.dir, "..")
+export const ROOT = join(import.meta.dirname, "..")
 const OUT = join(ROOT, "licenses", "dependencies.txt")
 const LICENSE_FILE = /^(licen[sc]e|copying|notice)/i
 
@@ -84,13 +84,14 @@ function rustPackages(): Pkg[] {
 }
 
 /** package.json dependencies and everything they pull in. Dev tools stay out. */
-function npmPackages(): Pkg[] {
+export function npmPackages(): Pkg[] {
   const found = new Map<string, Pkg>()
   const visit = (name: string, from: string) => {
     let dir = from
     // Node's lookup: nearest node_modules/<name> walking up from the requirer.
     while (!existsSync(join(dir, "node_modules", name, "package.json"))) {
-      if (dir === ROOT || dir === dirname(dir)) return
+      if (dir === ROOT || dir === dirname(dir))
+        throw new Error(`${name} isn't installed. Run bun install.`)
       dir = dirname(dir)
     }
     const pkgDir = join(dir, "node_modules", name)
@@ -134,4 +135,4 @@ function main() {
   console.log(`Wrote ${OUT}: ${all.length} packages, ${groups.size} licence texts`)
 }
 
-main()
+if (import.meta.main) main()

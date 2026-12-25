@@ -53,7 +53,10 @@ describe("Preview piece", () => {
     root = createRoot(document.body.appendChild(document.createElement("div")))
   })
 
-  afterEach(() => act(() => root.unmount()))
+  afterEach(() => {
+    act(() => root.unmount())
+    vi.restoreAllMocks()
+  })
 
   const header = () => document.querySelector<HTMLElement>('[data-slot="panel-header"]')!
   const controls = () => document.querySelector<HTMLElement>('[data-slot="preview-controls"]')!
@@ -138,6 +141,35 @@ describe("Preview piece", () => {
     const frame = monitor.firstElementChild!
     expect(frame.className).toContain("w-[min(100cqw,100cqh*16/9)]")
     expect(frame.className).not.toMatch(/(^|\s)w-full(\s|$)/)
+  })
+
+  it("starts a trimmed video at its in-point, the picture the room will see first", async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue()
+    scheduleActions.cueMedia({
+      id: "clip",
+      kind: "video",
+      name: "Clip",
+      src: "/clip.mp4",
+      path: "/clip.mp4",
+      fit: "contain",
+      loop: false,
+      mute: false,
+      inPoint: 12,
+    })
+    await act(async () => root.render(<PreviewPanel />))
+    const video = document.querySelector("video")!
+    Object.defineProperty(video, "readyState", { value: 1 })
+    act(() => void video.dispatchEvent(new Event("loadedmetadata")))
+    expect(video.currentTime).toBe(12)
+  })
+
+  it("takes Next off the words on a small monitor", async () => {
+    // jsdom has no layout, so this checks the class.
+    scheduleActions.cueVerse(verse(16), "John 3:16")
+    await act(async () => root.render(<PreviewPanel />))
+    const tag = document.querySelector('[data-slot="monitor-tag"]')!
+    expect(tag.textContent).toBe("Next")
+    expect(tag.classList).toContain("@max-[280px]/room:sr-only")
   })
 
   it("shows no tag while Preview is empty", async () => {

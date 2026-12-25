@@ -24,11 +24,16 @@ vi.mock("@/hooks/use-presentations", async (orig) => {
 })
 
 import { invoke } from "@tauri-apps/api/core"
-import { draft, useDraft } from "@/lib/ai-deck/draft"
-import { resetJobs, useJobStore } from "@/lib/ai-deck/run"
+import { draft, useDraft } from "@/engine/ai-deck/draft"
+import { resetJobs, useJobStore } from "@/engine/ai-deck/run"
+import { island } from "@/engine/island"
+import { startKeymap } from "@/engine/keymap"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
-import { menuItem, openMenu, settle } from "./builder/test-helpers"
+import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { dragAcross } from "@/test/drag-files"
+import { clickInto, press, tabTo } from "@/test/keys"
+import { menuItem, openMenu, settle, type } from "./builder/test-helpers"
 import { PresentationsTab } from "./presentations-tab"
 
 declare global {
@@ -50,7 +55,19 @@ beforeAll(() => {
   } as unknown as typeof ResizeObserver
 })
 
+// The tab loads these on first use. Loading them once here keeps the tests
+// from racing the first import.
+beforeAll(async () => {
+  await Promise.all([
+    import("@/components/panels/builder/composer"),
+    import("@/components/panels/builder/builder-bar"),
+    import("@/components/panels/builder/job-card"),
+  ])
+})
+
 beforeEach(() => {
+  // The library starts with a sample deck.
+  usePresentationStore.setState({ items: [], isEditorOpen: false, draft: null })
   const ps = usePresentationStore.getState()
   ps.openNew()
   ps.setTitle("Sunday")
@@ -62,11 +79,14 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount())
+  vi.unstubAllGlobals()
   host.remove()
   document.body.innerHTML = ""
-  usePresentationStore.setState({ items: [], isEditorOpen: false, draft: null })
   resetJobs()
   draft.clear()
+  useBroadcastStore.getState().clearProgram()
+  useBroadcastStore.getState().setPreview(null)
+  useScheduleStore.setState({ items: [], cuedItem: null, liveItem: null })
 })
 
 const button = (name: string) =>
@@ -98,10 +118,243 @@ describe("PresentationsTab deck card", () => {
     await act(async () => edit.click())
     expect(usePresentationStore.getState().isEditorOpen).toBe(true)
   })
+
+  it("opens Edit slides at the slide on air, then the one in Preview, then the first", async () => {
+    const ps = usePresentationStore.getState
+    const id = ps().items[0]!.id
+    ps().openEditor(id)
+    ps().insertSlide(null)
+    ps().insertSlide(null)
+    ps().saveEditor()
+    ps().closeEditor()
+    const deck = ps().items[0]!
+    const place = () => deck.slides.findIndex((s) => s.id === ps().activeSlideId) + 1
+    await act(async () => root.render(<PresentationsTab />))
+    const edit = async () => {
+      await act(async () => button("Edit slides").click())
+      const at = place()
+      await act(async () => ps().closeEditor())
+      return at
+    }
+    expect(await edit()).toBe(1)
+
+    await act(async () => scheduleActions.cuePresentation(deck, 1))
+    expect(await edit()).toBe(2)
+
+    await act(async () => {
+      scheduleActions.commitLive()
+      scheduleActions.cuePresentation(deck, 2)
+    })
+    expect(await edit()).toBe(2)
+
+    // Blank keeps the slide to bring back, so that is still the one to mend.
+    await act(async () => useBroadcastStore.getState().toggleBlack())
+    expect(await edit()).toBe(2)
+
+    await act(async () => useBroadcastStore.getState().clearProgram())
+    expect(await edit()).toBe(3)
+  })
+})
+
+describe("Add to schedule", () => {
+  afterEach(() => useScheduleStore.setState({ items: [] }))
+
+  it("says it was added, and says so when it was there already", async () => {
+    island.reset()
+    await act(async () => root.render(<PresentationsTab />))
+    await act(async () => button("Add to schedule").click())
+    expect(useScheduleStore.getState().items).toHaveLength(1)
+    expect(island.get().notice).toMatchObject({ title: "Added to the schedule", detail: "Sunday" })
+
+    // The bar under the list adds the picked deck.
+    const card = host.querySelector<HTMLElement>('[draggable="true"][tabindex="0"]')!
+    await click(card)
+    island.reset()
+    const add = [...host.querySelectorAll('[role="toolbar"] button')].find(
+      (b) => b.textContent === "Add to schedule",
+    )!
+    await click(add)
+    expect(useScheduleStore.getState().items).toHaveLength(1)
+    expect(island.get().notice?.title).toBe("Already in the schedule")
+  })
+})
+
+describe("removing a deck", () => {
+  const question = () => document.querySelector('[role="alertdialog"]')
+  const answer = (label: string) =>
+    act(async () =>
+      [...question()!.querySelectorAll("button")].find((b) => b.textContent === label)!.click(),
+    )
+  const ask = async () => {
+    await act(async () => root.render(<PresentationsTab />))
+    await act(async () => button("Remove from library").click())
+  }
+  const decks = () => usePresentationStore.getState().items.map((d) => d.title)
+
+  it("asks first, by name, and keeps the deck on a no", async () => {
+    await ask()
+    expect(decks()).toEqual(["Sunday"])
+    expect(question()!.textContent).toContain("Sunday")
+    expect(document.activeElement!.textContent).toBe("Keep it")
+    await answer("Keep it")
+    expect(question()).toBeNull()
+    expect(decks()).toEqual(["Sunday"])
+  })
+
+  it("removes it on a yes", async () => {
+    await ask()
+    expect(question()!.textContent).not.toMatch(/on screen|schedule/)
+    await answer("Remove")
+    expect(question()).toBeNull()
+    expect(decks()).toEqual([])
+  })
+
+  it("gives the keys back to the card on a no, and to the one beside it on a yes", async () => {
+    const stopKeys = startKeymap()
+    const [sunday] = usePresentationStore.getState().items
+    usePresentationStore.setState({ items: [sunday!, { ...sunday!, id: "p2", title: "Easter" }] })
+    await act(async () => root.render(<PresentationsTab />))
+    const cards = () => [...host.querySelectorAll<HTMLElement>('[draggable="true"]')]
+    const [first, second] = cards()
+    const remove = first!.querySelector<HTMLElement>('[aria-label="Remove from library"]')!
+    tabTo(remove)
+    await act(async () => remove.click())
+    await answer("Keep it")
+    await settle()
+    expect(document.activeElement).toBe(first)
+    tabTo(remove)
+    await act(async () => remove.click())
+    await answer("Remove")
+    await settle()
+    expect(cards()).toEqual([second])
+    expect(document.activeElement).toBe(second)
+    // The next Space picks the card. It is not Take.
+    await act(async () => void press(second!, " "))
+    expect(useBroadcastStore.getState().previewSlide).toBeTruthy()
+    expect(useBroadcastStore.getState().programSlide).toBeNull()
+    stopKeys()
+  })
+
+  it.each([
+    ["hark", "stays up until you show something else", "Its row in the schedule stays"],
+    ["pptx", "so the screen goes empty", "It leaves the schedule too"],
+  ] as const)("says what the room and the schedule lose with a %s deck", async (kind, air, row) => {
+    const deck = usePresentationStore.getState().items[0]!
+    if (kind === "pptx") {
+      const source = { kind, path: "/decks/a.pptx", slidePaths: [], renderedAt: 1 }
+      usePresentationStore.setState({ items: [{ ...deck, source }] })
+    }
+    useScheduleStore.getState().addPresentation(usePresentationStore.getState().items[0]!)
+    scheduleActions.takeItem(useScheduleStore.getState().items[0]!.id)
+    await ask()
+    expect(question()!.textContent).toContain(air)
+    expect(question()!.textContent).toContain(row)
+  })
+})
+
+describe("a double-click on a deck", () => {
+  const twice = (el: Element) =>
+    act(async () => el.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })))
+  const onScreen = () => useBroadcastStore.getState().program
+
+  beforeEach(() => useBroadcastStore.getState().clearProgram())
+  afterEach(() => {
+    useBroadcastStore.getState().clearProgram()
+    localStorage.clear()
+  })
+
+  it("shows it", async () => {
+    await act(async () => root.render(<PresentationsTab />))
+    await twice(host.querySelector('[draggable="true"]')!)
+    expect(onScreen()).not.toBeNull()
+  })
+
+  it.each(["large", "list"])(
+    "shows nothing when it was on a button in the %s view",
+    async (view) => {
+      localStorage.setItem("hark.presView", view)
+      await act(async () => root.render(<PresentationsTab />))
+      await twice(button("Add to schedule"))
+      await twice(button("Rename").querySelector("svg")!)
+      expect(onScreen()).toBeNull()
+    },
+  )
+
+  it.each(["large", "list"])(
+    "picks a word of the name being typed in the %s view",
+    async (view) => {
+      localStorage.setItem("hark.presView", view)
+      await act(async () => root.render(<PresentationsTab />))
+      await act(async () => button("Rename").click())
+      await twice(host.querySelector('input[aria-label="Name"]')!)
+      expect(onScreen()).toBeNull()
+    },
+  )
 })
 
 describe("PresentationsTab saved view", () => {
   beforeEach(() => localStorage.clear())
+  afterEach(() => localStorage.clear())
+
+  // A card's picture is as wide as the card. A row's is small, beside the name.
+  it.each([
+    ["large", "cards"],
+    ["medium", "cards"],
+    ["small", "cards"],
+    ["tiles", "rows"],
+    ["list", "rows"],
+  ])("draws the %s view as %s, with the first slide in the picture", async (view, drawn) => {
+    localStorage.setItem("hark.presView", view)
+    await act(async () => root.render(<PresentationsTab />))
+    const deck = host.querySelector('[draggable="true"]')!
+    expect(deck.querySelector(".aspect-video") !== null).toBe(drawn === "cards")
+    expect(deck.textContent).not.toContain("Empty")
+  })
+
+  it.each(["large", "list"])(
+    "leaves a hidden slide out of the picture in the %s view, unless every slide is hidden",
+    async (view) => {
+      // A picture draws its words once it knows its size.
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          report: ResizeObserverCallback
+          constructor(report: ResizeObserverCallback) {
+            this.report = report
+          }
+          observe() {
+            const contentRect = { width: 192, height: 108 }
+            this.report([{ contentRect } as ResizeObserverEntry], this as never)
+          }
+          unobserve() {}
+          disconnect() {}
+        },
+      )
+      localStorage.setItem("hark.presView", view)
+      const ps = usePresentationStore.getState
+      ps().openEditor(ps().items[0]!.id)
+      ps().insertSlide(null)
+      const ids = ps().draft!.slides.map((s) => s.id)
+      for (const [i, words] of ["Old notices", "Harvest"].entries()) {
+        ps().setActiveSlide(ids[i]!)
+        ps().addText()
+        ps().updateElement(ps().selectedIds[0]!, { text: words })
+      }
+      ps().setSlidesHidden([ids[0]!], true)
+      ps().saveEditor()
+      await act(async () => root.render(<PresentationsTab />))
+      const deck = () => host.querySelector('[draggable="true"]')!.textContent
+      expect(deck()).toContain("Harvest")
+      expect(deck()).not.toContain("Old notices")
+
+      await act(async () => {
+        ps().setSlidesHidden([ids[1]!], true)
+        ps().saveEditor()
+        ps().closeEditor()
+      })
+      expect(deck()).toContain("Old notices")
+    },
+  )
 
   const pill = (name: string) =>
     [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.title === name)!
@@ -149,15 +402,6 @@ const upload = (name: string) => {
 const click = (el: Element) => act(async () => (el as HTMLElement).click())
 
 describe("PresentationsTab with the Builder", () => {
-  // The tab loads these on first use. Loading them once here keeps the tests
-  // from racing the first import.
-  beforeAll(async () => {
-    await Promise.all([
-      import("@/components/panels/builder/composer"),
-      import("@/components/panels/builder/builder-bar"),
-      import("@/components/panels/builder/job-card"),
-    ])
-  })
   beforeEach(() => localStorage.clear())
 
   it("puts the bar, then the row, above the grid", async () => {
@@ -166,7 +410,7 @@ describe("PresentationsTab with the Builder", () => {
     expect(host.querySelector('section[aria-label="Hark Builder"]')).toBeTruthy()
     const text = host.textContent!
     expect(text).toContain("Your presentations")
-    for (const label of ["Start blank", "Import PowerPoint", "Sort: Newest", "View: Medium"]) {
+    for (const label of ["Start blank", "Import a deck", "Sort: Newest", "View: Medium"]) {
       expect(text).toContain(label)
     }
     // The empty view's big composer is not here when there is a deck, only the bar's field.
@@ -242,16 +486,189 @@ describe("PresentationsTab selecting", () => {
     expect(useBroadcastStore.getState().programSlide).toBeNull()
   })
 
+  it("fills the picked card and no other", async () => {
+    const [sunday] = usePresentationStore.getState().items
+    usePresentationStore.setState({ items: [sunday!, { ...sunday!, id: "p2", title: "Easter" }] })
+    await act(async () => root.render(<PresentationsTab />))
+    const cards = [...host.querySelectorAll<HTMLElement>('[draggable="true"]')]
+    const filled = () => cards.map((c) => c.classList.contains("bg-sel"))
+    expect(filled()).toEqual([false, false])
+    await click(cards[1]!)
+    expect(filled()).toEqual([false, true])
+  })
+
   it("stages Preview on Enter and keeps the key from the page, so it never takes", async () => {
+    const stopKeys = startKeymap()
     useBroadcastStore.setState({ previewSlide: null, programSlide: null })
     await act(async () => root.render(<PresentationsTab />))
     const card = host.querySelector<HTMLElement>('[draggable="true"][tabindex="0"]')!
-    card.focus()
-    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
-    await act(async () => void card.dispatchEvent(enter))
-    expect(enter.defaultPrevented).toBe(true)
+    act(() => tabTo(card))
+    await act(async () => void press(card, "Enter"))
     expect(useBroadcastStore.getState().previewSlide).toBeTruthy()
     expect(useBroadcastStore.getState().programSlide).toBeNull()
+    stopKeys()
+  })
+
+  it("leaves Enter to Show after a click, for the slide the arrows stepped to", async () => {
+    const stopKeys = startKeymap()
+    const [deck] = usePresentationStore.getState().items
+    const slides = ["s1", "s2", "s3"].map((id) => ({ ...deck!.slides[0]!, id }))
+    usePresentationStore.setState({ items: [{ ...deck!, slides }] })
+    useBroadcastStore.setState({ previewSlide: null, programSlide: null })
+    await act(async () => root.render(<PresentationsTab />))
+    const card = host.querySelector<HTMLElement>('[draggable="true"]')!
+    await act(async () => clickInto(card))
+    for (const key of ["ArrowRight", "ArrowRight"]) await act(async () => void press(card, key))
+    expect(useScheduleStore.getState().cuedIndex).toBe(2)
+    await act(async () => void press(card, "Enter"))
+    expect(useBroadcastStore.getState().programSlide).toBeTruthy()
+    expect(useScheduleStore.getState().liveSlideIndex).toBe(2)
+    stopKeys()
+  })
+
+  it("does the same for Space on a card Tab reached, and leaves Space to the page after a click", async () => {
+    const stopKeys = startKeymap()
+    useBroadcastStore.setState({ previewSlide: null, programSlide: null })
+    await act(async () => root.render(<PresentationsTab />))
+    const card = host.querySelector<HTMLElement>('[draggable="true"][tabindex="0"]')!
+    tabTo(card)
+    await act(async () => void press(card, " "))
+    expect(useBroadcastStore.getState().previewSlide).toBeTruthy()
+    expect(useBroadcastStore.getState().programSlide).toBeNull()
+
+    await act(async () => clickInto(card))
+    await act(async () => void press(card, " "))
+    expect(useBroadcastStore.getState().programSlide).toBeTruthy()
+    stopKeys()
+  })
+})
+
+describe("the deck library from the keyboard", () => {
+  let stopKeys: () => void
+  const names = ["a", "b", "c", "d", "e"]
+  const card = (id: string) => host.querySelector<HTMLElement>(`[data-row="${id}"]`)!
+  const focused = () => (document.activeElement as HTMLElement).dataset.row
+  const key = (name: string) => act(async () => void press(document.activeElement!, name))
+  const titles = () => usePresentationStore.getState().items.map((d) => d.title)
+  const cued = () => {
+    const item = useScheduleStore.getState().cuedItem
+    return item?.kind === "presentation" ? item.presentationId : null
+  }
+  const onScreen = () => useBroadcastStore.getState().programSlide
+  const menuOn = (id: string) =>
+    act(() => void card(id).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })))
+  const pick = async (label: string) => {
+    await act(async () => menuItem(label)!.click())
+    await settle()
+  }
+  /** Lay the cells of the grid out in lines of `columns`, which jsdom doesn't. */
+  const columns = (columns: number) =>
+    [...card("a").parentElement!.children].forEach((cell, i) => {
+      Object.defineProperty(cell, "offsetTop", { value: Math.floor(i / columns) * 90 })
+      Object.defineProperty(cell, "offsetLeft", { value: (i % columns) * 160 })
+    })
+  const show = async (view: string) => {
+    localStorage.setItem("hark.presView", view)
+    localStorage.setItem("hark.presSort", "name")
+    await act(async () => root.render(<PresentationsTab />))
+    await settle()
+  }
+
+  beforeEach(() => {
+    stopKeys = startKeymap()
+    const [deck] = usePresentationStore.getState().items
+    usePresentationStore.setState({ items: names.map((id) => ({ ...deck!, id, title: id })) })
+    useBroadcastStore.setState({ previewSlide: null, programSlide: null })
+    useScheduleStore.setState({ items: [], cuedItem: null, liveItem: null })
+  })
+  afterEach(() => {
+    stopKeys()
+    localStorage.clear()
+    useBroadcastStore.getState().clearProgram()
+    useBroadcastStore.getState().setPreview(null)
+    useScheduleStore.setState({ items: [], cuedItem: null, liveItem: null })
+  })
+
+  it.each(["medium", "list"])("names each deck and is one Tab stop in %s", async (view) => {
+    await show(view)
+    expect(card("b").getAttribute("role")).toBe("group")
+    expect(card("b").getAttribute("aria-label")).toBe("b")
+    const tabbable = [...host.querySelectorAll<HTMLElement>("[data-row], [data-row] button")]
+    expect(tabbable.filter((el) => el.tabIndex === 0 && !card("a").contains(el))).toEqual([])
+    expect(card("a").tabIndex).toBe(0)
+
+    act(() => tabTo(card("a")))
+    await key("End")
+    expect(focused()).toBe("e")
+    await key("Home")
+    expect(focused()).toBe("a")
+    expect([cued(), onScreen()]).toEqual([null, null])
+  })
+
+  it("moves by card and by line, past the card of a job in hand", async () => {
+    useJobStore.setState({ phase: "running", kind: "builder", title: "Easter", line: "Planning" })
+    await show("medium")
+    // The job, a, b, then c, d, e.
+    columns(3)
+    act(() => tabTo(card("a")))
+    await key("ArrowDown")
+    expect(focused()).toBe("d")
+    await key("ArrowLeft")
+    expect(focused()).toBe("c")
+    // Over c is the job, which is not a deck.
+    await key("ArrowUp")
+    expect(focused()).toBe("a")
+    await key("ArrowRight")
+    await key("ArrowDown")
+    expect(focused()).toBe("e")
+    await key(" ")
+    expect([cued(), onScreen()]).toEqual(["e", null])
+  })
+
+  it("gives the keys back to the deck after a rename", async () => {
+    await show("medium")
+    const rename = card("a").querySelector<HTMLElement>('[aria-label="Rename"]')!
+    act(() => tabTo(rename))
+    await act(async () => rename.click())
+    type(document.activeElement as HTMLInputElement, "aa")
+    await key("Enter")
+    expect(titles()).toContain("aa")
+    expect(focused()).toBe("a")
+    await key(" ")
+    expect([cued(), onScreen()]).toEqual(["a", null])
+  })
+
+  it("renames, exports and removes from the menu in Small, where a card has no buttons", async () => {
+    await show("small")
+    act(() => tabTo(card("b")))
+    menuOn("b")
+    expect(menuItem("Export as .harkpres")).toBeTruthy()
+    await pick("Rename")
+    const field = document.activeElement as HTMLInputElement
+    expect([field.tagName, field.value]).toEqual(["INPUT", "b"])
+    type(field, "bb")
+    await key("Enter")
+    expect(titles()).toContain("bb")
+    expect(focused()).toBe("b")
+
+    menuOn("b")
+    await pick("Remove from library")
+    const answers = document.querySelectorAll<HTMLElement>('[role="alertdialog"] button')
+    await act(async () => [...answers].at(-1)!.click())
+    await settle()
+    expect(titles()).toEqual(["a", "c", "d", "e"])
+    expect(focused()).toBe("c")
+  })
+
+  it("offers a PowerPoint deck its own edit and refresh, and no export", async () => {
+    const source = { kind: "pptx" as const, path: "/a.pptx", slidePaths: [], renderedAt: 1 }
+    usePresentationStore.setState((s) => ({ items: s.items.map((d) => ({ ...d, source })) }))
+    await show("small")
+    menuOn("a")
+    expect(menuItem("Edit in PowerPoint")).toBeTruthy()
+    expect(menuItem("Refresh slides from PowerPoint")).toBeTruthy()
+    expect(menuItem("Edit slides")).toBeUndefined()
+    expect(menuItem("Export as .harkpres")).toBeUndefined()
   })
 })
 
@@ -390,6 +807,16 @@ describe("PresentationsTab drops", () => {
       ),
     )
     expect(host.textContent).toContain("Drop to import")
+  })
+
+  it("keeps saying it while the drag moves about in the tab, until it leaves", async () => {
+    await act(async () => root.render(<PresentationsTab />))
+    const tab = host.firstElementChild!
+    const pptx = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    await dragAcross(tab, tab.firstElementChild!, pptx, () =>
+      expect(host.textContent).toContain("Drop to import"),
+    )
+    expect(host.textContent).not.toContain("Drop to import")
   })
 
   it("takes drops in the empty view as well", async () => {

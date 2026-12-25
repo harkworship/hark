@@ -83,7 +83,7 @@ export function GradientEditor({
     const d = drag.current
     if (!d || !e.currentTarget.hasPointerCapture(e.pointerId)) return
     const edit = moveStop(d.gradient, d.index, positionAt(e.clientX))
-    if (edit.gradient.stops[edit.selected].position === d.gradient.stops[d.index].position) return
+    if (edit.gradient.stops[edit.selected]!.position === d.gradient.stops[d.index]!.position) return
     drag.current = { index: edit.selected, gradient: edit.gradient, started: true }
     apply(edit, d.started ? "move" : "start")
   }
@@ -98,7 +98,7 @@ export function GradientEditor({
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
       e.preventDefault()
       e.stopPropagation()
-      const at = value.stops[index].position + (e.key === "ArrowLeft" ? -step : step)
+      const at = value.stops[index]!.position + (e.key === "ArrowLeft" ? -step : step)
       const edit = moveStop(value, index, at)
       apply(edit, "once")
       queueMicrotask(() => handles.current[edit.selected]?.focus())
@@ -112,7 +112,7 @@ export function GradientEditor({
     }
   }
 
-  const stop = value.stops[selected]
+  const stop = value.stops[selected]!
 
   return (
     <div>

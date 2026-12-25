@@ -1,4 +1,5 @@
 import {
+  comeBack,
   currentMediaRev,
   currentMediaTake,
   mediaTransition,
@@ -7,20 +8,22 @@ import {
 import { useOutputStore } from "@/stores/output-store"
 import { scheduleActions } from "@/stores/schedule-store"
 import {
+  askedPlace,
   atEnd,
+  hideUntilPlaced,
+  loopFromOut,
   loopFromStart,
   nativeLoop,
   reachedOut,
-  seekToStart,
+  startAt,
   syncVideo,
-  trimStart,
 } from "@/lib/media-trim"
 import { transitionDurationSeconds } from "@/lib/transition"
 import { MEDIA_ENDED, MEDIA_STARTED, type MediaEnded, type MediaStarted } from "@/lib/screens"
 import { programEnded, setProgramEnded, setProgress } from "./program-progress"
 import { all, on } from "./tauri"
 import { mediaStyle } from "@/lib/media-frame"
-import { playable } from "@/lib/playable"
+import { goTo, keepMoving, pause, play, playable } from "@/lib/playable"
 import type { MediaItem } from "@/types"
 import type { TransitionSpec } from "@/types/transition"
 
@@ -38,10 +41,10 @@ import type { TransitionSpec } from "@/types/transition"
  * The output window mounts its own player when the new frame enters, which
  * can be seconds after the take. So while the output is open, a new clip waits
  * here on its start frame until the output says its player has started. Both
- * then play from the same point, the start or a seek the operator made while
- * it waited, and end together, so "next" or "black" runs when the room has
- * seen the whole clip. With no output open there is nothing to wait for and
- * the clip plays at once.
+ * then play from the same point, the start, where Blank left the clip or a
+ * seek the operator made while it waited, and end together, so "next" or
+ * "black" runs when the room has seen the whole clip. With no output open
+ * there is nothing to wait for and the clip plays at once.
  *
  * The output's player can still start after this copy, for example when the
  * output is shown again while its frame was waiting on a fade. Its start event
@@ -72,7 +75,10 @@ let video: HTMLVideoElement | null = null
 let holder: HTMLDivElement | null = null
 let media: MediaItem | null = null
 let applied: ReturnType<typeof syncVideo> | null = null
-/** Set once the end behavior has run, so it runs once per play-through. */
+/**
+ * Set once the end behavior has run, so it runs once per play-through. A clip
+ * that Blank held after that comes back with it still set.
+ */
 let finished = false
 /** The fallback timer for a held clip. Null when not holding. */
 let hold: ReturnType<typeof setTimeout> | null = null
@@ -91,6 +97,14 @@ let endedWhilePaused = false
  * keeps offering Play again.
  */
 let stoppedShort = false
+
+/** The clip has more to play, so nothing holds from an end before now. */
+function goesOn() {
+  finished = false
+  endedWhilePaused = false
+  stoppedShort = false
+  setProgramEnded(false)
+}
 
 function endHold() {
   if (hold !== null) clearTimeout(hold)
@@ -125,8 +139,8 @@ function onOutputStarted({ id, take, rev, at }: MediaStarted) {
   if (hold !== null) return release()
   if (rev !== currentMediaRev()) return
   if (!video || !media || Math.abs(video.currentTime - at) <= DRIFT_SECONDS) return
-  video.currentTime = at
-  if (!media.paused) void video.play().catch(() => {})
+  goTo(video, at)
+  if (!media.paused) play(video)
 }
 
 /**
@@ -189,9 +203,9 @@ function onTimeUpdate() {
   const v = video
   if (!v || !media) return
   if (reachedOut(v, media)) {
-    if (media.loop) v.currentTime = trimStart(media)
+    if (media.loop) loopFromOut(v, media)
     else {
-      v.pause()
+      pause(v)
       reachEnd()
     }
   }
@@ -209,22 +223,41 @@ function onEnded() {
 }
 
 function onLoadedMetadata() {
-  if (video && media) seekToStart(video, media)
+  if (video && media) startAt(video, media)
+}
+
+/**
+ * Where the clip is, in seconds, for Blank to bring it back to. Until this
+ * copy has loaded, that is where a seek asked it to be.
+ */
+function place(v: HTMLVideoElement, m: MediaItem): number | null {
+  if (v.duration > 0) return Math.min(v.currentTime, m.outPoint ?? Infinity)
+  return askedPlace(m) ?? null
+}
+
+/**
+ * Send the room the live clip with the place it has reached, before the room's
+ * page starts again. That page plays the clip from the frame it finds.
+ */
+export async function keepClipPlace(): Promise<void> {
+  if (!video || !media) return
+  const programMedia = comeBack(media, place(video, media), programEnded())
+  useBroadcastStore.setState({ programMedia })
+  await useBroadcastStore.getState().syncProgramToOutput()
 }
 
 /**
  * A seek or restart back before the end lets the end behavior run again.
  * This copy pauses itself at its end, so it plays again if the operator has
- * not paused the clip and it is not holding for the output.
+ * not paused the clip and it is not holding for the output. The seek that
+ * puts a clip back on its last frame after Blank is not one of those.
  */
 function onSeeking() {
-  finished = false
-  stoppedShort = false
-  setProgramEnded(false)
-  endedWhilePaused = false
+  if (finished && media?.ended) return
+  goesOn()
   endEnding()
   if (video?.paused && media && !media.paused && hold === null) {
-    void video.play().catch(() => {})
+    play(video)
   }
 }
 
@@ -234,17 +267,14 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
   if (!next || next.kind !== "video") {
     endHold()
     endEnding()
-    endedWhilePaused = false
+    goesOn()
     if (media) {
-      v.pause()
+      pause(v)
       v.removeAttribute("src")
       v.load()
     }
     media = null
     applied = null
-    finished = false
-    stoppedShort = false
-    setProgramEnded(false)
     setProgress({ currentTime: 0, duration: 0 })
     return
   }
@@ -252,30 +282,27 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
   if (!media || media.id !== next.id || media.src !== next.src) {
     endHold()
     endEnding()
-    endedWhilePaused = false
+    goesOn()
     v.src = playable(next.src)
     applied = null
-    finished = false
-    stoppedShort = false
-    setProgramEnded(false)
+    finished = !!next.ended
+    setProgramEnded(finished)
     setProgress({ currentTime: 0, duration: 0 })
-    if (useOutputStore.getState().outputOpen) {
+    // One that comes back ended stands still, so there is no start to wait for.
+    if (useOutputStore.getState().outputOpen && !next.ended) {
       hold = setTimeout(release, holdCeilingSeconds(outgoing) * 1000)
     }
   }
-  // The seek or restart has not reached the element yet, so `seeking` has not
-  // fired. An end from before it no longer holds.
   const jumped =
-    moved(next.seekToken, media?.seekToken) || moved(next.restartToken, media?.restartToken)
-  // The button offers Pause again at once, since the clip plays from there.
-  if (jumped) {
-    endedWhilePaused = false
-    stoppedShort = false
-    setProgramEnded(false)
-  }
+    !next.ended &&
+    (moved(next.seekToken, media?.seekToken) || moved(next.restartToken, media?.restartToken))
+  // `seeking` has not fired yet, and on a clip that has not loaded it never
+  // does. The button offers Pause again at once, since the clip plays from there.
+  if (jumped) goesOn()
   // The out-point moved later or went away. A player stopped at the old one
   // has more to play, so an end from there no longer holds.
   const extended = (next.outPoint ?? Infinity) > (media?.outPoint ?? Infinity)
+  const setGoing = !!media?.ended && !next.ended
   media = next
   if (extended && !atEnd(v, next)) {
     endedWhilePaused = false
@@ -287,13 +314,15 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
     // and the output plays on. Play on with it.
     if (ending !== null) {
       endEnding()
-      if (!next.paused && hold === null) void v.play().catch(() => {})
+      if (!next.paused && hold === null) play(v)
     }
   }
   if (next.paused || next.loop) endEnding()
-  // A looping clip never ends, so it plays on from wherever the players are.
-  if (next.loop && !stoppedShort) {
+  // A looping clip never ends, so it plays on from wherever the players are. One
+  // that stopped short stays stopped, unless Blank had paused it there.
+  if (next.loop && (!stoppedShort || setGoing)) {
     finished = false
+    stoppedShort = false
     setProgramEnded(false)
   }
   v.loop = nativeLoop(next)
@@ -301,10 +330,7 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
   sync(v, next)
   // Loop is on while this copy sits at its end. The output's player wraps
   // from its end too, so wrap this copy and the monitor follows the room.
-  if (next.loop && !next.paused && hold === null && atEnd(v, next)) {
-    v.currentTime = trimStart(next)
-    void v.play().catch(() => {})
-  }
+  if (!next.paused && hold === null && atEnd(v, next)) loopFromStart(v, next)
   if (!resumed) return
   // The players do not start a clip that played to its end again. So an end
   // that came while paused runs the end behavior now, once this store update
@@ -317,6 +343,18 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
       runOnEnd()
     })
   } else if (!jumped && !next.loop && atEnd(v, next)) reachEnd()
+}
+
+/**
+ * Show put the clip that is on screen up again. One that had played to its end
+ * plays again from the start, and one still going is left alone. It waits until
+ * the store update that showed it has reached every listener.
+ */
+function playAgain(shown: MediaItem) {
+  queueMicrotask(() => {
+    const { programMedia, setProgramMedia } = useBroadcastStore.getState()
+    if (programMedia === shown) setProgramMedia({ restartToken: 1 })
+  })
 }
 
 /** True when a seek or restart token is new. A fresh copy of the clip drops them, which moves nothing. */
@@ -337,15 +375,27 @@ export function startProgramVideo(): () => void {
   video.playsInline = true
   video.style.cssText = "display:block;width:100%;height:100%"
   video.addEventListener("timeupdate", onTimeUpdate)
+  video.addEventListener("loadstart", () => video && media && hideUntilPlaced(video, media))
   video.addEventListener("loadedmetadata", onLoadedMetadata)
   video.addEventListener("seeking", onSeeking)
   video.addEventListener("ended", onEnded)
+  video.addEventListener("playing", () => video && keepMoving(video))
   holder.appendChild(video)
 
   apply(useBroadcastStore.getState().programMedia)
   const unsubscribe = all([
     useBroadcastStore.subscribe((s, prev) => {
-      if (s.programMedia !== prev.programMedia) apply(s.programMedia, prev.programTransition)
+      const shown = s.programRev !== prev.programRev ? s.programMedia : null
+      if (shown && shown.id === media?.id && shown.src === media.src && programEnded())
+        playAgain(shown)
+      if (s.programMedia === prev.programMedia) return
+      if (video && media && !s.programMedia && s.preBlackMedia) {
+        useBroadcastStore.setState({
+          preBlackAt: place(video, media),
+          preBlackEnded: programEnded(),
+        })
+      }
+      apply(s.programMedia, prev.programTransition)
     }),
     // A closed output will never start or end the clip.
     useOutputStore.subscribe((s) => {

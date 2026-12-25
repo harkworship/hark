@@ -1,32 +1,56 @@
-import { useCallback, useEffect, useRef, useState, type WheelEvent } from "react"
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type RefObject,
+  type WheelEvent,
+} from "react"
 import { PanelHeader, TITLE_GIVES_WAY } from "@/components/ui/panel-header"
 import { BAND_SLIM_COLUMN, PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { StudioContextMenu, type MenuSpec } from "@/components/studio/shell"
+import { StudioContextMenu, type MenuSpec } from "@/components/ui/menu"
+import { ROOM_OFF_WHY } from "@/components/ui/monitor"
+import { Reference } from "@/components/ui/reference"
 import { ArrowUpRightIcon, ListPlusIcon, Trash2Icon, XIcon } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
-import { useDetection, detectionActions } from "@/hooks/use-detection"
 import {
   useBroadcastStore,
   useBibleStore,
   useDetectionStore,
   useScheduleStore,
+  useSettingsStore,
   useSongDetectionStore,
 } from "@/stores"
+import { useReachesRoom } from "@/stores/reaches-room"
 import { keyOf as songKey } from "@/stores/song-detection-store"
 import {
   addHeardVerse,
+  cueHeardSong,
+  cueHeardVerse,
+  drawsHeard,
   heardEntries,
-  heardShows,
   resolveHeardSong,
   showHeardSong,
   showHeardVerse,
   type HeardEntry,
 } from "@/engine/heard-today"
+import { songOnAir, verseOnAir } from "@/engine/heard-shown"
+import { SETTLE_MS } from "@/engine/island"
+import { focusHoldsKeys, keepFocus, pressesRow } from "@/engine/key-focus"
+import { clearHeardToday } from "@/engine/undo-clear"
+import { afterAim } from "@/lib/aim"
+import { doublePress } from "@/lib/double-click"
+import { fadeEdges } from "@/lib/fade-edges"
+import { scrollBehavior } from "@/lib/motion"
+import { pressedAt } from "@/lib/pressed-at"
 import { cn } from "@/lib/utils"
-import type { DetectionResult, SongDetectionResult, VerseRenderData } from "@/types"
+import type { DetectionResult, SongDetectionResult } from "@/types"
 
 const SOURCE_LABEL: Record<string, string> = {
   direct: "Said outright",
@@ -42,51 +66,11 @@ function howHeard(source: string, confidence: number): string {
   return `${SOURCE_LABEL[source] ?? source} · ${Math.round(confidence * 100)}% sure`
 }
 
-/** A verse reference with its translation cut off: "John 3:16 (KJV)" is "John 3:16". */
-function bareRef(reference: string): string {
-  return reference.replace(/\s*\([^()]*\)$/, "")
-}
-
-/** The listed verse or song that Program shows, as `v:<verse_ref>` or `s:<title>|<number>`. */
-function programKey(program: VerseRenderData | null): string | null {
-  if (!program) return null
-  if (program.song) return `s:${program.song.title}|${program.song.number ?? ""}`
-  return `v:${bareRef(program.reference)}`
-}
-
-/** Whether Program shows a heard verse row: the verse, a page of its passage or its chapter. */
-function verseOnAir(d: DetectionResult, program: VerseRenderData | null): boolean {
-  if (!program || program.song) return false
-  const verses = program.segments.map((s) => s.verseNumber).filter((n) => n != null)
-  return heardShows(d, bareRef(program.reference), verses)
-}
-
-function songMatches(d: SongDetectionResult, key: string | null): boolean {
-  if (!key?.startsWith("s:")) return false
-  const [title, number] = key.slice(2).split("|")
-  return title === d.title && (number === "" || d.number == null || number === String(d.number))
-}
-
-// A verse or song from the list can go on air from anywhere: Show here, the
-// schedule, search. Mark it shown whenever Program lands on it, even while
-// this piece is off the desk.
-useBroadcastStore.subscribe((s, prev) => {
-  if (s.program === prev.program) return
-  const key = programKey(s.program)
-  if (!key) return
-  if (key.startsWith("v:")) {
-    const verses = useDetectionStore.getState()
-    for (const d of verses.detections) if (verseOnAir(d, s.program)) verses.markShown(d.verse_ref)
-    return
-  }
-  const songs = useSongDetectionStore.getState()
-  for (const d of songs.songDetections) if (songMatches(d, key)) songs.markShown(songKey(d))
-})
+const CLOCK = new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit" })
 
 /** Time heard as "10:42", without AM or PM (Figma "Heard row"). */
 function clock(at: number): string {
-  return new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit" })
-    .formatToParts(at)
+  return CLOCK.formatToParts(at)
     .filter((p) => p.type !== "dayPeriod")
     .map((p) => p.value)
     .join("")
@@ -112,11 +96,21 @@ function useJustNow(at: number | undefined): boolean {
 
 type RowState = "show" | "on-air" | "shown"
 
+/** A side column of a window 1280 wide or less, where the word would push most references to a second line. */
+const ROUND_WHEN_NARROW =
+  "@max-[212px]/heard-card:size-10 @max-[212px]/heard-card:px-0! @max-[212px]/heard-card:[&>span]:sr-only"
+/** The tag takes its share of the row, so Show gives way sooner beside it. */
+const ROUND_BESIDE_SHOWN =
+  "@max-[280px]/heard-card:size-10 @max-[280px]/heard-card:px-0! @max-[280px]/heard-card:[&>span]:sr-only"
+
 /**
- * A heard verse or song (Figma "Heard row"): the reference with Show, an On
- * air tag or a Shown tag, then the verse and when it was heard. Right click,
+ * A heard verse or song (Figma "Heard row"): the reference with Show or an On
+ * air tag, then the verse and when it was heard. One shown before says so and
+ * keeps Show, since a preacher comes back to a verse. "Maybe" goes over one
+ * Hark isn't sure of, as on the heard card. Right click,
  * Shift F10 or the menu key open its menu, with Add to schedule and how Hark
- * heard it. Double click shows it, as before.
+ * heard it. Enter or Space on a row reached with Tab puts it in Preview.
+ * Double click shows it.
  */
 function HeardRow({
   reference,
@@ -125,7 +119,9 @@ function HeardRow({
   heardAt,
   newest,
   state,
-  how,
+  source,
+  confidence,
+  onCue,
   onShow,
   onSchedule,
   onRemove,
@@ -137,12 +133,17 @@ function HeardRow({
   heardAt: number | undefined
   newest: boolean
   state: RowState
-  how: string
+  source: string
+  confidence: number
+  /** Put it in Preview. */
+  onCue: () => void
   onShow: () => void
   onSchedule: () => void
   onRemove: () => void
 }) {
   const justNow = useJustNow(newest ? heardAt : undefined)
+  const maybe = useSettingsStore((s) => confidence < s.confidenceThreshold)
+  const how = howHeard(source, confidence)
   const when = justNow ? "Just now" : heardAt !== undefined ? clock(heardAt) : null
   const spec: MenuSpec = [
     { label: "Show", icon: ArrowUpRightIcon, onSelect: onShow },
@@ -158,44 +159,43 @@ function HeardRow({
         data-slot="heard-row"
         data-heard={state}
         role="group"
-        aria-label={reference}
-        aria-description={`${how}. Shift F10 opens its menu.`}
+        aria-label={maybe ? `Maybe ${reference}` : reference}
+        aria-description={`${how}. Enter puts it in Preview. Shift F10 opens its menu.`}
         tabIndex={0}
         className="@container/heard-card flex shrink-0 flex-col gap-1.5 rounded-md bg-inset p-3 outline-none focus-visible:shadow-focus piece-strip:w-64 piece-strip:max-w-full piece-strip:justify-center piece-strip:py-1.5 piece-thin:py-0 [@container_piece_(56px<height<=72px)]:py-0.5"
-        onDoubleClick={onShow}
+        onDoubleClick={doublePress(onShow)}
+        onKeyDown={(e) => {
+          if (pressesRow(e)) onCue()
+        }}
       >
         {/* One side column wide, Show goes under the reference so the
             reference keeps the width. A strip has no height for that. */}
         <div className="flex min-h-10 flex-wrap items-center gap-2 piece-strip:flex-nowrap">
-          <span
-            className="min-w-0 grow basis-16 truncate font-display text-xl leading-[1.1] font-medium text-text @max-[160px]/heard-card:text-base"
-            title={`${reference} · ${how}`}
-          >
-            {reference}
-          </span>
-          {/* In the smallest card the tag shrinks to its dot, so the reference
-              can be read. */}
-          {state === "on-air" ? (
-            <Badge
-              variant="live"
-              className="@max-[160px]/heard-card:size-2.5 @max-[160px]/heard-card:p-0"
-            >
-              <span className="@max-[160px]/heard-card:sr-only">On air</span>
-            </Badge>
-          ) : state === "shown" ? (
+          <div className="min-w-0 grow basis-16" title={`${reference} · ${how}`}>
+            {maybe && <p className="text-xs leading-none font-semibold text-text-2">Maybe</p>}
+            <p className="font-display text-xl leading-tight font-medium text-text @max-[160px]/heard-card:text-base">
+              <Reference name={reference} className="flex-wrap piece-strip:flex-nowrap" />
+            </p>
+          </div>
+          {/* In the smallest card the On air tag shrinks to its dot and Shown
+              moves to the last line, so the reference can be read. */}
+          {state === "shown" && (
             <Badge variant="outline" className="@max-[160px]/heard-card:hidden">
               Shown
             </Badge>
+          )}
+          {state === "on-air" ? (
+            <AirTag />
           ) : (
             // In a narrow card Show becomes a circle, so the reference keeps the room.
             <Button
               variant="secondary"
-              className="@max-[176px]/heard-card:size-10 @max-[176px]/heard-card:px-0!"
+              className={state === "shown" ? ROUND_BESIDE_SHOWN : ROUND_WHEN_NARROW}
               onClick={onShow}
               aria-label={`Show ${reference}`}
             >
               <ArrowUpRightIcon />
-              <span className="@max-[176px]/heard-card:sr-only">Show</span>
+              <span>Show</span>
             </Button>
           )}
         </div>
@@ -212,9 +212,29 @@ function HeardRow({
           )}
         >
           {[when, meta].filter(Boolean).join(" · ")}
+          {state === "shown" && (
+            <span className="hidden @max-[160px]/heard-card:inline"> · Shown</span>
+          )}
         </p>
       </div>
     </StudioContextMenu>
+  )
+}
+
+/** The tag of the row on screen. It asks for itself, so the other rows don't redraw. */
+function AirTag() {
+  const roomOff = !useReachesRoom()
+  return (
+    <Badge
+      variant={roomOff ? "destructive" : "live"}
+      title={roomOff ? ROOM_OFF_WHY : undefined}
+      className={cn(
+        "@max-[160px]/heard-card:size-2.5 @max-[160px]/heard-card:p-0",
+        roomOff && "@max-[160px]/heard-card:bg-warning",
+      )}
+    >
+      <span className="@max-[160px]/heard-card:sr-only">{roomOff ? "Screen off" : "On air"}</span>
+    </Badge>
   )
 }
 
@@ -225,7 +245,14 @@ function useTranslationAbbr(translationId: number): string {
   })
 }
 
-function DetectionRow({ detection, newest }: { detection: DetectionResult; newest: boolean }) {
+/** A verse heard. Rows are kept as they are when another is heard. */
+const DetectionRow = memo(function DetectionRow({
+  detection,
+  newest,
+}: {
+  detection: DetectionResult
+  newest: boolean
+}) {
   const heardAt = useDetectionStore((s) => s.heardAt[detection.verse_ref])
   const shown = useDetectionStore((s) => s.shownAt[detection.verse_ref] !== undefined)
   const onAir = useBroadcastStore((s) => verseOnAir(detection, s.program))
@@ -239,15 +266,17 @@ function DetectionRow({ detection, newest }: { detection: DetectionResult; newes
       heardAt={heardAt}
       newest={newest}
       state={onAir ? "on-air" : shown ? "shown" : "show"}
-      how={howHeard(detection.source, detection.confidence)}
+      source={detection.source}
+      confidence={detection.confidence}
+      onCue={() => void cueHeardVerse(detection)}
       onShow={() => void showHeardVerse(detection)}
       onSchedule={() => void addHeardVerse(detection)}
-      onRemove={() => detectionActions.removeDetection(detection.verse_ref)}
+      onRemove={() => useDetectionStore.getState().removeDetection(detection.verse_ref)}
     />
   )
-}
+})
 
-function SongDetectionRow({
+const SongDetectionRow = memo(function SongDetectionRow({
   detection,
   newest,
 }: {
@@ -257,7 +286,7 @@ function SongDetectionRow({
   const key = songKey(detection)
   const heardAt = useSongDetectionStore((s) => s.heardAt[key])
   const shown = useSongDetectionStore((s) => s.shownAt[key] !== undefined)
-  const onAir = useBroadcastStore((s) => songMatches(detection, programKey(s.program)))
+  const onAir = useBroadcastStore((s) => songOnAir(detection, s.program))
 
   const handleSchedule = async () => {
     // Detections only carry metadata, so fetch the full song with its stanzas.
@@ -279,21 +308,58 @@ function SongDetectionRow({
       heardAt={heardAt}
       newest={newest}
       state={onAir ? "on-air" : shown ? "shown" : "show"}
-      how={howHeard(detection.source, detection.confidence)}
+      source={detection.source}
+      confidence={detection.confidence}
+      onCue={() => void cueHeardSong(detection)}
       onShow={() => void showHeardSong(detection)}
       onSchedule={() => void handleSchedule()}
       onRemove={() => useSongDetectionStore.getState().removeSongDetection(key)}
     />
   )
-}
+})
 
 /** Verses and songs together, newest heard first. */
 function useEntries(): HeardEntry[] {
-  const { detections } = useDetection()
+  const detections = useDetectionStore((s) => s.detections)
   const verseAt = useDetectionStore((s) => s.heardAt)
   const songs = useSongDetectionStore((s) => s.songDetections)
   const songAt = useSongDetectionStore((s) => s.heardAt)
   return heardEntries(detections, verseAt, songs, songAt)
+}
+
+/**
+ * The rows to draw. One heard while the pointer is on its way to a row waits,
+ * since the newest goes on top and pushes the rest down: the press meant for
+ * one verse would show another. `tooSoon` turns away a press made just as the
+ * rows moved.
+ */
+function useSteadyRows(list: RefObject<HTMLElement | null>, entries: HeardEntry[]) {
+  const order = entries.map((e) => e.key).join("\n")
+  const [drawn, setDrawn] = useState({ order, at: 0 })
+  const rows =
+    order === drawn.order
+      ? entries
+      : drawn.order.split("\n").flatMap((key) => entries.find((e) => e.key === key) ?? [])
+  // An empty list has no row to press by mistake.
+  if (order !== drawn.order && rows.length === 0) setDrawn({ order, at: drawn.at })
+  const top = rows[0]?.key
+
+  useLayoutEffect(() => {
+    const catchUp = () => setDrawn({ order, at: Date.now() })
+    const forget = drawsHeard({ top, movedAt: drawn.at, catchUp })
+    const callOff =
+      list.current && order !== drawn.order ? afterAim(list.current, catchUp) : undefined
+    return () => {
+      forget()
+      callOff?.()
+    }
+  }, [list, order, drawn, top])
+
+  const tooSoon = (e: MouseEvent) => {
+    // A key presses the button that has focus, wherever it moved to.
+    if (e.detail > 0 && pressedAt() - drawn.at < SETTLE_MS) e.stopPropagation()
+  }
+  return { rows, tooSoon }
 }
 
 /**
@@ -320,6 +386,7 @@ function useRowsBelow() {
     if (!list) return
     const frame = requestAnimationFrame(measure)
     list.addEventListener("scroll", measure, { passive: true })
+    const unfade = fadeEdges(list)
     // Rows come and go, and a row grows when its tag changes.
     const mo = new MutationObserver(measure)
     mo.observe(list, { childList: true, subtree: true })
@@ -328,6 +395,7 @@ function useRowsBelow() {
     return () => {
       cancelAnimationFrame(frame)
       list.removeEventListener("scroll", measure)
+      unfade?.()
       mo.disconnect()
       ro?.disconnect()
     }
@@ -341,8 +409,8 @@ function useRowsBelow() {
     const next = Array.from(list.querySelectorAll<HTMLElement>('[data-slot="heard-row"]')).find(
       (row) => row.getBoundingClientRect().bottom > bottom + 1,
     )
-    next?.scrollIntoView({ block: "start", behavior: "smooth" })
-    next?.focus({ preventScroll: true })
+    next?.scrollIntoView({ block: "start", behavior: scrollBehavior() })
+    if (next) keepFocus(next, focusHoldsKeys(), { preventScroll: true })
   }
 
   /** In a strip the cards run sideways, so a plain mouse wheel moves them too. */
@@ -358,6 +426,7 @@ function useRowsBelow() {
 export function DetectionsPanel() {
   const entries = useEntries()
   const { listRef, below, seeMore, wheel } = useRowsBelow()
+  const { rows, tooSoon } = useSteadyRows(listRef, entries)
 
   return (
     // A strip under 72px tall trims its padding so a card's 44px row fits.
@@ -373,13 +442,7 @@ export function DetectionsPanel() {
         title="Heard today"
         className={TITLE_GIVES_WAY}
         menu={
-          <DropdownMenuItem
-            disabled={entries.length === 0}
-            onSelect={() => {
-              detectionActions.clearDetections()
-              useSongDetectionStore.getState().clearSongDetections()
-            }}
-          >
+          <DropdownMenuItem disabled={entries.length === 0} onSelect={clearHeardToday}>
             <Trash2Icon />
             Clear heard today
           </DropdownMenuItem>
@@ -392,7 +455,11 @@ export function DetectionsPanel() {
         <div
           ref={listRef}
           onWheel={wheel}
-          className="min-h-0 flex-1 overflow-y-auto piece-strip:overflow-x-auto piece-strip:overflow-y-hidden"
+          onClickCapture={tooSoon}
+          onDoubleClickCapture={tooSoon}
+          // The margin and padding leave room for the ring around a focused card, and
+          // on the right for the scroll bar, which would come close over Show.
+          className="-m-1 -mr-3 min-h-0 flex-1 scroll-px-1 fade-edges overflow-y-auto p-1 pr-3 piece-strip:overflow-x-auto piece-strip:overflow-y-hidden piece-strip:[--fade:0px]"
         >
           <div className="flex min-h-full flex-col gap-2 piece-strip:flex-row">
             {entries.length === 0 && (
@@ -402,11 +469,11 @@ export function DetectionsPanel() {
                 detail="Verses Hark hears are listed here, ready to show."
               />
             )}
-            {entries.map((e, i) =>
+            {rows.map((e) =>
               e.kind === "song" ? (
-                <SongDetectionRow key={e.key} detection={e.detection} newest={i === 0} />
+                <SongDetectionRow key={e.key} detection={e.detection} newest={e === entries[0]} />
               ) : (
-                <DetectionRow key={e.key} detection={e.detection} newest={i === 0} />
+                <DetectionRow key={e.key} detection={e.detection} newest={e === entries[0]} />
               ),
             )}
           </div>
@@ -418,7 +485,7 @@ export function DetectionsPanel() {
             className="flex h-10 shrink-0 items-center gap-2 pl-3 piece-strip:hidden"
           >
             <span className="min-w-0 flex-1 truncate text-sm leading-[1.4] tracking-[-0.005em] text-text-2">
-              {below} earlier · scroll for more
+              {below} earlier
             </span>
             <Button variant="secondary" onClick={seeMore} title="Scroll to the earlier ones">
               See all

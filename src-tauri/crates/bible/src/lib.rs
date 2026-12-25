@@ -1,7 +1,7 @@
 //! Bible database access for the Hark application.
 //!
-//! Stores and reads Bible translations, books, verses and cross-references
-//! in `SQLite`. Full-text search uses FTS5 with BM25 ranking.
+//! Stores and reads Bible translations, books and verses, and hymnals, in
+//! `SQLite`. Full-text search uses FTS5 with BM25 ranking.
 //!
 //! # Key types
 //!
@@ -14,7 +14,6 @@ pub mod error;
 pub mod db;
 pub mod lookup;
 pub mod search;
-pub mod crossref;
 pub mod songs;
 pub mod hymnals;
 pub mod reference;
@@ -173,13 +172,18 @@ pub mod testing {
     /// [`bible_with`] plus the word index, so live word search can find John 3:16.
     pub fn bible_with_words(translations: &[(i64, &str)]) -> (BibleDb, TempDb) {
         let (db, file) = bible_with(translations);
+        index_words(&file);
+        (db, file)
+    }
+
+    /// Make the word index of a Bible from [`bible_with`], once all its verses are in.
+    pub fn index_words(file: &TempDb) {
         let conn = Connection::open(file.path()).unwrap();
         conn.execute_batch(
             "CREATE VIRTUAL TABLE verses_fts USING fts5(text); \
              INSERT INTO verses_fts (rowid, text) SELECT id, text FROM verses;",
         )
         .unwrap();
-        (db, file)
     }
 
     /// Build a seeded `BibleDb` for tests with only the bundled DB attached.

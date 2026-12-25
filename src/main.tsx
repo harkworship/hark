@@ -4,8 +4,8 @@ import { applyMode } from "@/lib/mode"
 
 applyMode()
 
-// A file dropped outside a drop target would open in the window and replace
-// Hark. Boot can wait on the backend, so the guard starts before it, once.
+// A file or link dropped outside a drop target would open in the window and
+// replace Hark. Boot can wait on the backend, so the guard starts before it, once.
 startFileDropGuard()
 
 // Dev builds expose key stores on window for automated drives over CDP. The
@@ -36,7 +36,7 @@ let started = false
 function start() {
   if (started) return
   started = true
-  Promise.all([import("react-dom/client"), import("@/lib/boot")])
+  Promise.all([import("react-dom/client"), import("@/app/boot")])
     .then(([{ createRoot }, { boot }]) => boot(createRoot(document.getElementById("root")!)))
     .catch((e: unknown) => {
       // Only a damaged install gets here. Say so instead of loading forever.

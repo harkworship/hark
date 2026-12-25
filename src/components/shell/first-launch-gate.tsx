@@ -1,11 +1,25 @@
-import { lazy, Suspense, useState } from "react"
-import { tourOffer, useSetup } from "@/lib/first-launch"
-import { useSetupCovers } from "@/lib/setup-covers"
+import { useState } from "react"
+import { loadLater } from "@/components/load-later"
+import { Overlay } from "@/components/overlay"
+import { setup, setupShowing, tourOffer, useSetup } from "@/engine/first-launch"
+import { useSetupCovers } from "@/engine/setup-covers"
 import { useSettingsStore } from "@/stores/settings-store"
 
-const Setup = lazy(() =>
-  import("@/components/shell/first-launch").then((m) => ({ default: m.FirstLaunch })),
-)
+const Setup = loadLater(() => import("@/components/shell/first-launch").then((m) => m.FirstLaunch))
+
+/** Setup, or the tour offer after it, is due. */
+function useDue(): boolean {
+  const covering = useSetupCovers()
+  const done = useSettingsStore((s) => s.setupDone)
+  const offered = useSettingsStore((s) => s.tourOffered)
+  const finished = useSetup((s) => s.finished)
+  return covering || tourOffer(done, offered, finished)
+}
+
+function putAway() {
+  if (setupShowing()) setup.hide()
+  else useSettingsStore.getState().setTourOffered(true)
+}
 
 /**
  * First launch setup and the tour offer after it. Most launches need neither,
@@ -15,17 +29,14 @@ const Setup = lazy(() =>
  */
 export function FirstLaunch() {
   const covering = useSetupCovers()
-  const done = useSettingsStore((s) => s.setupDone)
-  const offered = useSettingsStore((s) => s.tourOffered)
-  const finished = useSetup((s) => s.finished)
-  const open = covering || tourOffer(done, offered, finished)
+  const open = useDue()
   const [wanted, setWanted] = useState(open)
   if (open && !wanted) setWanted(true)
   if (!wanted) return null
   return (
-    <Suspense fallback={covering ? <Cover /> : null}>
-      <Setup />
-    </Suspense>
+    <Overlay name="Setup" useOpen={useDue} close={putAway}>
+      <Setup fallback={covering ? <Cover /> : null} />
+    </Overlay>
   )
 }
 

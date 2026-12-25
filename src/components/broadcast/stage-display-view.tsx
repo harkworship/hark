@@ -1,15 +1,46 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { listen } from "@tauri-apps/api/event"
-import { followState, hideSelf } from "@/lib/screens"
+import { all, reportListenFailures } from "@/engine/tauri"
+import { followState, ndiDrawing, tellOperator } from "@/lib/screens"
 import { StageLayout } from "./stage-layout"
+import { fitFontSize } from "@/lib/song-style"
 import { wrapText } from "@/lib/verse-renderer"
-import { NdiCanvasCapturer } from "@/lib/ndi-capture"
+import { useNdiCapture } from "@/hooks/use-ndi-capture"
 import { IdentifyBadge } from "@/components/broadcast/identify-badge"
-import { getNdiStatus, NDI_CONFIG_EVENT, NDI_OUTPUT_IDS } from "@/lib/ndi-status"
-import { currentOf, type LivePayload, type StageData } from "@/lib/stage-sync"
+import { NDI_OUTPUT_IDS } from "@/lib/ndi-status"
+import { currentOf, nextLine, type LivePayload, type StageData } from "@/lib/stage-text"
 
 const clockText = (now: number) =>
   new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+
+/** The biggest the current words go out to the stage feed, in pixels. */
+const WORDS_SIZE = 88
+const wordsFont = (size: number) => `600 ${size}px system-ui, sans-serif`
+const lineHeight = (size: number) => Math.round(size * 1.22)
+
+/** Words wrapped at the size that fits them. The picture is drawn every second, mostly with the same ones. */
+interface Fitted {
+  text: string
+  room: number
+  size: number
+  lines: string[]
+}
+
+/** Wrap the words at the biggest size that keeps them all within `room`, so none are cut off. */
+function fitWords(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  width: number,
+  room: number,
+  last: { current: Fitted | null },
+): Fitted {
+  if (last.current?.text === text && last.current.room === room) return last.current
+  const wrap = (size: number) => {
+    ctx.font = wordsFont(size)
+    return wrapText(ctx, text, width)
+  }
+  const { size } = fitFontSize(WORDS_SIZE, 1, (at) => wrap(at).length * lineHeight(at) <= room)
+  return (last.current = { text, room, size, lines: wrap(size) })
+}
 
 /**
  * Stage display, the confidence monitor. Shows the current content large, the
@@ -30,13 +61,16 @@ export function StageDisplayView() {
   /** Bumped on every draw. The clock redraws each second, so NDI reads the
    *  canvas about once a second and sends that frame again in between. */
   const ndiVersionRef = useRef(0)
+  const fittedRef = useRef<Fitted | null>(null)
   /** See-through NDI: leave the canvas clear so only the words go out. */
   const seeThroughRef = useRef(false)
 
+  const [ndi] = useState(() => ndiDrawing("stage"))
+
   // Draws the hidden 1920×1080 canvas for the stage NDI source.
-  const drawStage = useCallback(() => {
+  const paintStage = useCallback(() => {
     const canvas = ndiCanvasRef.current
-    if (!canvas) return
+    if (!canvas || !ndi.feedOn()) return
     const ctx = canvas.getContext("2d")
     if (!ctx) return
     ndiVersionRef.current += 1
@@ -76,16 +110,19 @@ export function StageDisplayView() {
       y += 152
     }
 
+    // The words, as big as they can be with all of them above the next item.
+    const nextY = H - 250
+    const { size, lines } = fitWords(ctx, current.text, W - 160, nextY - y, fittedRef)
     ctx.fillStyle = "#fff"
-    const size = current.text.length > 200 ? 64 : 88
-    ctx.font = `600 ${size}px system-ui, sans-serif`
-    for (const line of wrapText(ctx, current.text, W - 160).slice(0, 6)) {
+    ctx.font = wordsFont(size)
+    for (const line of lines) {
       ctx.fillText(line, 80, y, W - 160)
-      y += Math.round(size * 1.22)
+      y += lineHeight(size)
     }
 
     // Next item, along the bottom.
-    const nextY = H - 250
+    const line = nextLine(data)
+    if (!line) return
     ctx.strokeStyle = "rgba(255,255,255,0.2)"
     ctx.lineWidth = 2
     ctx.beginPath()
@@ -94,11 +131,7 @@ export function StageDisplayView() {
     ctx.stroke()
     ctx.fillStyle = "rgba(255,255,255,0.45)"
     ctx.font = "600 36px system-ui, sans-serif"
-    ctx.fillText(
-      (data?.next ? `Next: ${data.next.label}` : "End of plan").toUpperCase(),
-      80,
-      nextY + 26,
-    )
+    ctx.fillText(line.toUpperCase(), 80, nextY + 26)
     if (data?.next) {
       ctx.fillStyle = "rgba(255,255,255,0.75)"
       ctx.font = "500 54px system-ui, sans-serif"
@@ -108,77 +141,51 @@ export function StageDisplayView() {
         ny += 66
       }
     }
-  }, [])
+  }, [ndi])
+
+  const drawStage = useCallback(() => ndi.run(paintStage), [ndi, paintStage])
 
   // The live payload gives the current item. Stage data gives the next item and message.
   useEffect(() => {
-    const unfollowLive = followState<LivePayload>("live-output-changed", "get_live_output", (p) => {
-      payloadRef.current = p
-      setPayload(p)
-      drawStage()
-    })
-    const unfollowStage = followState<StageData>("stage-data-changed", "get_stage_data", (d) => {
-      stageDataRef.current = d
-      setStageData(d)
-      drawStage()
-    })
-
-    // Esc hides the stage display, for when it covers the operator's screen.
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") hideSelf("stage")
-    }
-    window.addEventListener("keydown", onKey)
-
-    return () => {
-      unfollowLive()
-      unfollowStage()
-      window.removeEventListener("keydown", onKey)
-    }
+    return reportListenFailures(
+      (e) => tellOperator({ screen: "stage", what: "content" }, e),
+      () =>
+        all([
+          followState<LivePayload>("live-output-changed", "get_live_output", (p) => {
+            payloadRef.current = p
+            setPayload(p)
+            drawStage()
+          }),
+          followState<StageData>("stage-data-changed", "get_stage_data", (d) => {
+            stageDataRef.current = d
+            setStageData(d)
+            // The clock may have rested until now.
+            setNow(Date.now())
+            drawStage()
+          }),
+        ]),
+    )
   }, [drawStage])
 
-  // Refresh the clock and the NDI canvas every second.
+  // Refresh the clock and the NDI canvas every second. While the window is
+  // hidden nobody sees its clock, so only a running NDI feed is drawn.
   useEffect(() => {
     const t = setInterval(() => {
-      setNow(Date.now())
+      if (stageDataRef.current?.shown !== false) setNow(Date.now())
       drawStage()
     }, 1000)
     return () => clearInterval(t)
   }, [drawStage])
 
-  // Capture the hidden canvas while the "stage" NDI session is live.
-  useEffect(() => {
-    const capturer = new NdiCanvasCapturer()
-    let cancelled = false
-    const reconcile = async () => {
-      const status = await getNdiStatus(NDI_OUTPUT_IDS.stage)
-      if (cancelled) return
-      if (status?.active) {
-        if (seeThroughRef.current !== status.seeThrough) {
-          seeThroughRef.current = status.seeThrough
-          drawStage()
-        }
-        capturer.start(() => ndiCanvasRef.current, {
-          outputId: NDI_OUTPUT_IDS.stage,
-          width: status.width,
-          height: status.height,
-          fps: status.fps,
-          version: () => ndiVersionRef.current,
-        })
-      } else {
-        capturer.stop()
-      }
-    }
-    void reconcile()
-    const unlisten = listen(NDI_CONFIG_EVENT, () => void reconcile())
-    return () => {
-      cancelled = true
-      capturer.stop()
-      void unlisten.then((fn) => fn())
-    }
-  }, [drawStage])
+  useNdiCapture(NDI_OUTPUT_IDS.stage, {
+    canvas: ndiCanvasRef,
+    version: ndiVersionRef,
+    seeThrough: seeThroughRef,
+    drawing: ndi,
+    redraw: drawStage,
+  })
 
   const current = currentOf(payload, now)
-  const next = stageData?.next ?? null
   const message = stageData?.message ?? ""
 
   return (
@@ -198,7 +205,7 @@ export function StageDisplayView() {
         }}
       />
 
-      <StageLayout current={current} clock={clockText(now)} message={message} next={next} />
+      <StageLayout current={current} clock={clockText(now)} message={message} coming={stageData} />
     </div>
   )
 }

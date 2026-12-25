@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use rosc::{OscPacket, OscMessage};
 
-use crate::coerce::parse_osc;
+use crate::coerce::{is_release, parse_osc};
 use crate::command::{CommandSink, Source};
 use crate::error::CommandError;
 
@@ -13,6 +13,9 @@ use crate::error::CommandError;
 /// stop. `stop` wakes it with an empty packet, so this is only a fallback for
 /// a wake that never arrives.
 const WAKE_FALLBACK: Duration = Duration::from_secs(1);
+/// Far longer in tests, so a stop that only the fallback ended can't pass for one a
+/// packet ended, however busy the machine is.
+const READ_TIMEOUT: Duration = if cfg!(test) { Duration::from_secs(20) } else { WAKE_FALLBACK };
 /// How deep bundles may nest. Real controllers send one level, so this only
 /// stops a crafted packet from recursing until the stack is gone.
 const MAX_BUNDLE_DEPTH: usize = 8;
@@ -20,6 +23,8 @@ const MAX_BUNDLE_DEPTH: usize = 8;
 /// command in hand was slow. Half the fallback, so a busy laptop's slow but
 /// delivered wake doesn't trip it.
 const WAKE_LOST: Duration = Duration::from_millis(500);
+/// How long the listener waits after a failed read before it reads again.
+const AFTER_FAILURE: Duration = Duration::from_millis(100);
 
 /// Configuration for the OSC listener.
 #[derive(Debug, Clone)]
@@ -70,16 +75,53 @@ impl OscHandle {
             }
         }
     }
-
-    /// Check if the listener is still running.
-    pub fn is_active(&self) -> bool {
-        self.active.load(Ordering::SeqCst)
-    }
 }
 
 impl Drop for OscHandle {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// Run the commands in each packet until `active` clears. `pause` waits a moment after
+/// a failed read, so a broken socket isn't asked again at a full core's speed.
+fn listen<S: CommandSink>(
+    active: &AtomicBool,
+    sink: &S,
+    mut receive: impl FnMut(&mut [u8]) -> std::io::Result<usize>,
+    pause: impl Fn(),
+) {
+    let mut buf = [0u8; 4096];
+
+    while active.load(Ordering::SeqCst) {
+        let received = receive(&mut buf);
+        // A packet that lands as remote is turned off must not run.
+        if !active.load(Ordering::SeqCst) {
+            break;
+        }
+        let size = match received {
+            Ok(size) => size,
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock
+                || e.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                continue;
+            }
+            Err(e) => {
+                log::debug!("OSC recv error: {e}");
+                pause();
+                continue;
+            }
+        };
+
+        let packet = match rosc::decoder::decode_udp(&buf[..size]) {
+            Ok((_rest, packet)) => packet,
+            Err(e) => {
+                log::debug!("OSC decode error: {e:?}");
+                continue;
+            }
+        };
+
+        handle_packet(&packet, sink, active, 0);
     }
 }
 
@@ -121,21 +163,20 @@ where
 {
     let bind_addr = format!("{}:{}", config.host, config.port);
 
-    let socket = UdpSocket::bind(&bind_addr).map_err(|e| {
-        CommandError::Server(format!("Failed to bind OSC on {bind_addr}: {e}"))
-    })?;
+    let socket = UdpSocket::bind(&bind_addr)
+        .map_err(|e| CommandError::no_server(format_args!("OSC can't listen on {bind_addr}: {e}")))?;
 
-    let local = socket.local_addr().map_err(|e| {
-        CommandError::Server(format!("Failed to read the OSC address: {e}"))
-    })?;
+    let local = socket
+        .local_addr()
+        .map_err(|e| CommandError::no_server(format_args!("OSC can't read its address: {e}")))?;
     let bound_port = local.port();
     // set_ip keeps a link-local IPv6 bind's scope id.
     let mut wake = local;
     wake.set_ip(wake_ip(local.ip()));
 
     socket
-        .set_read_timeout(Some(WAKE_FALLBACK))
-        .map_err(|e| CommandError::Server(format!("Failed to set read timeout: {e}")))?;
+        .set_read_timeout(Some(READ_TIMEOUT))
+        .map_err(|e| CommandError::no_server(format_args!("OSC can't set its read timeout: {e}")))?;
 
     let active = Arc::new(AtomicBool::new(true));
     let thread_active = active.clone();
@@ -144,42 +185,15 @@ where
         .name("osc-listener".into())
         .spawn(move || {
             log::info!("OSC listener started on {local}");
-
-            let mut buf = [0u8; 4096];
-
-            while thread_active.load(Ordering::SeqCst) {
-                let received = socket.recv_from(&mut buf);
-                // A packet that lands as remote is turned off must not run.
-                if !thread_active.load(Ordering::SeqCst) {
-                    break;
-                }
-                let (size, _src) = match received {
-                    Ok(result) => result,
-                    Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock
-                        || e.kind() == std::io::ErrorKind::TimedOut =>
-                    {
-                        continue;
-                    }
-                    Err(e) => {
-                        log::debug!("OSC recv error: {e}");
-                        continue;
-                    }
-                };
-
-                let packet = match rosc::decoder::decode_udp(&buf[..size]) {
-                    Ok((_rest, packet)) => packet,
-                    Err(e) => {
-                        log::debug!("OSC decode error: {e:?}");
-                        continue;
-                    }
-                };
-
-                handle_packet(&packet, &*sink, &thread_active, 0);
-            }
-
+            listen(
+                &thread_active,
+                &*sink,
+                |buf| socket.recv_from(buf).map(|(size, _from)| size),
+                || std::thread::sleep(AFTER_FAILURE),
+            );
             log::info!("OSC listener on {local} stopped");
         })
-        .map_err(|e| CommandError::Server(format!("Failed to spawn OSC thread: {e}")))?;
+        .map_err(|e| CommandError::no_server(format_args!("OSC can't start its thread: {e}")))?;
 
     Ok(OscStartResult {
         handle: OscHandle {
@@ -226,6 +240,9 @@ fn handle_packet(packet: &OscPacket, sink: &dyn CommandSink, active: &AtomicBool
 
 /// Parse a single OSC message and send the resulting command to the sink.
 fn handle_message(msg: &OscMessage, sink: &dyn CommandSink) {
+    if is_release(&msg.addr, &msg.args) {
+        return;
+    }
     match parse_osc(&msg.addr, &msg.args) {
         Ok(cmd) => {
             if let Err(e) = sink.send(&cmd, Source::Pad) {
@@ -241,6 +258,9 @@ fn handle_message(msg: &OscMessage, sink: &dyn CommandSink) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rosc::OscType;
+    use std::cell::Cell;
+    use std::io::ErrorKind;
     use std::sync::Mutex;
 
     struct MockSink {
@@ -260,9 +280,43 @@ mod tests {
     }
 
     impl CommandSink for MockSink {
-        fn emit(&self, event: &str, _payload: &str, _source: Source) -> Result<(), CommandError> {
+        fn emit(&self, event: &str, _payload: &str, source: Source) -> Result<(), CommandError> {
+            assert_eq!(source, Source::Pad, "{event}");
             self.commands.lock().unwrap().push(event.to_string());
             Ok(())
+        }
+    }
+
+    fn message(addr: &str, args: Vec<OscType>) -> OscMessage {
+        OscMessage { addr: addr.into(), args }
+    }
+
+    #[test]
+    fn letting_go_of_a_pad_button_is_not_a_second_press() {
+        for addr in ["/hark/next", "/hark/prev", "/hark/show", "/hark/hide"] {
+            let sink = MockSink::new();
+            // TouchOSC sends 1 on the press and 0 when the finger lifts.
+            handle_message(&message(addr, vec![OscType::Float(1.0)]), &sink);
+            handle_message(&message(addr, vec![OscType::Float(0.0)]), &sink);
+            assert_eq!(sink.command_count(), 1, "{addr}");
+            for up in [OscType::Int(0), OscType::Long(0), OscType::Double(0.0), OscType::Bool(false)] {
+                handle_message(&message(addr, vec![up]), &sink);
+            }
+            assert_eq!(sink.command_count(), 1, "{addr}");
+            // A light touch on a pad that measures pressure is still a press, and so is a
+            // message with no value.
+            handle_message(&message(addr, vec![OscType::Float(0.3)]), &sink);
+            handle_message(&message(addr, vec![]), &sink);
+            assert_eq!(sink.command_count(), 3, "{addr}");
+        }
+    }
+
+    #[test]
+    fn zero_still_turns_a_switch_off() {
+        for addr in ["/hark/blank", "/hark/on_air", "/hark/confidence"] {
+            let sink = MockSink::new();
+            handle_message(&message(addr, vec![OscType::Float(0.0)]), &sink);
+            assert_eq!(sink.command_count(), 1, "{addr}");
         }
     }
 
@@ -276,10 +330,10 @@ mod tests {
 
         let mut result = start_osc_listener(config, sink).expect("should bind");
         assert!(result.bound_port > 0);
-        assert!(result.handle.is_active());
+        assert!(result.handle.active.load(Ordering::SeqCst));
 
         result.handle.stop();
-        assert!(!result.handle.is_active());
+        assert!(!result.handle.active.load(Ordering::SeqCst));
     }
 
     #[test]
@@ -297,9 +351,8 @@ mod tests {
         assert_eq!(wake_note(wake, &Ok(0), WAKE_LOST), None);
     }
 
-    /// Under this, a packet ended the wait. The read timeout would take about
-    /// 950 ms here, and a loaded machine can take hundreds of ms to schedule.
-    const WOKEN: Duration = Duration::from_millis(800);
+    /// Under this, a packet ended the wait, not the read timeout.
+    const WOKEN: Duration = Duration::from_secs(10);
 
     #[test]
     fn a_stop_wakes_the_listener_at_once() {
@@ -308,6 +361,11 @@ mod tests {
             ["0.0.0.0", "127.0.0.1", "[::]", "[::1]", "[::ffff:127.0.0.1]", "[::ffff:0.0.0.0]"];
         let ipv6 = UdpSocket::bind("[::1]:0").is_ok();
         for host in hosts {
+            // A Mac reports this one back as `::`, so its wake goes to `::1`,
+            // which it can't hear. The app only binds 0.0.0.0, so that's fine.
+            if cfg!(target_os = "macos") && host == "[::ffff:0.0.0.0]" {
+                continue;
+            }
             let config = OscConfig { port: 0, host: host.into() };
             let Ok(mut result) = start_osc_listener(config, Arc::new(MockSink::new())) else {
                 // Skip only with no IPv6 at all, or a mapped address on Windows,
@@ -365,6 +423,13 @@ mod tests {
         assert_eq!(*sink.sent.lock().unwrap(), 1);
     }
 
+    fn wait_for_a_command(sink: &MockSink) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while sink.command_count() == 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// A command that lands after remote is turned off must not run, even when
     /// it, not the wake, is what ends the wait in `recv`.
     #[test]
@@ -379,10 +444,7 @@ mod tests {
         // One command that runs shows the listener is up. The pause lets it get
         // back to waiting in `recv`.
         sender.send_to(&encoded, to).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while sink.command_count() == 0 && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait_for_a_command(&sink);
         assert_eq!(sink.command_count(), 1);
         std::thread::sleep(Duration::from_millis(50));
         // Turn off without the wake, as if the command beat it to the socket.
@@ -420,9 +482,7 @@ mod tests {
             .send_to(&encoded, format!("127.0.0.1:{port}"))
             .unwrap();
 
-        // Give the listener thread time to process
-        std::thread::sleep(Duration::from_millis(200));
-
+        wait_for_a_command(&sink);
         assert!(sink.command_count() > 0, "Should have received at least one command");
 
         let mut handle = result.handle;
@@ -442,7 +502,27 @@ mod tests {
         };
 
         let result = start_osc_listener(config, sink);
-        assert!(result.is_err(), "Should fail when port is already in use");
+        let said = result.err().expect("Should fail when port is already in use").to_string();
+        assert!(said.starts_with("This computer didn't let Hark use the network."), "{said}");
+    }
+
+    #[test]
+    fn a_socket_that_keeps_failing_is_not_read_again_at_once() {
+        let active = AtomicBool::new(true);
+        let (reads, pauses) = (Cell::new(0), Cell::new(0));
+        listen(
+            &active,
+            &MockSink::new(),
+            |_| {
+                reads.set(reads.get() + 1);
+                active.store(reads.get() < 4, Ordering::SeqCst);
+                // Nothing sent in time is not a failure.
+                Err(if reads.get() == 1 { ErrorKind::TimedOut } else { ErrorKind::ConnectionReset }.into())
+            },
+            || pauses.set(pauses.get() + 1),
+        );
+        // The last read lands as the listener stops, so nothing waits for it.
+        assert_eq!((reads.get(), pauses.get()), (4, 2));
     }
 
     #[test]

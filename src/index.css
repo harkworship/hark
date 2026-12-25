@@ -1,6 +1,5 @@
 @import "tailwindcss";
 @import "tw-animate-css";
-@import "shadcn/tailwind.css";
 @import "@fontsource-variable/inter";
 @import "@fontsource-variable/source-serif-4";
 @import "@fontsource-variable/source-serif-4/wght-italic.css";
@@ -9,6 +8,48 @@
 /* Geist stays loaded because built-in output themes use it. */
 @import "@fontsource-variable/geist";
 @import "@fontsource/geist-mono";
+
+/* State variants the Radix and shadcn/ui parts are written with (MIT, ui.shadcn.com). */
+@custom-variant data-open {
+  &:where([data-state="open"]),
+  &:where([data-open]:not([data-open="false"])) {
+    @slot;
+  }
+}
+@custom-variant data-closed {
+  &:where([data-state="closed"]),
+  &:where([data-closed]:not([data-closed="false"])) {
+    @slot;
+  }
+}
+@custom-variant data-checked {
+  &:where([data-state="checked"]),
+  &:where([data-checked]:not([data-checked="false"])) {
+    @slot;
+  }
+}
+@custom-variant data-disabled {
+  &:where([data-disabled="true"]),
+  &:where([data-disabled]:not([data-disabled="false"])) {
+    @slot;
+  }
+}
+@custom-variant data-active {
+  &:where([data-state="active"]),
+  &:where([data-active]:not([data-active="false"])) {
+    @slot;
+  }
+}
+@custom-variant data-horizontal {
+  &:where([data-orientation="horizontal"]) {
+    @slot;
+  }
+}
+@custom-variant data-vertical {
+  &:where([data-orientation="vertical"]) {
+    @slot;
+  }
+}
 
 /* Caveat, a hand-drawn face for the Chalkboard song look. Latin only.
    SIL Open Font License 1.1, see src/assets/fonts/OFL-Caveat.txt. */
@@ -353,10 +394,17 @@
  */
 @theme inline {
   --font-sans: "Inter Variable", "Inter", system-ui, sans-serif;
-  --font-heading: "Barlow Condensed", "Inter Variable", sans-serif;
   --font-display: "Barlow Condensed", "Inter Variable", sans-serif;
   --font-serif: "Source Serif 4 Variable", Georgia, serif;
   --font-mono: "Geist Mono", ui-monospace, monospace;
+
+  /* The pulse of a live or heard dot, which can run for a whole service. It
+     moves in 175 ms steps, because WebKitGTK repaints the window for every
+     frame of a smooth one (see the loader's note). */
+  --animate-pulse: pulse 2.1s steps(6) infinite;
+  /* A turning icon takes the same 175 ms steps, an eighth of a turn each, so
+     one that shows while Hark listens costs no more than the pulse does. */
+  --animate-spin: spin 1.4s steps(8) infinite;
 
   --color-canvas: var(--mono-canvas);
   --color-on-canvas: var(--mono-text-on-canvas);
@@ -391,8 +439,6 @@
   --color-sel-muted: var(--mono-selection-text-muted);
   --color-scroll-thumb: var(--mono-scroll-thumb);
   --color-live: #ff3b30;
-  --color-live-hover: #ff6259;
-  --color-live-pressed: #e8392f;
   /* Ink, not white: white on live red is only 3.5:1. */
   --color-on-live: #0b0b0b;
   --color-action: #38d6ff;
@@ -530,9 +576,29 @@
     white-space: pre;
     user-select: none;
   }
+  /* Marked words take the white of anything selected. The system's own colour
+     is a red on Ubuntu, which reads as on air. */
+  ::selection {
+    background: var(--color-sel);
+    color: var(--color-sel-text);
+  }
+  /* Words on a slide keep their colour while marked, on a light slide too. */
+  [data-studio-text-editor]::selection,
+  [data-studio-text-editor] ::selection {
+    background: color-mix(in srgb, var(--color-action) 45%, transparent);
+    color: currentcolor;
+  }
+  /* A double click on a row shows it, so it marks no word there. */
+  [data-row],
+  [data-slot="heard-row"] {
+    @apply select-none;
+  }
   /* One focus look everywhere: an ink gap, then a chalk ring, so it shows on
-     the grey canvas and on black cards. Controls draw it as shadow-focus. */
-  :focus-visible {
+     the grey canvas and on black cards. Controls take this outline off and
+     draw both as shadow-focus. A bare field in a bar of its own takes it off
+     and draws nothing, so the ink gap goes with it, or it would sit there as a
+     dark box. `:where` keeps this as weak as it was. */
+  :focus-visible:where(:not(.outline-none)) {
     outline: 2px solid var(--color-focus);
     outline-offset: 2px;
     box-shadow: 0 0 0 2px var(--color-ink);
@@ -715,33 +781,27 @@
   }
 }
 
-/* The Slides strip fades the side that has more tiles to scroll to, far
-   enough that the count over it covers no text the operator can read. The
-   strip sets the two lengths. It scrolls sideways, or down when it wraps. */
-[data-slot="slide-strip"] {
-  --fade-before: 0px;
-  --fade-after: 0px;
-  mask-image: linear-gradient(
-    to right,
-    transparent,
-    #000 var(--fade-before),
-    #000 calc(100% - var(--fade-after)),
-    transparent
-  );
-}
-[data-slot="slide-strip"][data-more-before] {
-  --fade-before: 4rem;
-}
-[data-slot="slide-strip"][data-more-after] {
-  --fade-after: 4rem;
-}
-@container slides (min-height: 304px) {
-  [data-slot="slide-strip"] {
+/* A scrolling box fades the ends that hide more, instead of slicing a row off
+   flat. src/lib/fade-edges.ts marks them. A row brought into view stops clear
+   of the fade, which is shallow in a box little taller than one row. A list
+   that always stops with a whole row at the top sets --fade-top to 0. */
+@utility fade-edges {
+  --fade: clamp(0px, 100% - 34px, min(24px, 12%));
+  --fade-above: 0px;
+  --fade-below: 0px;
+  scroll-padding-block: var(--fade);
+  &[data-more-above] {
+    --fade-above: var(--fade-top, var(--fade));
+  }
+  &[data-more-below] {
+    --fade-below: var(--fade);
+  }
+  &:is([data-more-above], [data-more-below]) {
     mask-image: linear-gradient(
       to bottom,
       transparent,
-      #000 var(--fade-before),
-      #000 calc(100% - var(--fade-after)),
+      #000 var(--fade-above),
+      #000 calc(100% - var(--fade-below)),
       transparent
     );
   }

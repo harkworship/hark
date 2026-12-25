@@ -1,5 +1,13 @@
-import { describe, it, expect, vi } from "vitest"
-import { atEnd, trimStart, nativeLoop, reachedOut, syncVideo } from "@/lib/media-trim"
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest"
+import {
+  atEnd,
+  loopFromOut,
+  loopFromStart,
+  trimStart,
+  nativeLoop,
+  reachedOut,
+  syncVideo,
+} from "@/lib/media-trim"
 import type { MediaItem } from "@/types"
 
 function video(patch: Partial<MediaItem> = {}): MediaItem {
@@ -140,6 +148,25 @@ describe("syncVideo", () => {
     expect(v.play).toHaveBeenCalledTimes(1)
   })
 
+  it("makes no seek or restart before the clip has loaded", () => {
+    const v = Object.assign(video(), { readyState: 0 })
+    let applied = syncVideo(v, { ...base, inPoint: 5 }, null, false)
+    applied = syncVideo(v, { ...base, inPoint: 5, restartToken: 1 }, applied, false)
+    syncVideo(v, { ...base, restartToken: 1, seekToken: 2, seekTime: 30 }, applied, false)
+    expect(v.currentTime).toBe(12)
+    expect(v.play).toHaveBeenCalled()
+  })
+
+  it("stops a seek to the end just before it, where there is a picture to show", () => {
+    const v = Object.assign(video(), { duration: 20 })
+    const applied = syncVideo(v, base, null, false)
+    syncVideo(v, { ...base, seekToken: 1, seekTime: 20 }, applied, false)
+    expect(v.currentTime).toBeCloseTo(19.95)
+    Object.assign(v, { duration: 0.01 })
+    syncVideo(v, { ...base, seekToken: 2, seekTime: 20 }, applied, false)
+    expect(v.currentTime).toBe(0)
+  })
+
   it("restarts at the in-point and seeks on a new seek token", () => {
     const v = video()
     let applied = syncVideo(v, { ...base, inPoint: 5 }, null, false)
@@ -152,5 +179,137 @@ describe("syncVideo", () => {
       false,
     )
     expect(v.currentTime).toBe(30)
+  })
+})
+
+describe("a looping player that never starts again", () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.stubGlobal("window", { __HARK_MEDIA__: "http://127.0.0.1:41234/tok" })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  /** A player that stopped at its end. */
+  const player = () => {
+    const v = {
+      currentTime: 10,
+      isConnected: true,
+      paused: true,
+      play: vi.fn(() => Promise.resolve(void (v.paused = false))),
+      pause: vi.fn(() => void (v.paused = true)),
+    }
+    return v
+  }
+  type Player = ReturnType<typeof player>
+  const el = (v: Player) => v as unknown as HTMLVideoElement
+  /** Time goes by and the picture moves with it. */
+  const plays = (v: Player, seconds: number) => {
+    for (let i = 0; i < seconds * 10; i++) {
+      v.currentTime += 0.1
+      vi.advanceTimersByTime(100)
+    }
+  }
+  /** Time goes by and the picture stands still. */
+  const stands = (seconds: number) => void vi.advanceTimersByTime(seconds * 1000)
+  const loop = video({ loop: true })
+  const trimmed = video({ loop: true, inPoint: 2, outPoint: 8 })
+
+  it("is paused and played again until it moves", () => {
+    const v = player()
+    loopFromStart(el(v), loop)
+    v.play.mockClear()
+    stands(1)
+    expect(v.pause).toHaveBeenCalledTimes(1)
+    expect(v.play).toHaveBeenCalledTimes(1)
+    expect(v.paused).toBe(false)
+    stands(1)
+    expect(v.pause).toHaveBeenCalledTimes(2)
+    plays(v, 5)
+    expect(v.pause).toHaveBeenCalledTimes(2)
+  })
+
+  it("is freed again when it stands still long after the loop", () => {
+    const v = player()
+    loopFromStart(el(v), loop)
+    plays(v, 60)
+    expect(v.pause).not.toHaveBeenCalled()
+    stands(2)
+    expect(v.pause).toHaveBeenCalled()
+  })
+
+  it("is not watched where the fault is not", () => {
+    vi.stubGlobal("window", {})
+    const v = player()
+    loopFromStart(el(v), loop)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("is freed when it stands still somewhere else than its start", () => {
+    const v = player()
+    loopFromStart(el(v), loop)
+    v.currentTime = 10
+    stands(2)
+    expect(v.pause).toHaveBeenCalledTimes(1)
+  })
+
+  it("is freed at an out-point too", () => {
+    const v = Object.assign(player(), { paused: false })
+    loopFromOut(el(v), trimmed)
+    expect(v.currentTime).toBe(2)
+    expect(v.paused).toBe(false)
+    v.pause.mockClear()
+    v.play.mockClear()
+    stands(1)
+    expect(v.pause).toHaveBeenCalledTimes(1)
+    expect(v.play).toHaveBeenCalledTimes(1)
+  })
+
+  it("is left alone once it has ended", () => {
+    const v = Object.assign(player(), { ended: false })
+    loopFromStart(el(v), loop)
+    v.ended = true
+    stands(60)
+    expect(v.pause).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("is not touched when it plays on, however short the loop", () => {
+    const v = player()
+    for (let i = 0; i < 20; i++) {
+      v.paused = true
+      loopFromStart(el(v), loop)
+      plays(v, 0.5)
+    }
+    plays(v, 5)
+    expect(v.pause).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(1)
+  })
+
+  it("stays paused when the operator pauses it, or when it was paused already", () => {
+    const v = player()
+    loopFromStart(el(v), loop)
+    v.play.mockClear()
+    v.pause()
+    stands(60)
+    expect(v.play).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+
+    v.currentTime = 9
+    loopFromOut(el(v), trimmed)
+    expect(v.currentTime).toBe(2)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(v.play).not.toHaveBeenCalled()
+  })
+
+  it("is let go once it is out of the page", () => {
+    const v = player()
+    loopFromStart(el(v), loop)
+    v.isConnected = false
+    stands(60)
+    expect(v.pause).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
   })
 })

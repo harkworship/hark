@@ -14,6 +14,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { forcedColorRules } from "@/test/forced-colors"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useOutputStore } from "@/stores/output-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import type { Song } from "@/types"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -44,6 +45,8 @@ describe("forced colours on the panels", () => {
   let root: Root
 
   beforeEach(() => {
+    // The room sees it only while a screen is on.
+    useOutputStore.setState({ outputOpen: true })
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     Element.prototype.scrollIntoView = () => {}
     document.body.innerHTML = ""

@@ -3,10 +3,10 @@ use std::time::{Duration, Instant};
 use crate::types::{Detection, DetectionSource};
 
 /// Detections below this confidence are dropped.
-const DEFAULT_CONFIDENCE_THRESHOLD: f64 = 0.45;
+const CONFIDENCE_THRESHOLD: f64 = 0.45;
 
 /// Detections at or above this confidence are auto-queued.
-pub(crate) const DEFAULT_AUTO_QUEUE_THRESHOLD: f64 = 0.80;
+pub(crate) const AUTO_QUEUE_THRESHOLD: f64 = 0.80;
 
 /// Minimum gap between auto-queued results, in milliseconds.
 const DEFAULT_COOLDOWN: Duration = Duration::from_millis(2_500);
@@ -30,8 +30,6 @@ pub struct MergedDetection {
 /// shows them right away. A cooldown stops a burst of them from flooding the
 /// screen.
 pub struct DetectionMerger {
-    confidence_threshold: f64,
-    auto_queue_threshold: f64,
     cooldown: Duration,
     last_auto_display: Option<Instant>,
 }
@@ -39,17 +37,15 @@ pub struct DetectionMerger {
 impl DetectionMerger {
     pub fn new() -> Self {
         Self {
-            confidence_threshold: DEFAULT_CONFIDENCE_THRESHOLD,
-            auto_queue_threshold: DEFAULT_AUTO_QUEUE_THRESHOLD,
             cooldown: DEFAULT_COOLDOWN,
             last_auto_display: None,
         }
     }
 
     /// Drops semantic hits that duplicate a direct hit, sorts by confidence,
-    /// and removes anything below `confidence_threshold`. Items at or above
-    /// `auto_queue_threshold` are auto-queued, unless the last auto-queue was
-    /// less than `cooldown_ms` ago.
+    /// and removes anything below [`CONFIDENCE_THRESHOLD`]. Items at or above
+    /// [`AUTO_QUEUE_THRESHOLD`] are auto-queued, unless the last auto-queue was
+    /// less than `cooldown` ago.
     pub fn merge(
         &mut self,
         mut direct: Vec<Detection>,
@@ -65,14 +61,14 @@ impl DetectionMerger {
         if all.is_empty() {
             return Vec::new();
         }
-        all.retain(|detection| detection.confidence >= self.confidence_threshold);
+        all.retain(|detection| detection.confidence >= CONFIDENCE_THRESHOLD);
         let now = Instant::now();
         let cooling_down = self.last_auto_display.is_some_and(|last| now.duration_since(last) < self.cooldown);
         all.into_iter()
             .map(|detection| {
                 // A whole chapter is never shown by itself, only put on the schedule, so it
                 // neither waits for nor starts the cooldown.
-                let sure = detection.confidence >= self.auto_queue_threshold;
+                let sure = detection.confidence >= AUTO_QUEUE_THRESHOLD;
                 let auto_queued = sure && (detection.is_chapter_only || !cooling_down);
                 if auto_queued && !detection.is_chapter_only {
                     self.last_auto_display = Some(now);
@@ -83,14 +79,6 @@ impl DetectionMerger {
                 }
             })
             .collect()
-    }
-
-    pub fn set_confidence_threshold(&mut self, threshold: f64) {
-        self.confidence_threshold = threshold;
-    }
-
-    pub fn set_auto_queue_threshold(&mut self, threshold: f64) {
-        self.auto_queue_threshold = threshold;
     }
 
     pub fn set_cooldown_ms(&mut self, ms: u64) {
@@ -123,7 +111,7 @@ pub(crate) fn rank(candidates: &mut Vec<Detection>) {
             // A vector hit weighed down below the floor (a prayer, no shared words) is no
             // agreement.
             if matches!(duplicate.source, DetectionSource::Semantic { .. })
-                && duplicate.confidence >= DEFAULT_CONFIDENCE_THRESHOLD
+                && duplicate.confidence >= CONFIDENCE_THRESHOLD
                 && !evidence.as_ref().is_some_and(|other| duplicate.confidence <= other.confidence)
             {
                 evidence = Some(duplicate);
@@ -199,6 +187,7 @@ mod tests {
             transcript_snippet: format!("{book_name} {chapter}:{verse_start}"),
             detected_at: 0,
             is_chapter_only: false,
+            from_memory: false,
         }
     }
 
@@ -307,6 +296,18 @@ mod tests {
     }
 
     #[test]
+    fn a_whole_chapter_neither_waits_for_nor_starts_the_cooldown() {
+        let mut merger = DetectionMerger::new();
+        let mut chapter = make_detection(43, "John", 3, 1, 0.96, DetectionSource::DirectReference);
+        chapter.is_chapter_only = true;
+        let verse = |v| make_detection(43, "John", 3, v, 0.96, DetectionSource::DirectReference);
+        assert!(merger.merge(vec![chapter.clone()], vec![])[0].auto_queued);
+        assert!(merger.merge(vec![verse(16)], vec![])[0].auto_queued, "said right after the chapter");
+        assert!(!merger.merge(vec![verse(17)], vec![])[0].auto_queued, "inside the cooldown");
+        assert!(merger.merge(vec![chapter], vec![])[0].auto_queued, "a chapter doesn't wait");
+    }
+
+    #[test]
     fn test_merger_auto_queue_below_threshold() {
         let mut merger = DetectionMerger::new();
 
@@ -360,6 +361,30 @@ mod tests {
         assert!((results[0].detection.confidence - 0.95).abs() < f64::EPSILON);
         assert!((results[1].detection.confidence - 0.90).abs() < f64::EPSILON);
         assert!((results[2].detection.confidence - 0.60).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn the_surest_way_a_verse_was_heard_is_the_one_kept() {
+        let verse = |confidence, source| make_detection(43, "John", 3, 1, confidence, source);
+        let mut chapter = verse(0.96, DetectionSource::DirectReference);
+        chapter.is_chapter_only = true;
+        // From the least sure to the surest: only its chapter named, its meaning, its words,
+        // its name.
+        let ways = [
+            chapter,
+            verse(0.94, DetectionSource::Semantic { similarity: 0.94 }),
+            verse(0.92, DetectionSource::QuoteMatch { score: 0.92 }),
+            verse(0.90, DetectionSource::DirectReference),
+        ];
+        for (at, surer) in ways.iter().enumerate() {
+            for other in &ways[..at] {
+                for mut heard in [vec![surer.clone(), other.clone()], vec![other.clone(), surer.clone()]] {
+                    rank(&mut heard);
+                    assert_eq!(heard.len(), 1);
+                    assert_eq!(source_order(&heard[0]), source_order(surer), "{surer:?} and {other:?}");
+                }
+            }
+        }
     }
 
     #[test]

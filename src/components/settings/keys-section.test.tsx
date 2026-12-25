@@ -107,6 +107,37 @@ describe("KeyField", () => {
     })
   })
 
+  describe("Paste new key, after the last one was rejected", () => {
+    const field = () => host.querySelector("input")!
+    const button = (name: string) =>
+      [...host.querySelectorAll("button")].find(
+        (b) => b.textContent?.trim() === name || b.getAttribute("aria-label") === name,
+      )!
+    const clipboard = (readText: () => Promise<string>) =>
+      Object.defineProperty(navigator, "clipboard", { value: { readText }, configurable: true })
+
+    beforeEach(() => {
+      useServiceKeys.setState({ deepgram: { status: "rejected", draft: "bad-key", request: 0 } })
+      act(() => root.render(<KeyField service="deepgram" />))
+    })
+
+    afterEach(() => void Reflect.deleteProperty(navigator, "clipboard"))
+
+    it.each([
+      ["may not read the clipboard", () => Promise.reject(new Error("denied"))],
+      ["finds nothing on it", () => Promise.resolve("  ")],
+    ])("empties the field for Ctrl+V when Hark %s", async (_when, readText) => {
+      clipboard(readText)
+      expect(field().value).toBe("bad-key")
+      expect(field().getAttribute("aria-invalid")).toBe("true")
+      await act(async () => button("Paste new key").click())
+      expect(field().value).toBe("")
+      expect(field().getAttribute("aria-invalid")).toBeNull()
+      expect(host.textContent).not.toContain("rejected")
+      expect(document.activeElement).toBe(field())
+    })
+  })
+
   it("says a saved key is saved, not connected, since it is checked only when saved", () => {
     useSettingsStore.setState({ deepgramApiKey: "dg-key-1234" })
     act(() => root.render(<KeysSection />))

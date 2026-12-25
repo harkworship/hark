@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
-import { listen } from "@tauri-apps/api/event"
-import { listenFailureReporter } from "@/engine/tauri"
+import { emit, listen } from "@tauri-apps/api/event"
+import { failureReporter } from "@/engine/tauri"
 
 /** The two fullscreen windows: the audience output and the stage display. */
 export type Screen = "live" | "stage"
@@ -86,6 +86,8 @@ export interface Placement {
   index: number | null
   /** The display the window reports it is on, read back after the move. Null when not asked for. */
   on: Display | null
+  /** The window is still being read back. Ask where it was shown to hear how that ended. */
+  checking?: boolean
   /** A hide came in while it showed, so the window stays hidden. */
   hidden?: boolean
 }
@@ -98,6 +100,30 @@ export const HIDDEN = "screen-hidden"
  * with that cut. The old frame is gone from the window by then.
  */
 export const FRAME_APPLIED = "live-output-applied"
+
+/**
+ * Sent by the room window a second after a frame came, with the number of the
+ * newest one (`LivePayload.push`). By then the frame before it has left, and a
+ * page that locked up on the way sends nothing.
+ */
+export const ROOM_ANSWERED = "live-output-answered"
+
+/** How long after a frame the room window answers. */
+const ANSWER_AFTER_MS = 1000
+
+/** Answers each new frame in the room window, once a second at most while they keep coming. */
+export function answerFrames(): (push: number | undefined) => void {
+  let newest: number | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return (push) => {
+    if (push === undefined || push === newest) return
+    newest = push
+    timer ??= setTimeout(() => {
+      timer = undefined
+      void emit(ROOM_ANSWERED, newest).catch(() => {})
+    }, ANSWER_AFTER_MS)
+  }
+}
 
 /**
  * Sent by the output window when its player for a clip starts playing. `take`
@@ -131,17 +157,91 @@ export interface MediaEnded {
 }
 
 /**
+ * Sent by a screen window that couldn't read or draw what it should show
+ * (`content`), couldn't load or play a file in it (`media`) or the picture of
+ * its theme (`theme`), couldn't give NDI its picture (`ndi`), or stayed up
+ * after Esc (`hide`). The room must never see an error, so the main window
+ * tells the operator.
+ */
+export const SCREEN_TROUBLE = "screen-trouble"
+
+export interface ScreenTrouble {
+  screen: Screen
+  what: "content" | "media" | "theme" | "ndi" | "hide"
+}
+
+/** Called from inside a fullscreen window, to have the main window say what went wrong. */
+export function tellOperator(trouble: ScreenTrouble, error: unknown) {
+  console.error(`[screens] ${trouble.screen} ${trouble.what}`, error)
+  void emit<ScreenTrouble>(SCREEN_TROUBLE, trouble).catch(() => {})
+}
+
+/**
+ * Runs the drawing a screen window does only for NDI. When that fails, the
+ * stream is behind and the screen is not, so that is what the operator hears,
+ * once until it works again or `feedStarted`: with no feed the main window
+ * doesn't pass it on. With no feed there is nobody to draw for, so what draws
+ * asks `feedOn` first.
+ */
+export function ndiDrawing(screen: Screen) {
+  let told = false
+  let on = false
+  return {
+    feedOn: () => on,
+    run: (draw: () => void) => {
+      try {
+        draw()
+        told = false
+      } catch (e) {
+        if (!told) tellOperator({ screen, what: "ndi" }, e)
+        told = true
+      }
+    },
+    feedStarted: () => {
+      on = true
+      told = false
+    },
+    feedStopped: () => {
+      on = false
+    },
+  }
+}
+
+/** How long a window that can't hear changes waits between asking for them. */
+export const ASK_MS = 1000
+
+/** For a window that can't hear changes: ask now, and again and again until the disposer runs. */
+export function keepAsking(ask: () => Promise<void>): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let on = true
+  const next = async () => {
+    await ask().catch((e: unknown) => console.error("[screens] could not ask", e))
+    if (on) timer = setTimeout(next, ASK_MS)
+  }
+  void next()
+  return () => {
+    on = false
+    clearTimeout(timer)
+  }
+}
+
+/**
  * Called from inside a fullscreen window. The backend hides it and then tells
  * the main window, so a failed hide never shows the screen as closed.
  */
 export function hideSelf(screen: Screen) {
-  void invoke(commands[screen].hide).catch(() => {})
+  void invoke(commands[screen].hide).catch((e: unknown) =>
+    tellOperator({ screen, what: "hide" }, e),
+  )
 }
 
 /**
  * Follow backend state from a screen window: listen for changes first, then
  * fetch the current value. The fetch only applies if no change arrived in the
- * meantime, so a slow snapshot never overwrites newer content.
+ * meantime, so a slow snapshot never overwrites newer content. A window that
+ * can't listen keeps asking instead. A fetch that fails is tried once more
+ * before it is reported. A value that `apply` can't put up is reported too.
+ * While asking, both are reported once until they work again.
  */
 export function followState<T>(
   event: string,
@@ -150,22 +250,59 @@ export function followState<T>(
 ): () => void {
   let heard = false
   let disposed = false
-  const failed = listenFailureReporter(event)
+  let told = false
+  let stopAsking = () => {}
+  const report = failureReporter()
+  const failed = (what: string, e: unknown) => {
+    if (!told) report(what, e)
+    told = true
+  }
+  /** Whether `apply` took it. */
+  const put = (value: T | null, changed: boolean) => {
+    try {
+      apply(value, changed)
+      told = false
+      return true
+    } catch (e) {
+      failed(`show ${event}`, e)
+      return false
+    }
+  }
   const unlisten = listen<T>(event, (e) => {
     heard = true
-    apply(e.payload ?? null, true)
+    told = false
+    put(e.payload ?? null, true)
   })
-  unlisten.catch((e: unknown) => {
-    if (!disposed) failed(e)
-  })
-  unlisten
-    .then(() => invoke<T | null>(command))
-    .then((value) => {
-      if (!heard && !disposed) apply(value ?? null, false)
-    })
-    .catch(() => {})
+  /** Hand what the backend has now to `take`, unless a change brought it first. */
+  const read = async (take: (value: T | null) => unknown, tries = 2): Promise<void> => {
+    let value: T | null
+    try {
+      value = await invoke<T | null>(command)
+    } catch (e) {
+      // A change that came in meanwhile brought everything, so nothing is missing.
+      if (heard || disposed) return
+      if (tries > 1) return read(take, tries - 1)
+      return failed(`read ${command}`, e)
+    }
+    if (heard || disposed) return
+    take(value ?? null)
+  }
+  /** Read over and over, and put up only what is new. */
+  const ask = () => {
+    if (disposed) return
+    let last: string | undefined
+    stopAsking = keepAsking(() =>
+      read((value) => {
+        const now = JSON.stringify(value)
+        if (now === last) told = false
+        else if (put(value, last !== undefined)) last = now
+      }),
+    )
+  }
+  unlisten.then(() => read((value) => put(value, false)), ask)
   return () => {
     disposed = true
+    stopAsking()
     void unlisten.then((off) => off()).catch(() => {})
   }
 }

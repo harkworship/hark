@@ -89,7 +89,7 @@ export function SliderRow({
           onValueChange={(v) => {
             if (armed.current) onStart?.()
             armed.current = false
-            onChange(v[0])
+            onChange(v[0]!)
           }}
         />
       </div>

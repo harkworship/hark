@@ -49,6 +49,8 @@ const CODE_TRIES = 8
 // The biggest picture kept, in bytes. Matches Hark's own limit, and sits well
 // under the 1 MiB a Worker may receive in one WebSocket message.
 const MAX_PICTURE = 768 * 1024
+// Event streams one Hark may have open, as many as its own phone server takes.
+const MAX_STREAMS = 128
 
 // The limits above, unless a test overrides them with `wrangler dev --var NAME:ms`.
 function tune(env: Env, name: string, fallback: number): number {
@@ -776,6 +778,7 @@ export class HostRoom extends DurableObject<Env> {
           },
         }
         this.streams.add(stream)
+        this.makeRoom()
         const snap = this.status[role ?? "operator"]
         if (snap !== undefined) stream.send(`event: status\ndata:${JSON.stringify(snap)}\n\n`)
         if (this.picture && role !== "preacher") stream.send(pictureEvent(this.picture))
@@ -789,6 +792,17 @@ export class HostRoom extends DurableObject<Env> {
     return new Response(body, {
       headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
     })
+  }
+
+  // Over the limit, end the oldest stream and never refuse the new one: a phone
+  // that lost its signal leaves its old stream behind and has to get back in.
+  // A phone that was still there connects again by itself.
+  private makeRoom() {
+    if (this.streams.size <= MAX_STREAMS) return
+    const [oldest] = this.streams
+    if (!oldest) return
+    this.dropStream(oldest)
+    oldest.close()
   }
 
   private dropStream(s: Stream) {

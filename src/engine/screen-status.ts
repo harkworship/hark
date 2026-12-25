@@ -54,6 +54,10 @@ export interface StatusInput {
 const withDisplay = (state: string, display: string | null) =>
   display ? `${state} · ${display}` : state
 
+/** Waiting is for a display that is gone. One that is there, or may be, needs a look. */
+export const lostStatus = (name: string, why: LostWhy = "missing") =>
+  why === "missing" ? `Waiting for ${name}` : `Check ${name}`
+
 /** What each screen says about itself, for the menu, the setup rail and the top bar. */
 export function screenRows({ main, stage, ndi }: StatusInput): ScreenRow[] {
   const row = (r: Omit<ScreenRow, "lost"> & { lost?: string | null }): ScreenRow => ({
@@ -66,7 +70,7 @@ export function screenRows({ main, stage, ndi }: StatusInput): ScreenRow[] {
         screen: "main",
         on: true,
         dot: "warn",
-        status: `Waiting for ${main.lost}`,
+        status: lostStatus(main.lost, main.lostWhy),
         problem: true,
         lost: main.lost,
         lostWhy: main.lostWhy,
@@ -89,7 +93,7 @@ export function screenRows({ main, stage, ndi }: StatusInput): ScreenRow[] {
         screen: "stage",
         on: true,
         dot: "warn",
-        status: `Waiting for ${stage.lost}`,
+        status: lostStatus(stage.lost, stage.lostWhy),
         problem: true,
         lost: stage.lost,
         lostWhy: stage.lostWhy,

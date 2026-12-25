@@ -100,8 +100,6 @@ const TEXT: [string, string][] = [
   ["color-on-action", "color-action-hover"],
   ["color-on-action", "color-action-pressed"],
   ["color-on-live", "color-live"],
-  ["color-on-live", "color-live-hover"],
-  ["color-on-live", "color-live-pressed"],
   ["color-live", "mono-surface-card"],
   ["color-hear", "mono-surface-card"],
   ["color-warning", "mono-surface-card"],
@@ -173,7 +171,7 @@ describe("Mono focus", () => {
       new RegExp(`--shadow-focus: 0 0 0 2px #0b0b0b, 0 0 0 4px ${chalk};`),
     )
     expect(css).toMatch(
-      /:focus-visible \{\s*outline: 2px solid var\(--color-focus\);\s*outline-offset: 2px;\s*box-shadow: 0 0 0 2px var\(--color-ink\);/,
+      /:focus-visible:where\(:not\(\.outline-none\)\) \{\s*outline: 2px solid var\(--color-focus\);\s*outline-offset: 2px;\s*box-shadow: 0 0 0 2px var\(--color-ink\);/,
     )
   })
 })
@@ -279,6 +277,17 @@ describe("Mono row hover", () => {
       const src = readFileSync(join(dir, file), "utf8")
       expect(src, file).not.toMatch(/hover:bg-control\//)
     }
+  })
+})
+
+describe("Mono rows", () => {
+  it("marks words in the white of a selection, not the system's colour, which can be red", () => {
+    expect(css).toMatch(/\n {2}::selection \{\s*background: var\(--color-sel\);/)
+    expect(css).toMatch(/\[data-studio-text-editor\] ::selection \{\s*background: color-mix\(/)
+  })
+
+  it("marks no word in a row that is double clicked to show it", () => {
+    expect(css).toMatch(/\[data-row\],\s*\[data-slot="heard-row"\] \{\s*@apply select-none;/)
   })
 })
 

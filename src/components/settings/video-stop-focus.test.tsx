@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react"
 import { createRoot } from "react-dom/client"
-import { beforeAll, expect, it, vi } from "vitest"
+import { beforeAll, beforeEach, expect, it, vi } from "vitest"
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
@@ -10,9 +10,10 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: vi.fn(() => Promise.resolve()),
 }))
 
-import { applyNdiOutput, readNdiFeeds } from "@/lib/ndi-lifecycle"
-import { useNdiStore } from "@/stores/ndi-store"
-import { VideoSection } from "./video-section"
+let applyNdiOutput: typeof import("@/lib/ndi-lifecycle").applyNdiOutput
+let readNdiFeeds: typeof import("@/lib/ndi-lifecycle").readNdiFeeds
+let useNdiStore: typeof import("@/stores/ndi-store").useNdiStore
+let VideoSection: typeof import("./video-section").VideoSection
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
@@ -22,12 +23,19 @@ beforeAll(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
 })
 
+// Loaded again for each test, as after a webview reload: the NDI lifecycle
+// remembers what was asked of each feed.
+beforeEach(async () => {
+  vi.resetModules()
+  ;({ applyNdiOutput, readNdiFeeds } = await import("@/lib/ndi-lifecycle"))
+  ;({ useNdiStore } = await import("@/stores/ndi-store"))
+  ;({ VideoSection } = await import("./video-section"))
+})
+
 const button = (name: string) =>
   [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === name)
 const status = () => document.querySelector('[role="status"]')?.textContent
 
-// Module state in the NDI lifecycle starts fresh in this file, as it does
-// after a webview reload.
 it("keeps focus on Stop feed when its stop fails and the read-back finds the feed still on", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {})
   let statusFails = true

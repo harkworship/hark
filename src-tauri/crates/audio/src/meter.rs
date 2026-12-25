@@ -23,3 +23,23 @@ pub fn compute_level(samples: &[f32]) -> AudioLevel {
         peak: peak.clamp(0.0, 1.0),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::compute_level;
+
+    #[test]
+    fn the_meter_reads_loudness_and_the_loudest_moment_either_way() {
+        for (samples, rms, peak) in [
+            (&[][..], 0.0, 0.0),
+            (&[0.0; 4], 0.0, 0.0),
+            (&[0.5, -0.5, 0.5, -0.5], 0.5, 0.5),
+            (&[0.0, 0.0, 0.0, -0.8], 0.4, 0.8),
+            (&[3.0, -3.0], 1.0, 1.0),
+        ] {
+            let level = compute_level(samples);
+            assert!((level.rms - rms).abs() < 1e-6, "{samples:?}: {level:?}");
+            assert!((level.peak - peak).abs() < 1e-6, "{samples:?}: {level:?}");
+        }
+    }
+}

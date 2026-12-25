@@ -37,7 +37,7 @@ impl DeepgramRestClient {
         timeout: Duration,
     ) -> Result<Self, SttError> {
         let tls = native_tls::TlsConnector::new().map_err(|error| {
-            SttError::ConnectionFailed(format!("Could not start the REST client: {error}"))
+            SttError::ConnectionFailed(format!("Couldn't start the REST client: {error}"))
         })?;
         let connecting = Arc::default();
         Ok(Self {
@@ -144,7 +144,7 @@ fn build(
         .connect_timeout(timeout / 2)
         .build()
         .map_err(|error| {
-            SttError::ConnectionFailed(format!("Could not start the REST client: {error}"))
+            SttError::ConnectionFailed(format!("Couldn't start the REST client: {error}"))
         })
 }
 

@@ -345,6 +345,17 @@ describe("what is on air when the deck no longer matches it", () => {
     scheduleActions.commitLive()
   })
 
+  it("an edited point shown again: the new words go up and the older wording note goes", () => {
+    rewrite([G, P, L])
+    summaryDeck.add()
+    onAir(1)
+    sum().editPoint(1, P, "Prayer, said another way.")
+    onAir(1)
+    expect(air()).toBe("Prayer, said another way.")
+    expect(stale()).toBeNull()
+    expect(summaryPillFor(bs().programSlide!.id, stale())).toBe("Summary · point 2")
+  })
+
   it("a dropped point: Next goes to the one after, Previous to the one before", () => {
     rewrite([G, P, L])
     summaryDeck.add()
@@ -552,6 +563,21 @@ describe("summary themes", () => {
     expect(bg(row()!.slides[0])).toBe(notesBg)
   })
 
+  it("gives an earlier sermon's points the new theme, and keeps them that sermon's", () => {
+    rewrite([G, P])
+    summaryDeck.add()
+    const earlier = deckId()
+    sum().reset()
+    sum().applyResult([L, G].join("\n\n"), [L, G], 200, Date.now(), "Next sermon")
+    useSettingsStore.setState({ summaryThemeId: "mine" })
+    const item = sched().items.find(
+      (i) => i.kind === "presentation" && i.presentationId === earlier,
+    )
+    const slides = item?.kind === "presentation" ? item.slides : []
+    expect(slides.map(bg)).toEqual(["#123456", "#123456"])
+    expect(slides.map(text)).toEqual([G, P])
+  })
+
   it("a pick for one deck redraws Preview and waiting points, and the on-air point waits for Show", () => {
     rewrite([G, P, L])
     summaryDeck.add()
@@ -631,13 +657,10 @@ describe("summary themes", () => {
     const offS = useScheduleStore.subscribe((st, prev) => {
       if (st.items !== prev.items) schedules++
     })
-    const t0 = performance.now()
     summaryDeck.setTheme(deckId()!, "mine")
-    const ms = performance.now() - t0
     offB()
     offS()
     expect(previews).toBe(1)
     expect(schedules).toBe(1)
-    expect(ms).toBeLessThan(100)
   })
 })

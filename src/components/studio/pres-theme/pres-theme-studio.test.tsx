@@ -47,6 +47,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 }))
 
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { pass } from "@/test/clock"
 import { ThemeDesigner } from "@/components/broadcast/theme-designer"
 import { useBroadcastStore } from "@/stores"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
@@ -67,10 +68,6 @@ import type {
 import { SlidesStudio } from "../slides/slides-studio"
 import { studioUi } from "../slides/studio-ui"
 import { isDirty, openTheme, presThemeUi } from "./actions"
-
-// Each test mounts the whole studio and draws real canvases, which takes a
-// few seconds when the full suite shares the machine.
-vi.setConfig({ testTimeout: 15_000 })
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
@@ -134,6 +131,7 @@ function mount() {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers()
   Object.assign(disk, { hold: null, fail: false, themeWrites: 0, libWrites: 0, saved: null })
   usePresentationStore.setState({
     themes: [...BUILTIN_PRESENTATION_THEMES],
@@ -163,6 +161,7 @@ afterEach(() => {
   bs().setDesignerOpen(false)
   ps().closeThemeDesigner()
   usePresentationStore.setState({ isEditorOpen: false, draft: null })
+  vi.useRealTimers()
 })
 
 function nameOf(el: Element): string {
@@ -227,9 +226,7 @@ function pointer(target: EventTarget, type: string, init: MouseEventInit = {}) {
 }
 
 /** Let a write reach the disk and come back. */
-async function written(ms = 0) {
-  await act(() => new Promise<void>((r) => setTimeout(r, ms)))
-}
+const written = (ms = 0) => pass(ms)
 
 const studio = () => get("dialog", "Presentation theme studio")
 const doneButton = () => get("button", "Done") as HTMLButtonElement
@@ -265,7 +262,7 @@ describe("Presentation theme Studio", () => {
     // No page strip, no Master toggle, no Preview, no Templates.
     expect(all("button", "Preview")).toHaveLength(0)
     expect(all("button", "Templates")).toHaveLength(0)
-    expect(all("group", "Slides. Arrows go between them.")).toHaveLength(0)
+    expect(all("group", /^Slides\. /)).toHaveLength(0)
     for (const t of ["Themes", "Elements", "Text", "Uploads", "Background", "Layers"])
       expect(get("button", t)).toBeTruthy()
   })
@@ -292,7 +289,7 @@ describe("Presentation theme Studio", () => {
     expect(ps().themeEditingId).toBeNull()
     expect(ps().isEditorOpen).toBe(true)
     // The deck Studio has its page strip back, and no theme Default styles.
-    expect(get("group", "Slides. Arrows go between them.")).toBeTruthy()
+    expect(get("group", /^Slides\. /)).toBeTruthy()
     expect(all("button", "Default styles")).toHaveLength(0)
     act(() => ps().closeEditor())
   })
@@ -312,6 +309,40 @@ describe("Presentation theme Studio", () => {
     expect(ps().themeEditingId).toBeNull()
     expect(ps().draft).toBeNull()
     expect(presThemeUi.get().savedMaster).toBeNull()
+  })
+
+  describe.each(["Presentation", "Sermon summary"])("tried again after a crash, %s", (kind) => {
+    /** The crash card takes the studio away, and Try again draws a new one. */
+    const again = () => {
+      act(() => root.unmount())
+      host.remove()
+      mount()
+    }
+
+    beforeEach(() => {
+      act(() => usePresentationStore.setState({ themes: [...ALL_BUILTIN_THEMES] }))
+      if (kind !== "Presentation") switchTo(kind)
+    })
+
+    it("finds the edits as they were, still unsaved", () => {
+      const id = open()
+      click(get("button", "Elements"))
+      click(get("button", "Add square"))
+      act(() => ps().setThemeDraftName("Easter"))
+      const edited = master()
+      again()
+      expect(open()).toBe(id)
+      expect(master()).toBe(edited)
+      expect(get("button", "Name: Easter. Rename")).toBeTruthy()
+      expect(isDirty()).toBe(true)
+      click(get("button", "Undo"))
+      expect(master().elements).toHaveLength(edited.elements.length - 1)
+    })
+
+    it("has nothing to save when nothing was edited", () => {
+      again()
+      expect(isDirty()).toBe(false)
+    })
   })
 
   it("shows the themes as tiles, marks the default and opens one on click", () => {
@@ -412,7 +443,7 @@ describe("Presentation theme Studio", () => {
       await written()
       expect(disk.themeWrites).toBe(1)
       expect(bar().textContent).toContain("All changes saved")
-      expect((disk.saved as PresentationTheme[]).map((t) => t.name)).toEqual(["Black"])
+      expect((disk.saved as PresentationTheme[]).map((t) => t.name)).toEqual(["Black copy"])
     })
 
     it("keeps an edit made while the save was out as unsaved", async () => {
@@ -454,7 +485,7 @@ describe("Presentation theme Studio", () => {
       click(doneButton())
       await written()
       expect(island.get().errors.map((e) => e.title)).toEqual([
-        "Could not save the presentation themes",
+        "Couldn't save the presentation themes",
       ])
     })
 
@@ -628,6 +659,30 @@ describe("Presentation theme Studio", () => {
       expect(isDirty()).toBe(false)
     })
 
+    it("a save that fails doesn't mark a theme opened meanwhile Not saved", async () => {
+      let release!: () => void
+      disk.hold = new Promise<void>((r) => (release = r))
+      disk.fail = true
+      addTextBox()
+      click(doneButton())
+      await written()
+      act(() => openTheme(ps().themes.find((t) => t.builtin && t.id !== open())!.id))
+      release()
+      await written()
+      expect(isDirty()).toBe(false)
+      addTextBox()
+      expect(bar().textContent).toContain("Unsaved changes")
+    })
+
+    it("zooms out from the size on the stage after another theme is opened", () => {
+      act(() => openTheme(ps().themes.find((t) => t.builtin && t.id !== open())!.id))
+      const page = document.querySelector<HTMLElement>("[data-studio-canvas]")!
+      // The stage fits the slide at 59%, so the next step out is 50%.
+      expect(Math.round(parseFloat(page.style.width) / 19.2)).toBe(59)
+      key(studio(), "-", { ctrlKey: true })
+      expect(Math.round(parseFloat(page.style.width) / 19.2)).toBe(50)
+    })
+
     it("Delete removes the selected element and undo brings it back", () => {
       addTextBox()
       act(() => ps().setSelection([texts()[0].id]))
@@ -697,6 +752,20 @@ describe("Presentation theme Studio", () => {
       expect(document.body.textContent).toContain("Presentation theme · Used for new presentations")
     })
 
+    it("says a new theme isn't saved until it is, even with nothing changed on it", async () => {
+      click(get("button", "New theme"))
+      expect(get("status", /Unsaved changes/)).toBeTruthy()
+      // Leaving would lose it, so it asks.
+      switchTo("Scripture")
+      click(get("button", "Keep editing"))
+      expect(open()).toBe("new")
+
+      click(doneButton())
+      await written()
+      expect(userThemes().map((t) => t.name)).toEqual(["New theme"])
+      expect(get("status", /All changes saved/)).toBeTruthy()
+    })
+
     it("deletes one of your themes after a question, and not a built-in", async () => {
       addTextBox()
       click(doneButton())
@@ -715,6 +784,22 @@ describe("Presentation theme Studio", () => {
       expect(open()).toBe(BUILTIN.id)
     })
 
+    it("gives the keys to the slide when the theme whose bin was pressed is gone", async () => {
+      addTextBox()
+      click(doneButton())
+      await written()
+      const mine = userThemes()[0]
+      click(get("button", "Themes"))
+      const bin = get("button", `Delete ${mine.name}`)
+      act(() => bin.focus())
+      click(bin)
+      const yes = get("button", "Delete theme")
+      act(() => yes.focus())
+      click(yes)
+      await written(32)
+      expect(document.activeElement).toBe(document.querySelector("[data-studio-canvas]"))
+    })
+
     it("sends the default back to the first built-in when its theme is deleted", async () => {
       addTextBox()
       click(doneButton())
@@ -723,6 +808,9 @@ describe("Presentation theme Studio", () => {
       act(() => ps().setDefaultPresentationTheme(mine.id))
       click(get("button", "Themes"))
       click(get("button", `Delete ${mine.name}`))
+      expect(get("alertdialog", /^Delete /).textContent).toContain(
+        `${BUILTIN.name} takes its place`,
+      )
       click(get("button", "Delete theme"))
       expect(ps().defaultPresentationThemeId).toBe(BUILTIN.id)
     })
@@ -821,9 +909,11 @@ describe("Presentation theme Studio", () => {
   describe("the master transition", () => {
     it("is saved in the theme", async () => {
       click(get("button", "Transition"))
-      expect(get("complementary", "Transition")).toBeTruthy()
+      const panel = get("complementary", "Transition")
+      expect(panel.textContent).toContain("Pick one to give this theme its own.")
       click(get("button", "Fade"))
       expect(master().transition?.type).toBe("fade")
+      expect(panel.textContent).not.toContain("the default in Screens")
       click(doneButton())
       await written()
       expect(userThemes()[0].master.transition?.type).toBe("fade")
@@ -909,6 +999,20 @@ describe("Sermon summary theme Studio", () => {
     expect(withTitle.parentElement!.getAttribute("title")).toBe("Turn the sermon title on first")
     click(radio("Sermon title", "Top"))
     expect((radio("Point number", "With title") as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it("moves between a role's places with the arrow keys", () => {
+    click(get("button", "Text"))
+    click(radio("Sermon title", "Off"))
+    click(radio("Point number", "Off"))
+    const at = radio("Point number", "Off")
+    act(() => at.focus())
+    act(() => {
+      at.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }))
+      vi.advanceTimersByTime(0)
+    })
+    expect(document.activeElement).toBe(radio("Point number", "Big"))
+    expect(master().summary!.number).toBe("big")
   })
 
   it("leaves an Off role out of the master's sample", () => {

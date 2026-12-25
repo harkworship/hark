@@ -17,7 +17,7 @@ A series kit pairs artwork with type and leaves clear space for the words. In Bu
 | Modern Worship     | Centred capitals and violet stage lighting       |
 | Kids Ministry      | A smiling sun, rainbow and bold blue letters     |
 
-This page describes what is in the code. The kit data is in `src/lib/kits/`, the Builder side is in `src/lib/ai-deck/`. Kit applied by hand in the Slide Studio is not built (see "By hand").
+This page describes what is in the code. The kit data is in `src/lib/kits/`, the Builder side is in `src/engine/ai-deck/`. Kit applied by hand in the Slide Studio is not built (see "By hand").
 
 ## What ships
 
@@ -27,7 +27,7 @@ This page describes what is in the code. The kit data is in `src/lib/kits/`, the
 - **Kit data.** `linocut.ts`, `collage.ts`, `luminist.ts`, `engraving.ts` and `samples.ts`, generated from the designer's dump by `scripts/kits-convert.ts`. Do not edit them by hand. Run `node scripts/kits-convert.ts` and then `npx prettier --write src/lib/kits/*.ts`. The dump left room for words over the art in a few frames, so long text could run into Linocut's birds and sun or Collage's torn paper. `art-fixes.ts` corrects those frames, measured against the art, and `index.ts` applies it when it builds `KITS`.
 - **Additional kits.** `collection.ts` defines the eight newer styles. Each has three backgrounds with its own text widths and 13 frames, including alternate point and scripture layouts. The previews show the title “Grace and Truth” rendered with Hark’s slide renderer.
 - **Kit code.** `render.ts` fits and places a frame, `fit.ts` holds floors and break ranking, `meter.ts` measures and wraps, `lockup.ts` builds the series title, `deck.ts` turns roles and words into slides and decks.
-- **Builder.** `src/lib/ai-deck/build-kit.ts` builds a deck from a plan, `plan.ts`, `prompts.ts`, `run.ts` and `verse.ts` carry the request, the cleaning and the Bible fill.
+- **Builder.** `src/engine/ai-deck/build-kit.ts` builds a deck from a plan, `plan.ts`, `prompts.ts`, `run.ts` and `verse.ts` carry the request, the cleaning and the Bible fill.
 
 ### Photography
 

@@ -1,4 +1,4 @@
-import { outputs } from "@/engine"
+import { mainSwitch } from "@/engine/main-switch"
 import { summaryLabel, useSummaryDeck } from "@/engine/summary-deck"
 import { staleNote } from "@/lib/summary-points"
 import { cn } from "@/lib/utils"
@@ -18,27 +18,35 @@ import {
   RoomOffTag,
 } from "@/components/ui/monitor"
 import { useBroadcastStore, useScheduleStore } from "@/stores"
-import { feedCarries, isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
-import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
-import { useNdiFeeds } from "@/stores/ndi-store"
+import { isOnAir, programTheme } from "@/stores/broadcast-store"
+import { programShowsItem } from "@/stores/schedule-store"
+import { roomKeptFrame, roomShowsRetained, useOutputStore } from "@/stores/output-store"
+import { useUiStore } from "@/stores/ui-store"
+import { useReachesRoom } from "@/stores/reaches-room"
 import { isNonWide } from "@/lib/screen-geometry"
 import { totalClickSteps } from "@/lib/element-builds"
 import { visibleSlides } from "@/lib/presentation-migrate"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { useSlideFit } from "@/hooks/use-slide-fit"
 import { transitionDurationSeconds } from "@/lib/transition"
+import { placeOf } from "./slide-strip/parts"
+import { useBlankNote } from "./slide-strip/sides"
 import { MonitorIcon, MonitorOffIcon, XIcon } from "lucide-react"
+
+/** Turning Main off asks first, and the Screens menu holds the question. */
+function switchMain(on: boolean) {
+  mainSwitch.change(on)
+  if (mainSwitch.isAsking()) useUiStore.getState().openScreensMenu()
+}
 
 /**
  * Program shows what is on the live output window. Only `take()` and
- * `clearProgram()` change it. "Open output" shows the fullscreen window and
- * "Black" blanks the screen without closing it.
+ * `clearProgram()` change it. Turning the main screen on shows the fullscreen
+ * window, and Blank blacks it out without closing it.
  */
 export function ProgramPanel() {
-  const themes = useBroadcastStore((s) => s.themes)
-  const scriptureThemeId = useBroadcastStore((s) => s.scriptureThemeId)
-  const songThemeId = useBroadcastStore((s) => s.songThemeId)
-  const programKind = useBroadcastStore((s) => s.programKind)
+  const theme = useBroadcastStore(programTheme)
+  const songTheme = useBroadcastStore((s) => s.themes.find((t) => t.id === s.songThemeId))
   const program = useBroadcastStore((s) => s.program)
   const programMedia = useBroadcastStore((s) => s.programMedia)
   const programSlide = useBroadcastStore((s) => s.programSlide)
@@ -48,57 +56,58 @@ export function ProgramPanel() {
   const programTransition = useBroadcastStore((s) => s.programTransition)
   const programBuildStep = useBroadcastStore((s) => s.programBuildStep)
 
-  const activeTheme = pickThemeForKind(themes, scriptureThemeId, songThemeId, programKind)
   const onAir = isOnAir({ program, programMedia, programSlide, programCountdown })
 
   const liveItem = useScheduleStore((s) => s.liveItem)
+  // The live item stays as the cursor under a countdown or anything else shown
+  // from outside the schedule, and none of its slides is on screen then.
+  const itemOnAir = useBroadcastStore((s) => programShowsItem(s, liveItem))
   const fit = useSlideFit()
   const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
   // A live slide the deck no longer shows leaves a gap. The counter then names
   // no place, since the cursor is not on air.
   const inGap = useScheduleStore((s) => s.liveGap !== null)
+  const songSlides =
+    liveItem?.kind === "song" ? slidesForItem(liveItem, undefined, songTheme, fit) : null
   const liveSlideCount =
-    liveItem?.kind === "song"
-      ? slidesForItem(
-          liveItem,
-          undefined,
-          themes.find((t) => t.id === songThemeId),
-          fit,
-        ).length
-      : liveItem?.kind === "presentation"
-        ? visibleSlides(liveItem.slides).length
-        : liveItem
-          ? 1
-          : 0
+    songSlides?.length ??
+    (liveItem?.kind === "presentation" ? visibleSlides(liveItem.slides).length : liveItem ? 1 : 0)
   const totalBuilds = totalClickSteps(programSlide)
 
   const outputOpen = useOutputStore((s) => s.outputOpen)
-  // With Main and its NDI feed both off, what was taken reaches nobody, so the
-  // monitor goes amber instead of red, as the island pill does.
-  // The feed draws verses and song words only.
-  const feedOn =
-    useNdiFeeds((s) => s.audience.on || s.audience.unknown) &&
-    feedCarries({ program, programMedia, programSlide, programCountdown })
-  const reachesRoom = outputOpen || feedOn
+  const reachesRoom = useReachesRoom()
   const monitorSize = useOutputStore((s) => s.monitor?.size)
   const screenSize = isNonWide(monitorSize) ? monitorSize : undefined
   // After this window reloads, Program starts empty while the room screen may
   // still show what was sent before. Clear slide clears that too.
-  const retained = useOutputStore(roomShowsRetained) && !onAir
+  const retained = useOutputStore(roomKeptFrame) && !onAir
+  const roomEmpty = !useOutputStore(roomShowsRetained)
+  const blank = useBlankNote()
 
-  // A multi-slide item counts its slides. A single verse names what is on
-  // screen instead, as the reference bar over the monitor used to.
+  // A deck counts its slides, and a song names its part as Slides does. A single
+  // verse names what is on screen instead, as the reference bar over the monitor used to.
   const builds = totalBuilds > 0 ? `Build ${programBuildStep} of ${totalBuilds}` : null
   const pointLabel = onAir && !inGap ? summaryLabel(programSlide?.id) : null
+  const songPlace =
+    liveItem && songSlides?.[liveSlideIndex] && !inGap
+      ? placeOf(liveItem, songSlides, liveSlideIndex, null, undefined)
+      : null
   const stale = useSummaryDeck((s) => s.stale)
   const staleText = stale && onAir ? staleNote(stale) : null
   // A strip has no room for the empty state that says this, so the row does.
-  const roomNote = staleText ?? (retained ? "Still on the room screen" : null)
+  const roomNote =
+    staleText ??
+    (retained ? "Still on the room screen" : blank ? `Screen is blank. ${blank}` : null)
   // With nothing on screen there is no place to name, even though the live
   // item stays for the Slides piece to step.
   const placeLabel = onAir
-    ? (liveSlideCount > 1 || inGap
-        ? [pointLabel ?? `Slide ${inGap ? "–" : liveSlideIndex + 1} of ${liveSlideCount}`, builds]
+    ? (itemOnAir && (liveSlideCount > 1 || inGap)
+        ? [
+            pointLabel ??
+              songPlace ??
+              `Slide ${inGap ? "–" : liveSlideIndex + 1} of ${liveSlideCount}`,
+            builds,
+          ]
         : [program?.reference, builds]
       )
         .filter(Boolean)
@@ -107,8 +116,8 @@ export function ProgramPanel() {
 
   return (
     <div data-slot="program-panel" className={MONITOR_SHELL}>
-      {/* Clear slide is under the monitor. More keeps the room window's Show
-          output. The Slides piece steps the screen. */}
+      {/* Clear slide is under the monitor. More turns the main screen on and
+          off. The Slides piece steps the screen. */}
       <PanelHeader
         title="On screen"
         className={MONITOR_HEADER}
@@ -127,9 +136,9 @@ export function ProgramPanel() {
           )
         }
         menu={
-          <DropdownMenuItem onSelect={() => void outputs.toggle("live")}>
+          <DropdownMenuItem onSelect={() => switchMain(!outputOpen)}>
             {outputOpen ? <MonitorOffIcon /> : <MonitorIcon />}
-            {outputOpen ? "Hide output" : "Show output"}
+            {outputOpen ? "Turn off main screen…" : "Turn on main screen"}
           </DropdownMenuItem>
         }
       />
@@ -139,12 +148,13 @@ export function ProgramPanel() {
         <Monitor
           live={onAir && reachesRoom}
           warn={(onAir && !reachesRoom) || retained}
-          tag={onAir && (reachesRoom ? <OnAirTag /> : <RoomOffTag />)}
+          // On the dark fill, since a white slide can be behind it.
+          tag={onAir && (reachesRoom ? <OnAirTag /> : <RoomOffTag className="bg-control" />)}
         >
           <StagePreview
             className={screenSize ? "ring-1 ring-white/25" : STAGE_FIT}
             screenSize={screenSize}
-            theme={activeTheme}
+            theme={theme}
             verse={program}
             media={programMedia}
             slide={programSlide}
@@ -166,6 +176,14 @@ export function ProgramPanel() {
                   object="screen"
                   title="Still on the room screen"
                   detail="Hark reloaded, and the room screen kept what was showing before. Press Clear slide to clear it, or take something from Preview."
+                  compact
+                  className="piece-strip:hidden"
+                />
+              ) : blank ? (
+                <EmptyState
+                  object="screen"
+                  title="Screen is blank"
+                  detail={`${blank} Or take something from Preview to show it.`}
                   compact
                   className="piece-strip:hidden"
                 />
@@ -197,8 +215,8 @@ export function ProgramPanel() {
               // The operator reads why the room still has old words without hovering.
               staleText
                 ? "line-clamp-2 text-warning"
-                : retained
-                  ? "hidden text-warning piece-strip:line-clamp-2"
+                : roomNote
+                  ? cn("hidden piece-strip:line-clamp-2", retained ? "text-warning" : "text-text-2")
                   : "truncate text-text-2 [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:line-clamp-2 [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:whitespace-normal",
               "empty:hidden [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:w-full [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:flex-none",
             )}
@@ -211,7 +229,7 @@ export function ProgramPanel() {
           <Button
             variant="secondary"
             className={`${CIRCLE_DARK} @max-[304px]/controls:size-10 @max-[304px]/controls:px-0! @max-[80px]/controls:size-9!`}
-            disabled={!onAir && !retained}
+            disabled={!onAir && roomEmpty}
             title="Clear slide"
             onClick={() => useBroadcastStore.getState().clearProgram()}
           >

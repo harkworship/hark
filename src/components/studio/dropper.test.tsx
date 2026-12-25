@@ -4,9 +4,9 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { SlideGradient } from "@/types/presentation"
 import {
-  cssColourHex,
-  filterByHand,
+  cssColour,
   gradientHexAt,
+  pictureHexAt,
   setSlideSampler,
   stopReadingVideo,
   videoHexAt,
@@ -28,21 +28,12 @@ const blackToWhite = (type: SlideGradient["type"], angle: number): SlideGradient
 })
 
 describe("reading colours", () => {
-  it("works out brightness and contrast by hand, and nothing else", () => {
-    const f = filterByHand("brightness(1.2) contrast(1.5)")!
-    // 100 brightened to 120, then pushed away from the middle.
-    expect(f(100)).toBeCloseTo(116.25)
-    expect(f(250)).toBe(255)
-    expect(filterByHand("brightness(50%)")!(200)).toBe(100)
-    expect(filterByHand("grayscale(1) brightness(1.2)")).toBeNull()
-  })
-
   it("reads the browser's rgb and leaves out what can't be seen", () => {
-    expect(cssColourHex("rgb(255, 59, 48)")).toBe("#ff3b30")
-    expect(cssColourHex("rgba(56, 214, 255, 0.5)")).toBe("#38d6ff")
-    expect(cssColourHex("rgb(1 2 3 / 50%)")).toBe("#010203")
-    expect(cssColourHex("rgba(0, 0, 0, 0)")).toBeNull()
-    expect(cssColourHex("none")).toBeNull()
+    expect(cssColour("rgb(255, 59, 48)")).toEqual({ hex: "#ff3b30", alpha: 1 })
+    expect(cssColour("rgba(56, 214, 255, 0.5)")).toEqual({ hex: "#38d6ff", alpha: 0.5 })
+    expect(cssColour("rgb(1 2 3 / 50%)")).toEqual({ hex: "#010203", alpha: 0.5 })
+    expect(cssColour("rgba(0, 0, 0, 0)")).toBeNull()
+    expect(cssColour("none")).toBeNull()
   })
 
   it("reads a linear gradient the way CSS draws it", () => {
@@ -78,6 +69,40 @@ describe("reading colours", () => {
     // Older themes can hold any angle; they still land between 0 and 360.
     expect(editorGradient({ ...full, angle: 300 }).angle).toBe(30)
     expect(editorGradient({ ...full, angle: -200 }).angle).toBe(250)
+  })
+})
+
+describe("reading a picture", () => {
+  const RealImage = globalThis.Image
+  afterEach(() => {
+    globalThis.Image = RealImage
+  })
+
+  it("asks for a copy it may read, and has its colour once that has loaded", () => {
+    const asked: HTMLCanvasElement[] = []
+    // A green picture that hasn't loaded yet; jsdom loads none itself.
+    globalThis.Image = class {
+      constructor() {
+        const el = document.createElement("canvas")
+        el.width = el.height = 8
+        const g = el.getContext("2d")!
+        g.fillStyle = "#00ff00"
+        g.fillRect(0, 0, 8, 8)
+        asked.push(el)
+        return el
+      }
+    } as unknown as typeof Image
+    const box = { left: 0, top: 0, width: 80, height: 80 }
+    const read = () => pictureHexAt("asset://localhost/green.png", box, "fill", 40, 40)
+    expect(read()).toBe(false)
+    expect(asked[0]).toMatchObject({
+      src: "asset://localhost/green.png",
+      crossOrigin: "anonymous",
+    })
+    Object.assign(asked[0]!, { complete: true, naturalWidth: 8, naturalHeight: 8 })
+    expect(read()).toBe("#00ff00")
+    // The copy is kept, so moving the loupe loads nothing again.
+    expect(asked).toHaveLength(1)
   })
 })
 
