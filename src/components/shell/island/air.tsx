@@ -1,5 +1,6 @@
 /** What is on air, or that the screen was lost. */
 import type { ScheduleItem } from "@/types"
+import type { SongSlideInfo } from "@/types/broadcast"
 import { useIsland, island } from "@/engine/island"
 import { cn } from "@/lib/utils"
 import { useBroadcastStore, isOnAir, isHeld, feedCarries } from "@/stores/broadcast-store"
@@ -70,13 +71,50 @@ function LostPill({
 /** "I Timothy 5:9-10 (KJV)" as the book, the chapter and verses, and the version. */
 const VERSE_NAME = /^(.+?)( \d+:\d[\d:,\s–-]*)( \([^)]+\))?$/
 
+/** "Amazing Grace · #14 · Verse 3" as the title, the number and the part. */
+function songParts(name: string, song: SongSlideInfo | undefined): string[] | null {
+  const part = song && ` · ${song.label}`
+  if (!part || !name.endsWith(part)) return null
+  const rest = name.slice(0, -part.length)
+  const number = song.number != null ? ` · #${song.number}` : ""
+  return rest.endsWith(number)
+    ? [rest.slice(0, rest.length - number.length), number, part]
+    : [rest, "", part]
+}
+
 /**
  * What is on air, by name. Short of room, a verse gives up its version, then
  * the end of its book name. The chapter and verse stay, since they are what
- * tells it from the next one. A long name is cut to keep the Service clock up,
- * and gets its room back when the clock has to go anyway.
+ * tells it from the next one. A song gives up its number, then the end of its
+ * title, and keeps which verse it is. A long name is cut to keep the Service clock
+ * up, and gets its room back when the clock has to go anyway.
  */
-function AirName({ name, className }: { name: string; className?: string }) {
+function AirName({
+  name,
+  song,
+  className,
+}: {
+  name: string
+  song?: SongSlideInfo
+  className?: string
+}) {
+  const sung = songParts(name, song)
+  if (sung) {
+    const [title, number, part] = sung
+    return (
+      <span
+        className={cn(
+          "flex max-w-52 min-w-0 whitespace-pre group-data-[noversion]/row:max-w-48 group-[[data-cut]:not([data-noclock])]/row:max-w-31",
+          className,
+        )}
+        title={name}
+      >
+        <span className="min-w-0 overflow-hidden text-ellipsis">{title}</span>
+        {number && <span className="shrink-0 group-data-[noversion]/row:hidden">{number}</span>}
+        <span className="max-w-full shrink-0 overflow-hidden text-ellipsis">{part}</span>
+      </span>
+    )
+  }
   const verse = VERSE_NAME.exec(name)
   if (!verse)
     return (
@@ -118,6 +156,7 @@ function AirPill() {
     const media = held ? s.preBlackMedia : s.programMedia
     return verse?.reference ?? media?.name ?? null
   })
+  const song = useBroadcastStore((s) => (isOnAir(s) ? s.program : s.preBlackProgram)?.song)
   const liveTitle = useScheduleStore((s) => itemLabel(s.liveItem))
   const retained = useOutputStore((s) => roomShowsRetained(s) && s.retainedKept)
   // Main and its NDI feed are what the room sees. With both off, what was
@@ -164,7 +203,7 @@ function AirPill() {
         <span className="text-text-3 group-data-[brief]/row:hidden">Screens blank</span>
         {what && (
           <span className="flex min-w-0">
-            <AirName name={what} />
+            <AirName name={what} song={song} />
             <span className="group-data-[tight]/row:sr-only">&nbsp;is held</span>
           </span>
         )}
@@ -189,7 +228,7 @@ function AirPill() {
         />
         <span className="hidden group-data-[brief]/row:inline">Screen off</span>
         <span className="group-data-[brief]/row:hidden">Room screen off</span>
-        {what && <AirName name={what} className="font-medium text-text-2" />}
+        {what && <AirName name={what} song={song} className="font-medium text-text-2" />}
       </button>
     )
   }
@@ -210,7 +249,7 @@ function AirPill() {
           {summary}
         </span>
       ) : (
-        what && <AirName name={what} className="font-medium" />
+        what && <AirName name={what} song={song} className="font-medium" />
       )}
     </span>
   )

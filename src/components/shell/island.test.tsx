@@ -259,6 +259,35 @@ describe("Island", () => {
     expect(page().querySelector('[title="Hymn 108 (SDAH)"]')!.textContent).toBe("Hymn 108 (SDAH)")
   })
 
+  it("keeps which verse of a hymn is up when its name is short of room", () => {
+    const show = (song: NonNullable<VerseRenderData["song"]>, reference: string) =>
+      act(() =>
+        useBroadcastStore.setState({ program: { reference, segments: [{ text: "Words" }], song } }),
+      )
+    const parts = (name: string) => [...page().querySelectorAll(`[title="${name}"] > span`)]
+    const words = (name: string) => parts(name).map((s) => s.textContent)
+    const hymn = { kind: "verse", label: "Verse 3", title: "Amazing Grace", number: 14 }
+
+    show(hymn, "Amazing Grace · #14 · Verse 3")
+    expect(words("Amazing Grace · #14 · Verse 3")).toEqual([
+      "Amazing Grace",
+      " · #14",
+      " · Verse 3",
+    ])
+    const [title, number, part] = parts("Amazing Grace · #14 · Verse 3")
+    // jsdom has no layout, so this checks which part gives way.
+    expect(title!.className).toBe("min-w-0 overflow-hidden text-ellipsis")
+    expect(number!.className).toContain("group-data-[noversion]/row:hidden")
+    expect(part!.classList).toContain("shrink-0")
+
+    // A song with no number, and one with a dot in its title.
+    show({ ...hymn, title: "Joy", number: null, label: "Chorus" }, "Joy · Chorus")
+    expect(words("Joy · Chorus")).toEqual(["Joy", " · Chorus"])
+    show({ ...hymn, title: "Holy · Holy" }, "Holy · Holy · #14 · Verse 3")
+    expect(words("Holy · Holy · #14 · Verse 3")).toEqual(["Holy · Holy", " · #14", " · Verse 3"])
+    act(() => useBroadcastStore.setState({ program: null }))
+  })
+
   it("says whether Hark is listening and offers to start", () => {
     expect(text()).toContain("Listening")
     expect(button("Start listening")).toBeUndefined()
