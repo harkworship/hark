@@ -119,7 +119,7 @@ export function CaptionsPiece() {
 
   const quiet =
     state === "off"
-      ? "Turn the mic on to see what Hark hears."
+      ? "Press Start listening to see what Hark hears."
       : state === "silent"
         ? `Nothing heard since ${clock(heardAt)}`
         : words

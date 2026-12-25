@@ -52,10 +52,10 @@ afterEach(() => {
 })
 
 describe("Live captions", () => {
-  it("asks for the mic when it is off", () => {
+  it("names the button that starts listening when the mic is off", () => {
     expect(piece().dataset.state).toBe("off")
     expect(status().textContent).toBe("Mic is off")
-    expect(caption().textContent).toBe("Turn the mic on to see what Hark hears.")
+    expect(caption().textContent).toBe("Press Start listening to see what Hark hears.")
     expect(caption().className).toContain("text-text-2")
   })
 
@@ -84,7 +84,7 @@ describe("Live captions", () => {
   })
 
   it("reads a quiet note from its start and lets it wrap", () => {
-    expect(caption().textContent).toBe("Turn the mic on to see what Hark hears.")
+    expect(caption().textContent).toBe("Press Start listening to see what Hark hears.")
     expect(caption().getAttribute("dir")).toBe("ltr")
     expect(caption().className).toContain("line-clamp-2")
     expect(caption().className).not.toContain("whitespace-nowrap")

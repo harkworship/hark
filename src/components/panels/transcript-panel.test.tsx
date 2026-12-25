@@ -155,27 +155,27 @@ describe("transcript panel start and stop", () => {
   })
 
   it("lets the operator cancel a start that is still connecting", async () => {
-    await choose("Start transcribing")
+    await choose("Start listening")
     expect(useTranscriptStore.getState().connectionStatus).toBe("connecting")
-    expect(menuItem("Start transcribing")).toBeUndefined()
+    expect(menuItem("Start listening")).toBeUndefined()
 
     mockInvoke.mockResolvedValueOnce(undefined)
-    await choose("Stop transcribing")
+    await choose("Stop listening")
 
     expect(mockInvoke).toHaveBeenLastCalledWith("stop_transcription", {
       session: expect.any(Number),
     })
     expect(useTranscriptStore.getState().connectionStatus).toBe("disconnected")
-    expect(menuItem("Start transcribing")).toBeDefined()
+    expect(menuItem("Start listening")).toBeDefined()
   })
 
   it("keeps Stop while a start that already connected waits for its reply", async () => {
-    await choose("Start transcribing")
+    await choose("Start listening")
     // stt_connected for this session lands before start_transcription replies.
     act(() => useTranscriptStore.getState().setConnectionStatus("connected"))
 
-    expect(menuItem("Start transcribing")).toBeUndefined()
-    expect(menuItem("Stop transcribing")).toBeDefined()
+    expect(menuItem("Start listening")).toBeUndefined()
+    expect(menuItem("Stop listening")).toBeDefined()
   })
 })
 

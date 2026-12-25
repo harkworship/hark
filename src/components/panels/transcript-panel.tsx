@@ -205,12 +205,12 @@ export function TranscriptPanel() {
             {listening || stopFailed ? (
               <DropdownMenuItem onSelect={stopTranscription}>
                 <MicOffIcon />
-                {listening ? "Stop transcribing" : "Try stopping again"}
+                {listening ? "Stop listening" : "Try stopping again"}
               </DropdownMenuItem>
             ) : (
               <DropdownMenuItem onSelect={startTranscription}>
                 <MicIcon />
-                Start transcribing
+                Start listening
               </DropdownMenuItem>
             )}
             <DropdownMenuItem onSelect={sermon.toggle}>
@@ -240,8 +240,7 @@ export function TranscriptPanel() {
                   ? { title: "Not listening yet", detail: "Finish setup to begin." }
                   : {
                       title: "Not listening",
-                      detail:
-                        "Press the dots at the top of Transcript and choose Start transcribing.",
+                      detail: "Press the dots at the top of Transcript and choose Start listening.",
                     })}
             />
           )}

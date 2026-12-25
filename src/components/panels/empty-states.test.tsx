@@ -234,7 +234,7 @@ describe("narrow panel headers", () => {
     const items = Array.from(document.querySelectorAll('[role="menuitem"]')).map(
       (el) => el.textContent,
     )
-    expect(items).toEqual(["Start transcribing", "Turn sermon mode on"])
+    expect(items).toEqual(["Start listening", "Turn sermon mode on"])
   })
 })
 
