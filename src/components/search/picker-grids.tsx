@@ -13,8 +13,11 @@ import { couldntRead } from "./picker-state"
 
 const tile =
   "grid cursor-default place-items-center rounded-sm text-[15px] font-semibold tabular-nums outline-none select-none"
-/** Keeps the preview in view under a long grid, such as Psalms. */
-const previewDock = "sticky -bottom-4 mt-4 bg-popup pb-4"
+/**
+ * Keeps the preview in view under a long grid, such as Psalms. It lies over the
+ * body's own bottom padding, which would otherwise count twice and need a scroll bar.
+ */
+const previewDock = "sticky -bottom-4 mt-4 -mb-4 bg-popup pb-4"
 const tileOn = "bg-sel text-sel-text ring-1 ring-sel-edge"
 const tileOff = "bg-control text-text hover:bg-control-hover"
 
@@ -304,9 +307,14 @@ export function VersesGrid({
           </div>
         ))}
       </div>
-      <div className={previewDock}>
+      {/* The words scroll anyway, so in a short window they give way to the verse
+          numbers, down to about two lines. Then only one of the two scrolls. */}
+      <div className={cn(previewDock, "flex min-h-43 flex-col short:min-h-37")}>
         {/* The words scroll inside the padding, so none sit on the rounded edge. */}
-        <article aria-label="Verse preview" className="rounded-card bg-inset py-4">
+        <article
+          aria-label="Verse preview"
+          className="flex min-h-0 flex-col rounded-card bg-inset py-4"
+        >
           <div ref={fadeEdges} className="max-h-48 fade-edges overflow-y-auto px-5">
             <p className="pb-2 text-compact text-text-2">
               <span className="font-display text-[22px] font-semibold text-text">

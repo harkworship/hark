@@ -160,6 +160,21 @@ describe("Bible picker", () => {
     expect(preview.textContent).toContain("36 verses")
   })
 
+  it("lets the words give way to the verse numbers in a short window, so only they scroll", async () => {
+    await open("John 3:")
+    // jsdom lays nothing out, so this checks the classes. The body scrolls once its parts can't shrink.
+    const words = document.querySelector('[aria-label="Verse preview"]')!
+    const dock = words.parentElement!
+    expect(dock.parentElement!.classList).toContain("overflow-y-auto")
+    expect([...dock.classList]).toEqual(
+      expect.arrayContaining(["flex", "flex-col", "min-h-43", "short:min-h-37"]),
+    )
+    expect([...words.classList]).toEqual(expect.arrayContaining(["flex", "flex-col", "min-h-0"]))
+    expect(words.firstElementChild!.classList).toContain("overflow-y-auto")
+    // Nor does the padding under the words count twice.
+    expect([...dock.classList]).toEqual(expect.arrayContaining(["pb-4", "-mb-4", "-bottom-4"]))
+  })
+
   it("sends a typed reference on Enter", async () => {
     const cue = vi.spyOn(scheduleActions, "cueVerse").mockImplementation(() => {})
     await open()
