@@ -35,12 +35,16 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
 
-import { startOutputEvents } from "@/engine/outputs"
+import { outputs, startOutputEvents } from "@/engine/outputs"
+import { mainSwitch } from "@/engine/main-switch"
+import { ScreensMenu } from "@/components/broadcast/screens-menu"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { songDesignOf } from "@/lib/song-style"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { useScheduleStore, scheduleActions } from "@/stores/schedule-store"
+import { useUiStore } from "@/stores/ui-store"
+import { press } from "@/test/keys"
 import type { Song, Verse } from "@/types"
 import { ProgramPanel } from "./program-panel"
 
@@ -144,6 +148,19 @@ describe("On screen after the control window reloads", () => {
     expect(title()).toBe("Nothing on screen")
   })
 
+  it("doesn't say Hark reloaded while a slow computer is still clearing the room", async () => {
+    backend.frame = null
+    await reload()
+    // What was up went out from this window, so the room kept nothing from before.
+    const sent = { verse: { reference: "John 3:16", segments: [] }, media: null, slide: null }
+    await act(async () => {
+      for (const h of backend.listeners.get("live-output-changed")!) h({ payload: sent })
+    })
+    expect(useOutputStore.getState()).toMatchObject({ retainedOnAir: true, retainedKept: false })
+    expect(title()).toBe("Nothing on screen")
+    expect(host.querySelector('[data-slot="program-dot"]')).toBeNull()
+  })
+
   it("says nothing is on screen when the room frame was empty", async () => {
     backend.frame = null
     await reload()
@@ -213,7 +230,7 @@ describe("On screen piece", () => {
       (b) => (b.getAttribute("aria-label") ?? b.textContent) === name,
     )
 
-  it("keeps the header to the title and More, with Show output in More", async () => {
+  it("keeps the header to the title and More, with the Main screen's switch in More", async () => {
     scheduleActions.cueSong(SONG, 0)
     scheduleActions.commitLive()
     await act(async () => root.render(<ProgramPanel />))
@@ -223,7 +240,67 @@ describe("On screen piece", () => {
       [...header().querySelectorAll("button")].map((b) => b.getAttribute("aria-label")),
     ).toEqual(["On screen options"])
     const items = await openMore("On screen options")
-    expect(items.map((i) => i.textContent)).toEqual(["Show output"])
+    expect(items.map((i) => i.textContent)).toEqual(["Turn on main screen"])
+  })
+
+  describe("the main screen in More", () => {
+    const toggle = vi.spyOn(outputs, "toggle")
+    const asked = () => document.querySelector('[data-slot="popover-content"]')?.textContent
+    // The menu hands focus back from a timer once it has gone.
+    const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 0)))
+    const open = () =>
+      act(async () =>
+        root.render(
+          <>
+            <ProgramPanel />
+            <ScreensMenu>
+              <button type="button">Screens</button>
+            </ScreensMenu>
+          </>,
+        ),
+      )
+    beforeEach(() => {
+      toggle.mockReset()
+      toggle.mockResolvedValue(undefined)
+    })
+    afterEach(() => {
+      act(() => useUiStore.getState().closeScreensMenu())
+      mainSwitch.keepOn()
+    })
+
+    it("turns it on with one press", async () => {
+      await open()
+      const [item] = await openMore("On screen options")
+      await act(async () => item.click())
+      expect(toggle).toHaveBeenCalledExactlyOnceWith("live")
+      expect(asked()).toBeUndefined()
+    })
+
+    it("asks under Screens before it turns off, since the room would see the desktop", async () => {
+      useOutputStore.setState({ outputOpen: true })
+      await open()
+      const [item] = await openMore("On screen options")
+      expect(item.textContent).toBe("Turn off main screen…")
+      await act(async () => item.click())
+      await settle()
+      expect(toggle).not.toHaveBeenCalled()
+      expect(asked()).toContain("Turn off the main screen?")
+      expect(document.activeElement?.textContent).toBe("Keep it on")
+    })
+
+    it("asks the same way when the menu is worked from the keyboard", async () => {
+      useOutputStore.setState({ outputOpen: true })
+      await open()
+      const more = document.querySelector<HTMLElement>('[aria-label="On screen options"]')!
+      more.focus()
+      await act(async () => void press(more, "Enter"))
+      const item = document.querySelector<HTMLElement>('[role="menuitem"]')!
+      await act(async () => void press(item, "Enter"))
+      await settle()
+      expect(toggle).not.toHaveBeenCalled()
+      expect(asked()).toContain("Turn off the main screen?")
+      expect(document.activeElement?.textContent).toBe("Keep it on")
+    })
   })
 
   it("puts the place and Clear slide in the row under the monitor", async () => {

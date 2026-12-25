@@ -90,6 +90,17 @@ export function roomShowsRetained(s: Pick<OutputState, "outputOpen" | "retainedO
   return s.outputOpen && s.retainedOnAir
 }
 
+/**
+ * What the room shows is left from before this window loaded. A frame this
+ * window sent also counts as retained until the backend has cleared it, which
+ * takes a moment on a slow computer, and that is no reload.
+ */
+export function roomKeptFrame(
+  s: Pick<OutputState, "outputOpen" | "retainedOnAir" | "retainedKept">,
+): boolean {
+  return roomShowsRetained(s) && s.retainedKept
+}
+
 /** A saved display, or null when it isn't one, as in older settings. */
 function asDisplay(v: unknown): Display | null {
   if (typeof v !== "object" || v === null) return null

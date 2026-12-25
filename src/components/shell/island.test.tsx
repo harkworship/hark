@@ -1826,7 +1826,7 @@ describe("Island", () => {
     })
   })
 
-  it("moves focus to On screen's More, which holds Show output, when Retry is pressed by keyboard", async () => {
+  it("moves focus to On screen's More, which turns the main screen on, when Retry is pressed by keyboard", async () => {
     globalThis.ResizeObserver ??= class {
       observe() {}
       unobserve() {}
@@ -1839,7 +1839,7 @@ describe("Island", () => {
     const panelHost = document.body.appendChild(document.createElement("div"))
     const panel = createRoot(panelHost)
     act(() => panel.render(<ProgramPanel />))
-    // Screens is on the desk too. On screen's More holds Show output, which is nearer the room, so it wins.
+    // Screens is on the desk too. On screen's More has the main screen's switch and is nearer the room, so it wins.
     const screens = panelHost.appendChild(document.createElement("button"))
     screens.dataset.tour = "screens"
     useBroadcastStore.setState({ preview: verse("John 3:16") })

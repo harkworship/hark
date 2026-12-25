@@ -663,7 +663,7 @@ describe("DeskView", () => {
       expect(desks.get().edit!.draft.preview).toBeDefined()
       const question = document.querySelector('[role="dialog"]')!.textContent
       expect(question).toContain("Enter and Space still put it on screen")
-      expect(question).not.toContain("The output keeps running")
+      expect(question).not.toContain("keeps showing it")
     })
   })
 })

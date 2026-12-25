@@ -1,4 +1,4 @@
-import { outputs } from "@/engine"
+import { mainSwitch } from "@/engine/main-switch"
 import { summaryLabel, useSummaryDeck } from "@/engine/summary-deck"
 import { staleNote } from "@/lib/summary-points"
 import { cn } from "@/lib/utils"
@@ -20,7 +20,8 @@ import {
 import { useBroadcastStore, useScheduleStore } from "@/stores"
 import { isOnAir, programTheme } from "@/stores/broadcast-store"
 import { programShowsItem } from "@/stores/schedule-store"
-import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
+import { roomKeptFrame, roomShowsRetained, useOutputStore } from "@/stores/output-store"
+import { useUiStore } from "@/stores/ui-store"
 import { useReachesRoom } from "@/stores/reaches-room"
 import { isNonWide } from "@/lib/screen-geometry"
 import { totalClickSteps } from "@/lib/element-builds"
@@ -32,10 +33,16 @@ import { placeOf } from "./slide-strip/parts"
 import { useBlankNote } from "./slide-strip/sides"
 import { MonitorIcon, MonitorOffIcon, XIcon } from "lucide-react"
 
+/** Turning Main off asks first, and the Screens menu holds the question. */
+function switchMain(on: boolean) {
+  mainSwitch.change(on)
+  if (mainSwitch.isAsking()) useUiStore.getState().openScreensMenu()
+}
+
 /**
  * Program shows what is on the live output window. Only `take()` and
- * `clearProgram()` change it. "Open output" shows the fullscreen window and
- * "Black" blanks the screen without closing it.
+ * `clearProgram()` change it. Turning the main screen on shows the fullscreen
+ * window, and Blank blacks it out without closing it.
  */
 export function ProgramPanel() {
   const theme = useBroadcastStore(programTheme)
@@ -73,7 +80,8 @@ export function ProgramPanel() {
   const screenSize = isNonWide(monitorSize) ? monitorSize : undefined
   // After this window reloads, Program starts empty while the room screen may
   // still show what was sent before. Clear slide clears that too.
-  const retained = useOutputStore(roomShowsRetained) && !onAir
+  const retained = useOutputStore(roomKeptFrame) && !onAir
+  const roomEmpty = !useOutputStore(roomShowsRetained)
   const blank = useBlankNote()
 
   // A deck counts its slides, and a song names its part as Slides does. A single
@@ -108,8 +116,8 @@ export function ProgramPanel() {
 
   return (
     <div data-slot="program-panel" className={MONITOR_SHELL}>
-      {/* Clear slide is under the monitor. More keeps the room window's Show
-          output. The Slides piece steps the screen. */}
+      {/* Clear slide is under the monitor. More turns the main screen on and
+          off. The Slides piece steps the screen. */}
       <PanelHeader
         title="On screen"
         className={MONITOR_HEADER}
@@ -128,9 +136,9 @@ export function ProgramPanel() {
           )
         }
         menu={
-          <DropdownMenuItem onSelect={() => void outputs.toggle("live")}>
+          <DropdownMenuItem onSelect={() => switchMain(!outputOpen)}>
             {outputOpen ? <MonitorOffIcon /> : <MonitorIcon />}
-            {outputOpen ? "Hide output" : "Show output"}
+            {outputOpen ? "Turn off main screen…" : "Turn on main screen"}
           </DropdownMenuItem>
         }
       />
@@ -221,7 +229,7 @@ export function ProgramPanel() {
           <Button
             variant="secondary"
             className={`${CIRCLE_DARK} @max-[304px]/controls:size-10 @max-[304px]/controls:px-0! @max-[80px]/controls:size-9!`}
-            disabled={!onAir && !retained}
+            disabled={!onAir && roomEmpty}
             title="Clear slide"
             onClick={() => useBroadcastStore.getState().clearProgram()}
           >

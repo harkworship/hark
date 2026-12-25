@@ -481,7 +481,7 @@ function RemoveButton({ id }: { id: PieceId }) {
         <p className="text-text-2">
           {id === "preview"
             ? "You won't see what's next on this desk, but Enter and Space still put it on screen."
-            : "The output keeps running. You just won't see it on this desk."}{" "}
+            : "The main screen keeps showing it. You just won't see it on this desk."}{" "}
           Undo brings it back.
         </p>
         <div className="flex justify-end gap-2 pt-1">

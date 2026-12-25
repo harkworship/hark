@@ -5,7 +5,7 @@ import { useIsland, island } from "@/engine/island"
 import { cn } from "@/lib/utils"
 import { useBroadcastStore, isOnAir, isHeld, feedCarries } from "@/stores/broadcast-store"
 import { useScheduleStore } from "@/stores/schedule-store"
-import { useOutputStore, roomShowsRetained } from "@/stores/output-store"
+import { roomKeptFrame, useOutputStore } from "@/stores/output-store"
 import { useNdiFeeds } from "@/stores/ndi-store"
 import { useUiStore } from "@/stores/ui-store"
 import { useSummaryDeck, summaryPillFor } from "@/engine/summary-deck"
@@ -158,7 +158,7 @@ function AirPill() {
   })
   const song = useBroadcastStore((s) => (isOnAir(s) ? s.program : s.preBlackProgram)?.song)
   const liveTitle = useScheduleStore((s) => itemLabel(s.liveItem))
-  const retained = useOutputStore((s) => roomShowsRetained(s) && s.retainedKept)
+  const retained = useOutputStore(roomKeptFrame)
   // Main and its NDI feed are what the room sees. With both off, what was
   // taken reaches nobody, and red would say it does.
   const mainOn = useOutputStore((s) => s.outputOpen)
