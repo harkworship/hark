@@ -23,6 +23,8 @@ mod held_numbers;
 mod held_titles;
 mod hymn_word;
 mod known_titles;
+mod misheard;
+mod near;
 mod number_fixes;
 mod numbers;
 mod pending;
@@ -82,6 +84,8 @@ pub struct TitleCandidate {
     /// so only a title or first line said word for word may match it. Sent with one hymn
     /// number, it is the title said beside that number ("Hymn 14, Amazing Grace").
     pub whole: bool,
+    /// True when it was said nearly right among other words, so it is listed with no card.
+    pub listed: bool,
 }
 
 /// Spots hymn numbers and cued title candidates across transcript fragments.
@@ -109,6 +113,9 @@ pub struct SongSpotter {
     last_text: String,
     /// When a fragment named the Nkekaho with no number, so a number opening the next is a code.
     supplement_at: Option<Instant>,
+    /// Whether the call now held rests on a hymn word that was only guessed, so what answers
+    /// it is a card.
+    doubted: bool,
 }
 
 impl SongSpotter {
@@ -125,6 +132,7 @@ impl SongSpotter {
             titles: None,
             last_text: String::new(),
             supplement_at: None,
+            doubted: false,
         }
     }
 
@@ -138,6 +146,41 @@ impl SongSpotter {
     }
 
     pub fn spot_at(&mut self, text: &str, now: Instant) -> Vec<SongQuery> {
+        let doubted = std::mem::take(&mut self.doubted);
+        let Some(guess) = misheard::guess(text) else {
+            let found = self.spot_said(text, now);
+            if !doubted || misheard::names_a_hymn(text) {
+                return found;
+            }
+            self.doubted = self.pending.is_some();
+            return found.into_iter().map(into_card).collect();
+        };
+        let mut found = self.spot_said(&guess.text, now);
+        // "Number one or seven." is a card for 107, and the call still waits: "107." said
+        // plainly after it is sure.
+        if let Some(query) = found.iter_mut().find(|query| guess.number.is_some() && said(query) == guess.number) {
+            let snippet = snippet_window(text);
+            let number = guess.number.unwrap_or_default();
+            *query = SongQuery::HymnCard { number, snippet: snippet.clone() };
+            self.last_number = Some((now, number, false));
+            self.releasable = false;
+            self.pending = Some(PendingHymn {
+                armed_at: now,
+                snippet,
+                kind: PendingKind::Number { allow_title: false },
+                carry: String::new(),
+                lead: String::new(),
+            });
+        }
+        if guess.hymn || doubted {
+            self.doubted = self.pending.is_some();
+            found = found.into_iter().map(into_card).collect();
+        }
+        found
+    }
+
+    /// [`Self::spot_at`] for the words as they are taken to have been said.
+    fn spot_said(&mut self, text: &str, now: Instant) -> Vec<SongQuery> {
         // A dash or an ellipsis is a pause, as a comma is: "Amazing Grace, - no, sorry -".
         let marked = has_pause_mark(text);
         let text = if marked { pauses(text) } else { text.into() };
@@ -166,7 +209,11 @@ impl SongSpotter {
         );
         if found.is_empty() && (self.pending.is_none() || waits) {
             found = self.known_titles(&text, false);
-            if waits && !found.is_empty() {
+            // One only listed may be talk, so the number is still waited for.
+            let answered = found
+                .iter()
+                .any(|query| !matches!(query, SongQuery::Title(title) if title.listed));
+            if waits && answered {
                 self.pending = None;
                 self.releasable = false;
             }
@@ -287,6 +334,7 @@ impl SongSpotter {
                     cued: heard.sure || cued && !heard.weak,
                     snippet: snippet_window(text),
                     whole: true,
+                    listed: heard.listed,
                 })
             })
             .collect()
@@ -320,6 +368,7 @@ impl SongSpotter {
             cued: false,
             snippet: snippet_window(text),
             whole: true,
+            listed: false,
         }));
     }
 
@@ -452,7 +501,7 @@ impl SongSpotter {
         self.named = self.hymnal_for(&found, "");
         self.note_number(&found, now);
         self.releasable = self.pending.as_ref().is_some_and(releases_by_time);
-        found
+        if self.doubted { found.into_iter().map(into_card).collect() } else { found }
     }
 
     /// Keeps a half-heard call until the next fragment.

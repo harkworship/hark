@@ -1199,25 +1199,16 @@ fn an_off_hymnal_leaves_lists_and_searches() {
 }
 
 #[test]
-fn an_off_hymnal_leaves_first_lines_and_the_words_phrase_search() {
+fn an_off_hymnal_leaves_openings_and_the_words_phrase_search() {
     let (db, _b, _u) = fixture();
     off(&db, &["popular"]);
-    let lines = db.song_first_lines().unwrap();
-    assert!(
-        !lines.iter().any(|l| l.starts_with("Amazing grace")),
-        "{lines:?}"
-    );
-    assert!(lines.iter().any(|l| l == "Amazing user tune"), "{lines:?}");
-    let (hits, _) = db
-        .search_song_words_with_previews("amazing grace, how sweet", None, 5)
-        .unwrap();
+    let lines = db.song_openings().unwrap();
+    assert!(!lines.iter().any(|(_, l)| l.starts_with("Amazing grace")), "{lines:?}");
+    assert!(lines.iter().any(|(_, l)| l == "Amazing user tune"), "{lines:?}");
+    let (hits, _) = db.search_song_words_with_previews("amazing grace, how sweet", None, 5).unwrap();
     assert_eq!(hits, NO_SONGS);
     off(&db, &[]);
-    assert!(db
-        .song_first_lines()
-        .unwrap()
-        .iter()
-        .any(|l| l.starts_with("Amazing grace")));
+    assert!(db.song_openings().unwrap().iter().any(|(_, l)| l.starts_with("Amazing grace")));
 }
 
 #[test]
@@ -1482,11 +1473,13 @@ fn songs_by_code_matches_the_whole_code() {
 
 // ── search_songs_with_previews ──────────────────────────────────
 
-/// The first line of each song's first verse, from both databases, each line once.
+/// The first two lines of each song's first verse, from both databases, beside its title.
 #[test]
-fn first_lines_are_each_songs_first_line_from_both_dbs() {
+fn openings_are_each_songs_first_two_lines_from_both_dbs() {
     let (db, _b, _u) = fixture();
-    let lines = db.song_first_lines().unwrap();
+    let openings = db.song_openings().unwrap();
+    let mut lines: Vec<&str> = openings.iter().map(|(_, lines)| lines.as_str()).collect();
+    lines.sort_unstable();
     assert_eq!(
         lines,
         vec![
@@ -1494,22 +1487,19 @@ fn first_lines_are_each_songs_first_line_from_both_dbs() {
             "Amazing user tune",
             "Holy holy holy",
             "Praise to the Lord the Almighty",
-            "User song one",
+            "User song one\ndistinctiveuserword",
         ]
     );
+    let titles = db.song_titles().unwrap();
+    assert!(openings.iter().all(|(title, _)| titles.contains(title)), "{openings:?}");
 }
 
-/// A shadow hymnal's first lines are left out, as its titles are.
+/// A shadow hymnal's openings are left out, as its titles are.
 #[test]
-fn first_lines_leave_out_shadow_hymnals() {
+fn openings_leave_out_shadow_hymnals() {
     let (db, _b, _u) = shadow_family_fixture();
-    let lines = db.song_first_lines().unwrap();
-    assert!(
-        !lines
-            .iter()
-            .any(|l| l.contains("Ayeyi") || l.contains("Orphanstanza")),
-        "{lines:?}"
-    );
+    let lines = db.song_openings().unwrap();
+    assert!(!lines.iter().any(|(_, l)| l.contains("Ayeyi") || l.contains("Orphanstanza")), "{lines:?}");
     assert_eq!(lines.len(), 5);
 }
 

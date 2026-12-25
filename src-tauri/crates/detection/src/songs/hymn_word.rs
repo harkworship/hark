@@ -6,7 +6,7 @@ use super::cueless::leads_in;
 use super::number_fixes::retracts;
 use super::numbers::{
     hymn_number_at, hymn_number_from, hymn_value, is_grouped_number, later_numbers, number_after_call,
-    number_follows, read_pending_number, with_and_tens,
+    number_follows, past_source, read_pending_number, with_and_tens,
 };
 use super::pending::PendingKind;
 use super::take_backs::{call_to_sing, hedge_follows};
@@ -100,7 +100,8 @@ const CALL_TAIL: &[&str] = &[
     "is", "will", "be", "number", "no", "to", "at", "the", "your", "our", "please", "today",
     "this", "morning", "evening", "now", "everyone", "we", "are", "going", "sing", "let", "us",
     "let's", "let’s", "all", "and", "turn", "open", "in", "book", "books", "next", "for", "of",
-    "from", "on", "page", "day", "ready", "out", "um", "uh", "er", "ah", "erm", "hmm",
+    "from", "taken", "comes", "coming", "on", "page", "day", "ready", "out", "um", "uh",
+    "er", "ah", "erm", "hmm",
 ];
 
 /// A call word before a hymn word means a number after it is a call.
@@ -567,6 +568,11 @@ fn hymn_hold(before: &str, hold: Option<&PendingKind>) -> PendingKind {
 /// A bare one must stand alone, so "let's sing 2 songs" and "let's sing
 /// 10,000 Reasons" aren't hymns.
 pub(super) fn number_after_singing(tail: &[Token], text: &str) -> Option<i32> {
+    // "Our opening hymn is taken from number 107", "let us sing from number 107".
+    let is = usize::from(tail.first()?.is_any(&["is"]));
+    if past_source(tail, is) != is {
+        return number_after_cue(&tail[is..], text, false, true);
+    }
     match tail.first()?.kind {
         Kind::Word(_) if tail[0].is_any(&["number", "no"]) => {
             number_after_cue(tail, text, false, true)

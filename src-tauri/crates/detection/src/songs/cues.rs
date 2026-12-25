@@ -511,7 +511,7 @@ pub(super) fn names_no_song_part(after: &str) -> bool {
 
 /// "Him 300." said on its own is "hymn 300": it opens its sentence and the number ends it,
 /// where "give him 300" and "Him 3 times" don't. A call to the room may follow a comma, as in
-/// "Him 17, all stand."
+/// "Him 17, all stand.", and the number may be said again, as in "Him 108 108."
 pub(super) fn him_alone(before: &str, from: &str) -> bool {
     let said = from.get(3..).unwrap_or_default().trim();
     let number = match said.split_once(',') {
@@ -520,8 +520,18 @@ pub(super) fn him_alone(before: &str, from: &str) -> bool {
     };
     from.starts_with('H')
         && sentence_tail_keep_comma(before).trim().is_empty()
-        && (number.parse::<i32>().is_ok_and(|n| (1..=999).contains(&n))
+        && (same_number(number).is_some_and(|n| (1..=999).contains(&n))
             || parse_spoken_number(number).is_some())
+}
+
+/// The one number `said` holds, said once or more: "108", "108 108", "108, 108."
+fn same_number(said: &str) -> Option<i32> {
+    let mut numbers = said
+        .split(|ch: char| ch.is_whitespace() || matches!(ch, '.' | ','))
+        .filter(|part| !part.is_empty())
+        .map(|part| part.parse().ok());
+    let first = numbers.next()??;
+    numbers.all(|number| number == Some(first)).then_some(first)
 }
 
 /// Whether "after the hymn" or "during the opening hymn" ends `before`.

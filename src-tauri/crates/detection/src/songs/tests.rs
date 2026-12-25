@@ -21,6 +21,7 @@ fn multibyte_cue_does_not_panic_and_captures() {
             cued: true,
             snippet: "ñññ let's sing Amazing Grace.".to_string(),
             whole: false,
+            listed: false,
         })]
     );
 }
@@ -417,6 +418,7 @@ fn punctuation_stops_title_window() {
             cued: true,
             snippet: "let's sing Amazing Grace. Then we pray".to_string(),
             whole: false,
+            listed: false,
         })]
     );
 }
@@ -454,6 +456,7 @@ fn overlapping_cues_do_not_double_emit() {
             cued: true,
             snippet: "we stand and sing Holy Holy Holy.".to_string(),
             whole: false,
+            listed: false,
         })]
     );
 }
@@ -468,7 +471,7 @@ fn an_installed_title_takes_the_place_of_a_title_the_hymnals_lack() {
             "Lead Them, My God, to Thee",
             "Hover O'er Me, Holy Spirit",
         ])
-        .with_first_lines(["King of my life, I crown thee now,"]),
+        .with_openings([("", "King of my life, I crown thee now,")]),
     );
     let heard = |fragments: &[&str]| {
         let mut s = SongSpotter::new();
@@ -542,6 +545,95 @@ fn an_installed_title_beside_a_hymn_number_is_heard_with_it() {
     }
 }
 
+/// What each fragment gives, as "107", "107?" for a card, "Title" or "Title?".
+fn heard_each(index: Option<&Arc<TitleIndex>>, fragments: &[&str]) -> Vec<Vec<String>> {
+    let mut spotter = SongSpotter::new();
+    if let Some(index) = index {
+        spotter.set_titles(index.clone());
+    }
+    let start = Instant::now();
+    let steps = fragments.iter().enumerate();
+    steps
+        .map(|(at, text)| {
+            let found = spotter.spot_at(text, start + Duration::from_secs(2 * at as u64));
+            found
+                .iter()
+                .map(|query| match query {
+                    SongQuery::HymnNumber { number, .. } => number.to_string(),
+                    SongQuery::HymnCard { number, .. } => format!("{number}?"),
+                    SongQuery::Title(title) => format!("{}{}", title.text, if title.cued { "" } else { "?" }),
+                    SongQuery::HymnCode { code, .. } => format!("{code:?}"),
+                })
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn a_title_written_with_o_is_heard_written_with_oh() {
+    let index = Arc::new(TitleIndex::new(["O Come, All Ye Faithful", "O for a Thousand Tongues to Sing"]));
+    let heard = |text: &str| heard_each(Some(&index), &[text]).remove(0);
+    for said in [
+        "Let us sing Oh, come, all ye faithful.",
+        "Let us sing O come, all ye faithful.",
+        "Let us sing Oh Come, All Ye Faithful.",
+    ] {
+        assert_eq!(heard(said), ["O Come, All Ye Faithful"], "{said}");
+    }
+    for said in ["Oh, come, all ye faithful.", "Oh, come, oh, ye faithful.", "Come, all ye faithful."] {
+        assert_eq!(heard(said), ["O Come, All Ye Faithful?"], "{said}");
+    }
+    for talk in ["Oh, come on.", "Oh, come, let us go.", "Oh, for a cup of tea.", "Come, you who are weary."] {
+        assert_eq!(heard(talk), Vec::<String>::new(), "{talk}");
+    }
+}
+
+#[test]
+fn a_hymn_said_to_come_from_a_number_is_that_number() {
+    for said in [
+        "Our opening hymn is from number 107.",
+        "Our opening hymn is taken from number 107.",
+        "We are taking our opening hymn from number one oh seven.",
+        "We are taking our opening hymn from 107.",
+        "Let us sing from number 107.",
+    ] {
+        assert_eq!(heard_each(None, &[said]), [["107"]], "{said}");
+    }
+    for (lead, number) in [
+        ("Our opening hymn is taken from", "number 107."),
+        ("Our opening hymn is taken from", "107."),
+        ("Our opening hymn comes", "from number 107."),
+    ] {
+        assert_eq!(heard_each(None, &[lead, number]).concat(), ["107"], "{lead} | {number}");
+    }
+    for talk in ["This is a hymn from 200 years ago.", "A hymn from 1779.", "He read from number 4 on the list."] {
+        assert_eq!(heard_each(None, &[talk]).concat(), Vec::<String>::new(), "{talk}");
+    }
+}
+
+#[test]
+fn a_zero_heard_as_or_is_a_card_until_the_number_is_said_plainly() {
+    assert_eq!(heard_each(None, &["Hymn number one or seven."]), [["107?"]]);
+    let (lead, or) = ("I'm taking our opening hymn from", "what's... Number one or seven.");
+    assert_eq!(heard_each(None, &[lead, or, "107."]).concat(), ["107?", "107"]);
+    // A real choice names neither, and never the first of the two.
+    for choice in ["Hymn number one or two.", "Hymn 45 or 46."] {
+        assert_eq!(heard_each(None, &[choice]).concat(), Vec::<String>::new(), "{choice}");
+    }
+}
+
+#[test]
+fn a_hymn_word_heard_as_here_makes_only_a_card() {
+    assert_eq!(heard_each(None, &["Our opening here is number 107."]).concat(), ["107?"]);
+    assert_eq!(heard_each(None, &["I'm taking our opening here from", "number 107."]).concat(), ["107?"]);
+    // A hymn word said since then is no guess.
+    let named = ["I'm taking our opening here from", "Hymn number 107."];
+    assert_eq!(heard_each(None, &named).concat(), ["107"]);
+    for talk in [&["The opening here is number one priority."][..], &["We are opening here from", "9 to 5."]] {
+        assert_eq!(heard_each(None, talk).concat(), Vec::<String>::new(), "{talk:?}");
+    }
+}
+
 #[test]
 fn an_installed_title_is_heard_with_no_cue_and_answers_a_waiting_hymn_word() {
     let titles = [
@@ -591,6 +683,26 @@ fn an_installed_title_is_heard_with_no_cue_and_answers_a_waiting_hymn_word() {
         heard(&["Can it be well with my soul tonight?"]).0,
         Vec::<String>::new()
     );
+}
+
+#[test]
+fn talk_that_only_sounds_like_a_title_leaves_a_call_waiting_for_its_number() {
+    let index = Arc::new(TitleIndex::new(["Great Is Thy Faithfulness"]));
+    let after = |said: &str| {
+        let mut s = SongSpotter::new();
+        s.set_titles(index.clone());
+        let t0 = Instant::now();
+        let first = s.spot_at(said, t0);
+        (first, s.spot_at("107.", t0 + Duration::from_secs(1)))
+    };
+    for said in [
+        "I tell you great is the faithfulness, brethren. Let us sing the hymn",
+        "I tell you great is the faithfulness, brethren. Our opening hymn is",
+    ] {
+        let (row, number) = after(said);
+        assert!(matches!(&row[..], [SongQuery::Title(title)] if title.listed), "{row:?}");
+        assert!(matches!(number[..], [SongQuery::HymnNumber { number: 107, .. }]), "{said}: {number:?}");
+    }
 }
 
 #[test]
@@ -2384,6 +2496,34 @@ fn a_hymn_number_is_read_however_its_digits_are_said() {
         ("Hymn 245, two hundred and forty five.", 245),
     ] {
         assert_eq!(numbers(said), [want], "{said}");
+    }
+}
+
+#[test]
+fn a_hymn_number_said_twice_is_one_hymn() {
+    for (said, want) in [
+        ("Hymn 108 108.", 108),
+        ("Hymn 108 108", 108),
+        ("Hymn 108. 108.", 108),
+        ("Him 108 108", 108),
+        ("Him 108 108.", 108),
+        ("Him 108. 108.", 108),
+        ("Him 108, 108.", 108),
+        ("Him 108 108.108.", 108),
+        ("Hymn number 294 294.", 294),
+        ("Let us sing hymn 45 45, please.", 45),
+    ] {
+        assert_eq!(numbers(said), [want], "{said}");
+    }
+    for said in [
+        "Hymn 108 109.",
+        "Hymn 3 3.",
+        "Hymn 20 20 people came.",
+        "Him 108 109.",
+        "Give him 108 108.",
+        "Him 20 20 times.",
+    ] {
+        assert_eq!(numbers(said), Vec::<i32>::new(), "{said}");
     }
 }
 

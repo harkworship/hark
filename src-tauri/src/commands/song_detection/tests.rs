@@ -66,6 +66,12 @@ fn normalized_eq_takes_a_curly_apostrophe_as_a_straight_one() {
 }
 
 #[test]
+fn normalized_eq_takes_oh_as_o() {
+    assert!(normalized_eq("Oh, come, all ye faithful", "O Come, All Ye Faithful"));
+    assert!(!normalized_eq("Come, all ye faithful", "O Come, All Ye Faithful"));
+}
+
+#[test]
 fn normalized_eq_partial_is_false() {
     assert!(
         !normalized_eq("it is well", "It Is Well With My Soul"),
@@ -715,6 +721,7 @@ mod db_integration {
             cued: true,
             snippet: String::new(),
             whole: true,
+            listed: false,
         });
         let mut cd = SongCooldown::new();
         let results = resolve_queries(&db, "user-a", None, &[said], &mut cd).results;
@@ -830,6 +837,7 @@ mod db_integration {
             cued,
             snippet: String::new(),
             whole: true,
+            listed: false,
         })
     }
 
@@ -897,7 +905,7 @@ mod db_integration {
     /// confidence and whether it queues, the surest first.
     fn heard(db: &BibleDb, hymnal: &str, said: &str) -> Vec<(String, String, f64, bool)> {
         let index = hark_detection::songs::TitleIndex::new(db.song_titles().unwrap())
-            .with_first_lines(db.song_first_lines().unwrap());
+            .with_openings(db.song_openings().unwrap());
         let mut spotter = SessionSpotter::new();
         spotter.set_titles(1, 0, std::sync::Arc::new(index));
         let queries = spotter.spot(1, said);
@@ -1074,6 +1082,7 @@ mod db_integration {
                 cued: true,
                 snippet: String::new(),
                 whole: true,
+                listed: false,
             },
         )]
     }
@@ -1315,7 +1324,7 @@ mod db_integration {
     #[test]
     fn a_sentence_that_is_only_a_title_names_a_song() {
         let index = hark_detection::songs::TitleIndex::new(["Amazing Grace"])
-            .with_first_lines(["Come, we that love the Lord,"]);
+            .with_openings([("", "Come, we that love the Lord,")]);
         let mut spotter = SessionSpotter::new();
         spotter.spot(5, "Good morning.");
         assert!(
@@ -1487,6 +1496,7 @@ mod db_integration {
                 cued,
                 snippet: "To God be the glory".to_string(),
                 whole: false,
+                listed: false,
             });
             let mut cd = SongCooldown::new();
             let results = resolve_queries(&db, "sda", None, &[query], &mut cd).results;
@@ -1517,6 +1527,7 @@ mod db_integration {
                 cued: false,
                 snippet: text.to_string(),
                 whole: true,
+                listed: false,
             });
             let mut cd = SongCooldown::new();
             resolve_queries(&db, "sda", None, &[query], &mut cd).results
@@ -1525,6 +1536,30 @@ mod db_integration {
         let found = whole("Rock of Ages, Cleft for Me");
         assert_eq!(found.len(), 1);
         assert!(!found[0].auto_queued);
+        drop(db);
+    }
+
+    /// A title a sermon only sounds like is found for Heard today, marked so no card opens,
+    /// and never queued, even in automatic. Said nearly right on its own it is a title.
+    #[test]
+    fn a_title_only_sounded_like_is_listed_and_never_queued() {
+        let (db, _b, _u) = make_db();
+        install(&db, "user-c", "Carols", &[song(4, "Hark! the Herald Angels Sing", "Hark! the herald angels sing,")]);
+        for (listed, confidence, source) in [(true, SIMILAR, "similar"), (false, 0.70, "title")] {
+            let query = hark_detection::SongQuery::Title(hark_detection::TitleCandidate {
+                text: "Hark! the Herald Angels Sing".to_string(),
+                cued: false,
+                snippet: "hark thou herald angel sing".to_string(),
+                whole: true,
+                listed,
+            });
+            let mut cd = SongCooldown::new();
+            let results = resolve_queries(&db, "sda", None, &[query], &mut cd).results;
+            assert_eq!(results.len(), 1);
+            assert_eq!((results[0].number, results[0].source.as_str()), (Some(4), source));
+            assert!((results[0].confidence - confidence).abs() < 1e-9, "{}", results[0].confidence);
+            assert!(!results[0].auto_queued);
+        }
         drop(db);
     }
 
@@ -1538,6 +1573,7 @@ mod db_integration {
             cued: true,
             snippet: "Amazing Grace".to_string(),
             whole: false,
+            listed: false,
         });
         let mut cd = SongCooldown::new();
         for (named, queries) in [
@@ -1582,6 +1618,7 @@ mod db_integration {
             cued: false,
             snippet: "Awake my soul.".to_string(),
             whole: true,
+            listed: false,
         });
         let mut cd = SongCooldown::new();
         let results = resolve_queries(&db, "sda", None, &[title], &mut cd).results;
@@ -1621,6 +1658,7 @@ mod db_integration {
                 cued: false,
                 snippet: "praise the eternal shepherd king".to_string(),
                 whole: false,
+                listed: false,
             },
         )];
         let mut cd = SongCooldown::new();

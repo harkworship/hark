@@ -27,13 +27,17 @@ fn closed_audio() -> mpsc::Receiver<AudioFrame> {
 
 #[test]
 fn half_a_note_sign_is_not_a_word() {
-    let mut heard = Heard::default();
-    heard.add(&String::from_utf8_lossy(b" \xE2\x99"), 0.0..1.0, 0.5);
-    assert_eq!((heard.text.trim(), heard.words.len()), ("", 0));
-    heard.add(" Amen caf\u{E9} \u{266A}", 1.0..2.5, 0.5);
-    assert_eq!(heard.text.trim(), "Amen caf\u{E9} \u{266A}");
-    let words: Vec<_> = heard.words.iter().map(|word| (word.text.as_str(), word.start, word.end)).collect();
-    assert_eq!(words, [("amen", 1.0, 1.5), ("caf\u{E9}", 1.5, 2.0), ("\u{266A}", 2.0, 2.5)]);
+    assert_eq!(without_halves(&String::from_utf8_lossy(b" \xE2\x99")).trim(), "");
+    assert_eq!(without_halves(" Amen caf\u{E9} \u{266A}"), " Amen caf\u{E9} \u{266A}");
+}
+
+#[test]
+fn words_share_the_chunks_time() {
+    let words = spread_words("Hymn 108, please.", 2_000, 3.0, 0.9);
+    let times: Vec<(&str, f64, f64)> =
+        words.iter().map(|word| (word.text.as_str(), word.start, word.end)).collect();
+    assert_eq!(times, [("hymn", 2.0, 3.0), ("108,", 3.0, 4.0), ("please.", 4.0, 5.0)]);
+    assert!(spread_words("", 0, 3.0, 0.0).is_empty());
 }
 
 #[test]

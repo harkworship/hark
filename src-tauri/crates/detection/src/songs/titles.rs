@@ -186,6 +186,7 @@ pub(super) fn title_query(text: String, cued: bool, snippet: String) -> SongQuer
         cued,
         snippet,
         whole: false,
+        listed: false,
     })
 }
 

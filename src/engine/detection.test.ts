@@ -1339,6 +1339,17 @@ describe("handleSongDetections", () => {
     })
   })
 
+  it("opens no card for a title only sounded like, and keeps the one that was said", async () => {
+    const similar = song({ source: "similar", confidence: 0.6, autoQueued: false })
+    await handleSongDetections([similar])
+    expect(island.get().heard).toEqual([])
+    await handleSongDetections([
+      similar,
+      song({ hymnalSlug: "popular", source: "title", confidence: 0.6, autoQueued: false }),
+    ])
+    expect(island.get().heard.map((h) => h.key)).toEqual(["song:popular:250"])
+  })
+
   it("says Maybe for an unsure song even when the backend queued it, and not for a sure one it held back", async () => {
     await handleSongDetections([song({ autoQueued: false, confidence: 0.95 })])
     expect(island.get().heard[0]?.maybe).toBe(false)

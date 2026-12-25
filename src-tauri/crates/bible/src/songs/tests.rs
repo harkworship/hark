@@ -21,6 +21,21 @@ fn fts_query_empty() {
 }
 
 #[test]
+fn oh_and_o_find_each_other() {
+    assert_eq!(
+        build_song_fts_query("Oh come all"),
+        "(\"Oh\"* OR \"o\") AND \"come\"* AND \"all\"*"
+    );
+    assert_eq!(build_song_fts_query("o come all"), "\"o\"* \"come\"* \"all\"*");
+    for said in ["Oh, come", "O come"] {
+        assert_eq!(
+            build_title_phrase_query(said),
+            "title : (\"o come\" OR \"oh come\")"
+        );
+    }
+}
+
+#[test]
 fn title_phrase_query_quotes_the_words_in_the_title_column() {
     assert_eq!(
         build_title_phrase_query("To God Be The Glory!"),

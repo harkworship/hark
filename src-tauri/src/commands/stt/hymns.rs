@@ -59,7 +59,7 @@ fn installed_titles<R: Runtime>(
         Vec::new()
     });
     // First lines are weaker evidence, so one heard is only a card. Without them titles still work.
-    let lines = db.song_first_lines().unwrap_or_else(|e| {
+    let openings = db.song_openings().unwrap_or_else(|e| {
         unread = true;
         log::warn!("[DET-SONG] Couldn't read first lines, hearing titles only: {e}");
         Vec::new()
@@ -67,7 +67,7 @@ fn installed_titles<R: Runtime>(
     if unread {
         emit_if_live(app, live, crate::events::EVENT_SONGS_UNREAD, ());
     }
-    let index = hark_detection::songs::TitleIndex::new(&titles).with_first_lines(&lines);
+    let index = hark_detection::songs::TitleIndex::new(&titles).with_openings(openings);
     log::info!(
         "[DET-SONG] {} titles and first lines to hear, read in {:?}",
         index.len(),

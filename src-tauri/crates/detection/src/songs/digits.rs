@@ -30,7 +30,7 @@ pub(super) fn digits_go_on(number: i32, text: &str, snippet: &str) -> Option<Vec
 }
 
 /// One digit, as in "1" or "one", the way a number is read out a digit at a time.
-fn single_digit(token: &Token<'_>) -> bool {
+pub(super) fn single_digit(token: &Token<'_>) -> bool {
     !token.is_any(&ZERO_WORDS[3..]) && digit_value(token, None).is_some()
 }
 
@@ -156,7 +156,9 @@ pub(super) fn spoken_hundreds(tokens: &[Token<'_>], start: usize) -> Option<(i32
 /// never trusted. A number that counts something is talk: "hymn 45, one of my favourites".
 pub(super) fn number_goes_on(tokens: &[Token<'_>], end: usize) -> bool {
     let joint = number_joint(tokens, end);
-    let at = end + joint;
+    // "Hymn one or two" names neither.
+    let or = joint == 0 && tokens.get(end).is_some_and(|token| token.is_word("or"));
+    let at = end + joint + usize::from(or);
     let Some(next) = tokens.get(at) else {
         return false;
     };
@@ -164,7 +166,7 @@ pub(super) fn number_goes_on(tokens: &[Token<'_>], end: usize) -> bool {
         // "1,000" is one number written with a comma.
         Kind::Number(_) if joint == 1 && next.start == tokens[end].end => return true,
         // Digits after a comma are read by `later_numbers`, and right after it by the caller.
-        Kind::Number(_) => joint == 1 && tokens[end].kind == Kind::Dash,
+        Kind::Number(_) => or || joint == 1 && tokens[end].kind == Kind::Dash,
         Kind::Word(_) => {
             next.is_number() || digit_at(tokens, at).is_some() || next.is_any(&["double", "triple"])
         }

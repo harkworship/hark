@@ -224,7 +224,7 @@ pub(super) fn number_after_call(tokens: &[Token<'_>], text: &str) -> Option<i32>
 /// 45", "okay, number 45". Any other word says what is numbered: "point number 1".
 const NUMBER_LEADS: &[&str] = &[
     "to", "at", "sing", "singing", "is", "be", "hymn", "song", "please", "now", "so", "okay", "ok",
-    "and", "then", "with", "go", "turn", "find",
+    "and", "then", "with", "go", "turn", "find", "from", "what's", "what’s", "it's", "it’s",
 ];
 
 /// "hymn 300 and twenty" is 320 said in two steps, so 300 alone is no hymn. `number` is the
@@ -313,7 +313,7 @@ fn read_hymn_number(tokens: &[Token<'_>], text: &str, fixes: usize) -> Reading {
                 .is_some_and(|token| token.kind == Kind::Stop);
         start += 1 + usize::from(period_after_no);
     }
-    let start = past_fillers(tokens, start);
+    let start = past_fillers(tokens, past_source(tokens, start));
     let Some((value, end)) = hymn_value(tokens, start) else {
         return Reading::Nothing;
     };
@@ -387,15 +387,42 @@ fn says_how_often(tokens: &[Token<'_>], at: usize) -> bool {
     tokens.get(at).is_some_and(Token::is_number) && is(time, &["time", "times"])
 }
 
-/// Where a hymn number said again after a comma ends, digit by digit or whole: "hymn 145, one
-/// four five", "hymn 60, six zero". Any other number leaves `end` as it is.
+/// Where the number of a hymn starts when it is said to come from there: "our opening hymn
+/// from number 107", "is taken from 107." Anything else leaves `at` as it is, and "a hymn from
+/// 200 years ago" names no number.
+pub(super) fn past_source(tokens: &[Token<'_>], at: usize) -> usize {
+    let word = |at: usize, list: &[&str]| tokens.get(at).is_some_and(|token| token.is_any(list));
+    let from = at + usize::from(word(at, &["taken", "comes", "coming", "come"]));
+    if !word(from, &["from"]) {
+        return at;
+    }
+    if word(from + 1, &["number"]) {
+        return from + 2;
+    }
+    let alone = |(_, end): (i32, usize)| tokens.get(end).is_none_or(|token| token.kind == Kind::Stop);
+    if hymn_value(tokens, from + 1).is_some_and(alone) { from + 1 } else { at }
+}
+
+/// Where a hymn number said again ends. After a comma it is read digit by digit or whole: "hymn
+/// 145, one four five", "hymn 60, six zero". With no comma it must be the same number and the
+/// last thing said: "hymn 108 108". Any other number leaves `end` as it is.
 fn past_repeat(tokens: &[Token<'_>], end: usize, value: i32) -> usize {
-    if value < 10
-        || tokens
-            .get(end)
-            .is_none_or(|token| token.kind != Kind::Comma)
-    {
+    if value < 10 {
         return end;
+    }
+    if tokens.get(end).is_none_or(|token| token.kind != Kind::Comma) {
+        let mut last = end;
+        // "108.108" has a dot between the two, which reads as chapter and verse.
+        let dot = |at: usize| usize::from(tokens.get(at).is_some_and(|t| t.kind == Kind::Colon));
+        while let Some((_, after)) =
+            hymn_value(tokens, last + dot(last)).filter(|&(again, _)| again == value)
+        {
+            last = after;
+        }
+        let ends = tokens
+            .get(last)
+            .is_none_or(|token| matches!(token.kind, Kind::Comma | Kind::Stop));
+        return if ends { last } else { end };
     }
     if let Some((_, after)) = hymn_value(tokens, end + 1).filter(|&(again, _)| again == value) {
         return after;

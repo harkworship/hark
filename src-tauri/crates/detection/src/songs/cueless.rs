@@ -292,6 +292,7 @@ fn title_shape(text: &str, led: bool) -> Option<SongQuery> {
 /// no call for the song.
 pub(super) const EXCLAIMED: &[&str] = &[
     "praise the lord",
+    "praise ye the lord",
     "praise god",
     "praise jesus",
     "praise him",
