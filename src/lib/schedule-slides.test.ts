@@ -81,6 +81,15 @@ describe("slidesForItem scripture reflow", () => {
     }
   })
 
+  it("splits a passage once, however often its slides are asked for", () => {
+    // The strip, Next, the stage and the remote all ask on every press.
+    const item = passage([16, 17, 18, 19, 20, 21])
+    const first = slidesForItem(item, TIGHT_THEME)
+    const again = slidesForItem(item, TIGHT_THEME)
+    expect(again).toHaveLength(first.length)
+    again.forEach((s, i) => expect(s.render.segments).toBe(first[i].render.segments))
+  })
+
   it("falls back to a single slide when no theme is supplied", () => {
     const slides = slidesForItem(passage([16, 17, 18, 19, 20, 21]))
     expect(slides).toHaveLength(1)

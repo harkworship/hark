@@ -11,6 +11,7 @@ import {
   isChorusKind,
   keepOwnArea,
   layoutFor,
+  letterCaseOf,
   ownAreaBox,
   SONG_MIN_PT,
   songBoxes,
@@ -178,6 +179,12 @@ describe("letter case", () => {
   })
   it("keeps line breaks", () => {
     expect(titleCase("sing the wondrous\nlove of jesus")).toBe("Sing The Wondrous\nLove Of Jesus")
+  })
+  it("names the case a theme sets, and anything else as written", () => {
+    expect(letterCaseOf("uppercase")).toBe("uppercase")
+    expect(letterCaseOf("capitalize")).toBe("capitalize")
+    expect(letterCaseOf("lowercase")).toBe("none")
+    expect(letterCaseOf(undefined)).toBe("none")
   })
 })
 

@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest"
 import type { ThemeOverlay, VerseRenderData } from "@/types/broadcast"
 import { adaptThemeToScreen } from "./screen-geometry"
 import { BUILTIN_THEMES } from "./builtin-themes"
-import { SONG_MIN_PT, songDesignOf } from "./song-style"
+import { SONG_MIN_PT, songBoxes, songDesignOf } from "./song-style"
+import { makeEffect } from "./text-effects"
 import { combineColumnHeights, computeVerseLayoutMetrics, renderVerse } from "./verse-renderer"
 
 // `combineColumnHeights` is the canvas-free part of verse-height measurement.
@@ -411,10 +412,11 @@ describe("where words and lines land", () => {
     alpha: number
   }
 
-  /** A canvas that notes where each piece of text and each line went. A character is half its size wide. */
+  /** A canvas that notes where each piece of text, line and filled box went. A character is half its size wide. */
   function sheet() {
     const words: Words[] = []
     const rules: { from: number; to: number; y: number }[] = []
+    const plates: { left: number; right: number; top: number; bottom: number }[] = []
     let at = { font: "10px serif", textAlign: "left", globalAlpha: 1 }
     const kept: (typeof at)[] = []
     let start = { x: 0, y: 0 }
@@ -426,6 +428,8 @@ describe("where words and lines land", () => {
       restore: () => (at = kept.pop() ?? at),
       moveTo: (x: number, y: number) => (start = { x, y }),
       lineTo: (x: number, y: number) => rules.push({ from: start.x, to: x, y }),
+      fillRect: (x: number, y: number, width: number, height: number) =>
+        plates.push({ left: x, right: x + width, top: y, bottom: y + height }),
       createLinearGradient: () => ({ addColorStop: () => {} }),
       createRadialGradient: () => ({ addColorStop: () => {} }),
       fillText: (text: string, x: number, top: number) => {
@@ -442,7 +446,7 @@ describe("where words and lines land", () => {
         return true
       },
     })
-    return { ctx: ctx as unknown as CanvasRenderingContext2D, words, rules }
+    return { ctx: ctx as unknown as CanvasRenderingContext2D, words, rules, plates }
   }
 
   type Align = "left" | "center" | "right" | "justify"
@@ -564,6 +568,40 @@ describe("where words and lines land", () => {
     reference: "Hymn 633",
     segments: [{ text: kind === "title" ? "" : text }],
     song: { kind, label: "Verse 1", title, number },
+  })
+
+  it.each(["left", "center", "right"] as const)(
+    "puts a highlight behind each line of a verse aligned %s, a little wider than its words",
+    (align) => {
+      const { ctx, words, plates } = sheet()
+      renderVerse(ctx, { ...themed(align), textEffect: makeEffect("highlight") }, passage)
+      const verse = words.filter((w) => w.text !== "JOHN 3:16")
+      expect(verse.length).toBeGreaterThan(1)
+      for (const { text, left, right, top, size } of verse) {
+        const behind = plates.filter(
+          (p) =>
+            p.top <= top &&
+            p.bottom >= top + size &&
+            p.left < left &&
+            p.left > left - size &&
+            p.right > right &&
+            p.right < right + size,
+        )
+        expect(behind, text).toHaveLength(1)
+      }
+    },
+  )
+
+  it("keeps a long title inside its own column in Split with title", () => {
+    const title = "When we all get to heaven what a day of rejoicing that will be"
+    const theme = { ...base, song: { ...songDesignOf(base), layout: "split-title" as const } }
+    const { width: w, height: h } = base.resolution
+    const { column } = songBoxes("split-title", w, h, true)
+    const { ctx, words } = sheet()
+    renderVerse(ctx, theme, hymn("verse", title))
+    const lines = words.filter((x) => title.toUpperCase().includes(x.text))
+    expect(lines.map((l) => l.text).join(" ")).toBe(title.toUpperCase())
+    for (const line of lines) expect(line.right).toBeLessThan(column!.x + column!.width)
   })
 
   it("never leaves the last word of a verse or a hymn line alone under the rest", () => {
