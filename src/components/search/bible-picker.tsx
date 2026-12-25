@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef } from "react"
+import { Suspense, useLayoutEffect, useRef } from "react"
 import {
   ArrowUpRightIcon,
   ChevronRightIcon,
@@ -108,8 +108,9 @@ function PickerBody() {
   const { activeTile } = status
 
   // The marked tile stays in view however it was picked: typed, clicked,
-  // stepped to, or there already when the picker opened.
-  useEffect(() => {
+  // stepped to, or there already when the picker opened. Before the paint, so
+  // a long chapter doesn't show its top first and then jump.
+  useLayoutEffect(() => {
     if (activeTile) document.getElementById(activeTile)?.scrollIntoView({ block: "nearest" })
   }, [stepKey, activeTile])
 
