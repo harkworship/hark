@@ -4102,19 +4102,21 @@ describe("SlidesStudio", () => {
         const c = focusCanvas()
         act(() => ps().updateElement(text().id, { fontWeight: 400 }, false))
         act(() => ps().setSelection([text().id]))
-        for (const [name, letter] of [
-          ["Bold", "b"],
-          ["Italic", "i"],
-          ["Underline", "u"],
-        ]) {
-          key(c, letter!, { ctrlKey: true })
-          expect(pressed(name!)).toBe("true")
+        const keys = { Bold: "b", Italic: "i", Underline: "u" }
+        for (const [name, letter] of Object.entries(keys)) {
+          key(c, letter, { ctrlKey: true })
+          expect(pressed(name)).toBe("true")
         }
         expect(text()).toMatchObject({ fontWeight: 700, italic: true, underline: true })
         expect(ps().past).toHaveLength(3)
+        for (const [name, letter] of Object.entries(keys)) {
+          key(c, letter, { ctrlKey: true })
+          expect(pressed(name)).toBe("false")
+        }
+        expect(text()).toMatchObject({ fontWeight: 400, italic: false, underline: false })
         act(() => ps().commitElements((list) => toggleLockEls(list, [text().id])))
         key(c, "b", { ctrlKey: true })
-        expect(text().fontWeight).toBe(700)
+        expect(text().fontWeight).toBe(400)
       })
     })
 
