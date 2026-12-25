@@ -16,6 +16,12 @@
       "../licenses/": "licenses/"
     },
     "macOS": {
+      "dmg": {
+        "background": "dmg/background.tiff",
+        "windowSize": { "width": 680, "height": 468 },
+        "appPosition": { "x": 200, "y": 312 },
+        "applicationFolderPosition": { "x": 480, "y": 312 }
+      },
       "minimumSystemVersion": "13.4",
       "entitlements": "entitlements.plist",
       "infoPlist": "Info.plist",

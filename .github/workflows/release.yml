@@ -247,6 +247,8 @@ jobs:
           API_KEY: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY || '' }}
           API_ISSUER: ${{ runner.os == 'macOS' && secrets.APPLE_API_ISSUER || '' }}
           API_KEY_P8: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY_P8 || '' }}
+          # Without this Tauri leaves the disk image's picture and icon places out on CI.
+          TAURI_BUNDLER_DMG_IGNORE_CI: "true"
         run: |
           if [ "$RUNNER_OS" = macOS ]; then
             if [ -n "$CERT" ] && [ -n "$CERT_PASSWORD" ] && [ -n "$IDENTITY" ] && [ -n "$API_KEY" ] && [ -n "$API_ISSUER" ] && [ -n "$API_KEY_P8" ]; then

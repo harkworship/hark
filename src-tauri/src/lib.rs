@@ -73,10 +73,16 @@ fn keep_screens_to_their_own<R: tauri::Runtime>(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = || tauri::generate_context!();
+    // Opened from the download, Hark installs itself and nothing below loads.
+    #[cfg(unix)]
+    if let Some(setup) = hark_installer::opened_to_install() {
+        return setup.run(context());
+    }
     // Before anything else, while no other thread can read the environment.
     #[cfg(target_os = "linux")]
     media_http::tune_download_buffer();
-    let context = tauri::generate_context!();
+    let context = context();
     // Before anything opens a file in the data folder.
     let Some(claim) = one_copy::claim(&context.config().identifier) else {
         return;

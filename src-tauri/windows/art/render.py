@@ -1,9 +1,10 @@
-"""Draws the installer's pictures from scenes.html.
+"""Draws the Windows installer's pictures from scenes.html.
 
-Run it after changing scenes.html, and commit what it writes. For each Windows
-scaling step that's a sheet for installing, a sheet for removing and a photo.
-scenes.nsh tells installer.nsi how far down its sheet each scene is and what it
-says, and hark.ttf is the headline font. Needs Google Chrome, Pillow and fontTools.
+Run it after changing scenes.js or scenes.css in src/install, and commit what it
+writes. For each Windows scaling step that's a sheet for installing, a sheet for
+removing and a photo. scenes.nsh tells installer.nsi how far down its sheet each
+scene is and what it says, and hark.ttf is the headline font. Needs Google
+Chrome, Pillow and fontTools.
 """
 import html, json, re, subprocess, sys, tempfile
 from pathlib import Path

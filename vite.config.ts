@@ -23,11 +23,12 @@ export default defineConfig({
   build: {
     outDir: "build",
     rollupOptions: {
-      // The output and stage windows get their own small entries.
+      // The output, stage and installer windows get their own small entries.
       input: {
         main: path.resolve(__dirname, "index.html"),
         output: path.resolve(__dirname, "output.html"),
         stage: path.resolve(__dirname, "stage.html"),
+        install: path.resolve(__dirname, "install.html"),
       },
     },
   },

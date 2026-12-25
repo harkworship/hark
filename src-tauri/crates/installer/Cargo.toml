@@ -1,0 +1,27 @@
+[package]
+name = "hark-installer"
+version = "0.1.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+# Windows has windows/installer.nsi instead, so there this crate is empty.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+semver = "1"
+serde.workspace = true
+sysinfo = { version = "0.33", default-features = false, features = ["system"] }
+tauri = "2.10.3"
+thiserror.workspace = true
+
+# The crate Tauri's own webview uses, at the version it locks.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
+
+# Already in Tauri.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+
+[dev-dependencies]
+tempfile = "3"
