@@ -394,7 +394,6 @@
  */
 @theme inline {
   --font-sans: "Inter Variable", "Inter", system-ui, sans-serif;
-  --font-heading: "Barlow Condensed", "Inter Variable", sans-serif;
   --font-display: "Barlow Condensed", "Inter Variable", sans-serif;
   --font-serif: "Source Serif 4 Variable", Georgia, serif;
   --font-mono: "Geist Mono", ui-monospace, monospace;

@@ -52,9 +52,7 @@ function OverlayCrash({
     <Dialog open={open} onOpenChange={(next) => !next && void leave()}>
       <DialogContent showCloseButton={false} onCloseAutoFocus={onCloseAutoFocus}>
         <div className="flex flex-col gap-2">
-          <DialogTitle className="text-base font-semibold text-warning">
-            {name} stopped working.
-          </DialogTitle>
+          <DialogTitle className="text-base text-warning">{name} stopped working.</DialogTitle>
           <DialogDescription>
             The rest of Hark still works. If trying again doesn't help, close Hark and open it again
             when you can.{note && ` ${note}`}

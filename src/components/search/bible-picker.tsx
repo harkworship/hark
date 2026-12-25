@@ -61,9 +61,7 @@ function PickerHead() {
     .map((t) => ({ value: t.id, label: t.abbreviation }))
   return (
     <div className="flex items-center gap-4 border-b border-hairline px-5 py-3">
-      <DialogTitle className="font-display text-[22px] leading-tight font-semibold">
-        Bible
-      </DialogTitle>
+      <DialogTitle>Bible</DialogTitle>
       {choices.length > 0 && (
         <Choice
           label="Translation"

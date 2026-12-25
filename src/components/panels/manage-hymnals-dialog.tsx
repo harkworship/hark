@@ -432,7 +432,7 @@ export function ManageHymnalsDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">
+        <div className="-mr-4 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto pr-4">
           {hymnals.length === 0 ? (
             <p className="p-4 text-center text-xs text-text-3">No hymnals loaded</p>
           ) : (

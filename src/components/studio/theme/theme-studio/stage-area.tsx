@@ -138,7 +138,7 @@ export function Stage({ kind }: { kind: ThemeMode }) {
           </span>
           <ThemeToolbar />
           <Tip label="Screen edge guide" side="bottom">
-            <label className="flex shrink-0 items-center justify-end gap-2 text-compact text-text-2">
+            <label className="flex min-h-9 shrink-0 items-center justify-end gap-2 text-compact text-text-2">
               <input
                 type="checkbox"
                 checked={edgeGuide}

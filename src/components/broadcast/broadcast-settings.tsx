@@ -140,7 +140,7 @@ function Setup({ initial, onClose }: { initial: ScreensTab; onClose: () => void 
 function SetupHeader({ problems, mainSize }: { problems: number; mainSize?: Monitor["size"] }) {
   return (
     <header className="flex shrink-0 items-center gap-3 border-b border-card-edge px-6 py-3 short:py-2 tight:py-1.5">
-      <DialogTitle className="flex-1 font-display text-[22px]">Set up screens</DialogTitle>
+      <DialogTitle className="flex-1">Set up screens</DialogTitle>
       <DialogDescription className="sr-only">
         Choose what each screen or stream shows and where.
         {problems > 0 ? " A screen needs attention." : ""}

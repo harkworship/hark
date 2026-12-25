@@ -9,6 +9,7 @@ vi.mock("@/lib/settings-dialog", () => ({ openSettings }))
 
 import { pass } from "@/test/clock"
 import { ApiKeyPrompt } from "./api-key-prompt"
+import { Dialog, DialogContent, DialogTitle } from "./dialog"
 import { Slider } from "./slider"
 
 declare global {
@@ -41,6 +42,28 @@ function render(ui: ReactNode) {
   act(() => root!.render(ui))
   return host
 }
+
+describe("window titles", () => {
+  const title = (className?: string) => {
+    render(
+      <Dialog open>
+        <DialogContent aria-describedby={undefined}>
+          <DialogTitle className={className}>Manage hymnals</DialogTitle>
+        </DialogContent>
+      </Dialog>,
+    )
+    return [...document.querySelector('[data-slot="dialog-title"]')!.classList]
+  }
+
+  it("are drawn as titles without each window asking", () => {
+    expect(title()).toEqual(expect.arrayContaining(["font-display", "text-[22px]"]))
+  })
+
+  it("take a window's own size in place of the usual one", () => {
+    expect(title("text-xl")).toContain("text-xl")
+    expect(title("text-xl")).not.toContain("text-[22px]")
+  })
+})
 
 describe("Slider thumbs", () => {
   const thumbs = (el: HTMLElement) => el.querySelectorAll('[data-slot="slider-thumb"]').length
