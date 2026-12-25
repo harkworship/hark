@@ -569,6 +569,27 @@ describe("the Set up screens window", () => {
     expect(useNdiStore.getState().audience.enabled).toBe(false)
   })
 
+  it("shows the stream empty while a slide is on air, since NDI sends only verses and lyrics", async () => {
+    useNdiFeeds.setState((s) => ({ audience: { ...s.audience, on: true } }))
+    useBroadcastStore.getState().setProgram({ reference: "John 11:35", segments: [] })
+    try {
+      await act(async () =>
+        root.render(<BroadcastSettings open onOpenChange={() => {}} tab="ndi" />),
+      )
+      const sent = () => document.querySelector('[role="tabpanel"] canvas')
+      expect(sent()).toBeTruthy()
+
+      // A slide goes on air with its deck's name where a verse has its reference.
+      const deck = { reference: "Notices", segments: [] }
+      const slide = { id: "s1", elements: [], background: {} } as never
+      await act(async () => useBroadcastStore.getState().setProgram(deck, null, slide))
+      expect(sent()).toBeNull()
+    } finally {
+      useBroadcastStore.getState().clearProgram()
+      useNdiFeeds.setState((s) => ({ audience: { ...s.audience, on: false } }))
+    }
+  })
+
   it("shows a missing NDI library in words, with the paths kept in the title", async () => {
     const paths =
       "unable to locate NDI library at sdk/ndi/linux/libndi.so, sdk/ndi/linux/libndi.so.6"
