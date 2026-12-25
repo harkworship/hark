@@ -29,8 +29,10 @@ jobs:
           RUN: ${{ github.event.workflow_run.id }}
         run: |
           api="repos/$GITHUB_REPOSITORY"
+          # "Safe to merge" fails whenever another job does, so it says nothing by itself.
           failed="$(gh api --paginate "$api/actions/runs/$RUN/jobs?per_page=100" \
-            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .id')"
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")
+              | select(.name | endswith("Safe to merge") | not) | .id')"
           if [ -z "$failed" ]; then
             echo "No job failed, so there is nothing to start again."
             exit 0

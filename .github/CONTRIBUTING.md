@@ -24,7 +24,7 @@ Detection and transcription stream asynchronously. Filtering logs by crate is us
 
 ## Before you open a pull request
 
-Run the checks. GitHub runs them again on your pull request, with the Rust tests on Linux, Windows and macOS.
+Run the checks:
 
 ```sh
 bun run typecheck
@@ -34,7 +34,19 @@ bun run test
 cd src-tauri && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 ```
 
-Then use the app. Type checks don't catch a slide that renders wrong on the projector.
+GitHub runs them again on your pull request, with the Rust tests on Linux, Windows and macOS. It also builds Hark and runs a short service on it: a verse, a hymn, a slide and a picture go through Preview to the room's screen, and the check fails if the room ever shows something nobody pressed for. "Safe to merge" turns green once everything has passed, and we don't merge before it does.
+
+On Linux you can run that service yourself, once you've built the database and model above. It opens on a hidden screen with its own files, so your own Hark is left alone. It needs `xvfb` installed.
+
+```sh
+bunx vite build
+(cd src-tauri && cargo build --features tauri/custom-protocol)
+bun run scripts/try-service.ts src-tauri/target/debug/Hark evidence
+```
+
+If a check gets in the way, fix what it found. Skipping a test, turning a rule off or loosening the check itself needs a reason in the pull request, and we'll read it closely.
+
+Then use the app. No check catches everything, such as a slide that looks wrong on a real projector.
 
 - For UI changes, try both themes (Light and Booth) and a narrow piece size. Attach a screenshot or a short recording.
 - For audio, transcription or detection, run at least one pass with a real voice into a real mic. These paths depend on timing and break quietly.
