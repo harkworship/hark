@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "node node_modules/typescript-native/bin/tsc -b && vite build",
-    "lint": "eslint .",
+    "lint": "eslint . --max-warnings 0",
     "format": "prettier --write \"**/*.{ts,tsx}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx}\"",
     "typecheck": "node node_modules/typescript-native/bin/tsc -b",

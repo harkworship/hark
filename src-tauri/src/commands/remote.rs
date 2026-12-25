@@ -577,7 +577,10 @@ const VIRTUAL_ADAPTERS: [&str; 4] = ["vethernet", "virtualbox", "vmware", "wsl"]
 /// Adapter addresses in a fixed order, since Windows lists adapters in no
 /// set order. Real adapters come first, then each group by adapter name,
 /// ignoring case. An adapter keeps the order of its own addresses.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only Windows lists its adapters by name")
+)]
 fn by_adapter<'a>(adapters: impl IntoIterator<Item = (&'a str, IpAddr)>) -> Vec<InterfaceAddr> {
     let mut list: Vec<_> = adapters.into_iter().collect();
     list.sort_by_key(|&(name, _)| {

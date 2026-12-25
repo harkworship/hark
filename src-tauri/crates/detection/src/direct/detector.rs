@@ -102,7 +102,10 @@ impl Phase {
 }
 
 #[derive(Clone, Copy)]
-#[allow(clippy::struct_excessive_bools)] // each flag is one plain fact about the last book
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one plain fact about the last book"
+)]
 struct Anchor {
     book: Book,
     phase: Phase,
