@@ -84,9 +84,11 @@ function onKeyDown(e: KeyboardEvent): void {
   if (e.defaultPrevented) return
   const el = e.target instanceof Element ? e.target : null
   const action = actionFor(e)
-  // The page's own "select all" would mark every word on the desk. A list that
-  // ticks all its rows on this key has handled it by now.
-  if (!action && (e.ctrlKey || e.metaKey) && isLetterKey(e, "a") && !isField(el)) {
+  // The page's own "select all" would mark every word on the desk. On Linux
+  // Ctrl+/ does it too. A list that ticks all its rows on Ctrl+A has handled it
+  // by now.
+  const selectsAll = (e.ctrlKey || e.metaKey) && (isLetterKey(e, "a") || e.key === "/")
+  if (!action && selectsAll && !isField(el)) {
     e.preventDefault()
     return
   }

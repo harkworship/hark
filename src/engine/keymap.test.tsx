@@ -951,6 +951,7 @@ describe("operator keys", () => {
     document.body.append(input)
     expect(pressed(document.body)).toBe(true)
     expect(pressed(input)).toBe(false)
+    expect(pressed(document.body, { ...selectAll, key: "/", code: "Slash" })).toBe(true)
     expect(pressed(document.body, { ...selectAll, key: "c", code: "KeyC" })).toBe(false)
     document.body.append(dialog)
     expect(pressed(line)).toBe(true)
