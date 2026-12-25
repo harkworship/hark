@@ -106,6 +106,49 @@ describe("Page Down and Page Up in the schedule", () => {
     expect(words("preview")).toBe("hymn 2 verse 1")
     expect(words("program")).toBeUndefined()
   })
+
+  describe("with the second hymn waiting in Preview when a heard verse comes along", () => {
+    beforeEach(() => {
+      scheduleActions.nextItem()
+      scheduleActions.commitLive()
+      expect([words("program"), words("preview")]).toEqual(["hymn 1 verse 1", "hymn 2 verse 1"])
+      scheduleActions.cueVerse(verse(2), "John 3:2")
+    })
+
+    it("bring the hymn back, first in place of the verse and then after it was shown", () => {
+      scheduleActions.nextItem()
+      expect(picked()).toBe(1)
+      scheduleActions.cueVerse(verse(2), "John 3:2")
+      scheduleActions.commitLive()
+      expect(words("program")).toBe("John three verse 2.")
+      scheduleActions.nextItem()
+      expect(picked()).toBe(1)
+      scheduleActions.nextItem()
+      expect(picked()).toBe(2)
+    })
+
+    it("go back past it on Page Up", () => {
+      scheduleActions.prevItem()
+      expect(picked()).toBe(0)
+    })
+  })
+
+  it("go on past a hymn the operator cleared from Preview", () => {
+    scheduleActions.nextItem()
+    scheduleActions.commitLive()
+    scheduleActions.clearCue()
+    scheduleActions.nextItem()
+    expect(picked()).toBe(2)
+  })
+
+  it("don't go back to a hymn the room has seen", () => {
+    scheduleActions.nextItem()
+    scheduleActions.commitLive()
+    scheduleActions.prevItem()
+    scheduleActions.cueVerse(verse(2), "John 3:2")
+    scheduleActions.nextItem()
+    expect(picked()).toBe(1)
+  })
 })
 
 describe("Show with three hymns in the schedule", () => {

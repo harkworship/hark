@@ -168,7 +168,11 @@ export const scheduleActions = {
     const s = useScheduleStore.getState()
     if (s.items.length === 0) return
     const cur = s.items.findIndex((i) => i.id === s.activeItemId)
-    const next = s.items[clamp(cur + 1, 0, s.items.length - 1)]
+    // A heard verse, or anything else from outside the schedule, can take the
+    // row's place in Preview and be shown from there. The row still waits.
+    const last = s.cuedItem ?? s.liveItem
+    const waits = last && rowOf(s.items, last) < 0 && cur >= 0 && rowOf(s.items, s.liveItem) !== cur
+    const next = s.items[waits ? cur : clamp(cur + 1, 0, s.items.length - 1)]
     if (next) scheduleActions.selectItem(next.id)
   },
   prevItem: () => {
