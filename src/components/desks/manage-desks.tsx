@@ -140,7 +140,7 @@ export function ManageDesksDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle className="text-2xl">Manage desks</DialogTitle>
+          <DialogTitle>Manage desks</DialogTitle>
           <DialogDescription className="text-text-2">
             Drag to reorder. The order sets the shortcut.
           </DialogDescription>

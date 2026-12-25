@@ -95,7 +95,7 @@ export function SettingsDialog() {
         className="grid h-[min(680px,calc(100vh-2rem))] w-[960px] grid-rows-[auto_minmax(0,1fr)_auto_auto] bg-ink sm:max-w-[min(960px,calc(100%-2rem))] short:h-[min(680px,calc(100vh-1rem))]"
       >
         <header className="flex h-16 items-center justify-between border-b border-hairline pr-3 pl-6 tight:h-14">
-          <DialogTitle className="text-2xl">Settings</DialogTitle>
+          <DialogTitle>Settings</DialogTitle>
           <DialogDescription className="sr-only">
             Microphone, speech, Bible, detection, words on screen, remote control, video feed, Hark
             Cloud, keys, shortcuts and help.

@@ -201,7 +201,7 @@ function NewDeskForm({ onDone }: { onDone: () => void }) {
       }}
     >
       <DialogHeader>
-        <DialogTitle className="text-2xl">New desk</DialogTitle>
+        <DialogTitle>New desk</DialogTitle>
         <DialogDescription className="text-text-2">
           {key
             ? `It gets the next free shortcut, ${key}. After nine desks, new ones start without one.`

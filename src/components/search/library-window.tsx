@@ -19,7 +19,7 @@ export function LibraryWindow() {
     <Dialog open={open} onOpenChange={(next) => (next ? library.open() : library.close())}>
       <DialogContent flush className="flex h-[min(40rem,85vh)] flex-col sm:max-w-3xl">
         <div className="flex shrink-0 flex-col gap-1 px-6 pt-5 pb-3">
-          <DialogTitle className="text-xl leading-[1.1]">Library</DialogTitle>
+          <DialogTitle>Library</DialogTitle>
           <DialogDescription>
             Slides, songs and media to cue or add to the schedule.
           </DialogDescription>

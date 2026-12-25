@@ -54,7 +54,7 @@ export function PhotoPicker({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[85vh] sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle className="text-xl leading-[1.1]">Your photos</DialogTitle>
+          <DialogTitle>Your photos</DialogTitle>
           <DialogDescription>
             Pick up to {MAX_PHOTOS} for Hark Builder to use. They are sent online to build the deck.
           </DialogDescription>
