@@ -45,6 +45,7 @@ import { fetchChapter, forgetChapters } from "@/lib/chapters"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { songDesignOf } from "@/lib/song-style"
 import { SAMPLE_PRESENTATION } from "@/lib/sample-presentation"
+import { cutText } from "@/test/cut-text"
 import { doubleClick } from "@/test/keys"
 import type { Presentation, ScheduleItem, Slide, TextElement, Verse } from "@/types"
 import { startKeymap } from "@/engine/keymap"
@@ -179,6 +180,13 @@ describe("slide strip", () => {
 
     await act(async () => scheduleActions.selectSlide(1))
     expect(states("screen")).toEqual(["default", "on-screen"])
+  })
+
+  it("keeps the chapter in a half's title when the book's name is cut", async () => {
+    scheduleActions.showPassage(PASSAGE, "John 3:16–18")
+    await act(async () => root.render(<SlideStrip />))
+    expect(titleOfHalf("screen")).toMatch(/^John 3/)
+    expect(cutText(half("screen")!)[0]).toBe("John")
   })
 
   it("lists Preview on the left and the screen on the right, each with its place", async () => {

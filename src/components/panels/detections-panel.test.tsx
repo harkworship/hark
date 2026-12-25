@@ -38,6 +38,7 @@ import { useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useSongDetectionStore } from "@/stores/song-detection-store"
 import { pass } from "@/test/clock"
+import { cutText } from "@/test/cut-text"
 import { looseLabels } from "@/test/hidden-labels"
 import { clickInto, doubleClick, pointAt, press, tabTo } from "@/test/keys"
 import type { DetectionResult } from "@/types"
@@ -135,6 +136,11 @@ describe("Heard today rows", () => {
   it("keeps the round Show button's label in its row, so a long list can't make the desk taller", () => {
     expect(row("John 3:16").querySelector('[class*="sr-only"]')!.textContent).toBe("Show")
     expect(looseLabels(host)).toEqual([])
+  })
+
+  it("keeps the verse number out of the part that is cut when a card is narrow", () => {
+    act(() => useDetectionStore.getState().addDetections([detection("Psalms 119:105", 105)]))
+    expect(cutText(row("Psalms 119:105"))).toEqual(["Psalms"])
   })
 
   it("lists the newest first, as Just now in Glacier, and the rest by the time heard", () => {

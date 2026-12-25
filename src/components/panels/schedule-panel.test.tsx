@@ -23,6 +23,7 @@ import { startFileDropGuard } from "@/engine/file-drop"
 import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
 import { pass } from "@/test/clock"
+import { cutText } from "@/test/cut-text"
 import { looseLabels } from "@/test/hidden-labels"
 import { clickInto, doubleClick, pointAt, press, tabTo } from "@/test/keys"
 import { menuItem, mountEnv, settle } from "./builder/test-helpers"
@@ -195,6 +196,10 @@ describe("schedule row content", () => {
     }
     // The hymn number stays in the Remove label.
     expect(row(1).querySelector('button[aria-label="Remove 108. Amazing Grace"]')).not.toBeNull()
+  })
+
+  it("keeps the verse number out of the part that is cut when a row is narrow", () => {
+    expect(cutText(row(0))).toEqual(["John", "Scripture · KJV"])
   })
 
   it("says only what it knows about a row", async () => {

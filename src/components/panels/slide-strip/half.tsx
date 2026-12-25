@@ -10,6 +10,7 @@ import type { ReactNode, KeyboardEvent } from "react"
 import { ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, ArrowDownIcon } from "lucide-react"
 import { PieceMore } from "@/components/ui/panel-header"
 import { RoomOffTag } from "@/components/ui/monitor"
+import { Reference } from "@/components/ui/reference"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { useRef, useLayoutEffect, memo } from "react"
 import { keepFocus, focusHoldsKeys } from "@/engine/key-focus"
@@ -82,8 +83,8 @@ export function Half({
                   : "bg-live",
           )}
         />
-        <h3 className="min-w-0 shrink truncate font-display text-xl leading-tight font-medium text-text">
-          {view.title}
+        <h3 className="min-w-0 shrink font-display text-xl leading-tight font-medium text-text">
+          <Reference name={view.title} />
         </h3>
         <span
           data-slot="slide-place"

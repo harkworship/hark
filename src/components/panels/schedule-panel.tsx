@@ -5,6 +5,7 @@ import { BAND_SLIM_COLUMN, PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Badge } from "@/components/ui/badge"
 import { RoomOffTag } from "@/components/ui/monitor"
+import { Reference } from "@/components/ui/reference"
 import { Button } from "@/components/ui/button"
 import { OPENS_FINDER } from "@/components/search/search-box-press"
 import { doublePress, isRepeat } from "@/lib/double-click"
@@ -179,7 +180,7 @@ const ScheduleRow = memo(function ScheduleRow({
             isActive ? "text-sel-text" : "text-text",
           )}
         >
-          {itemTitle(item)}
+          {item.kind === "scripture" ? <Reference name={item.reference} /> : itemTitle(item)}
         </span>
         <span
           className={cn(

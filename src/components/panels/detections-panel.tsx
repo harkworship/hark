@@ -16,6 +16,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { StudioContextMenu, type MenuSpec } from "@/components/ui/menu"
 import { ROOM_OFF_WHY } from "@/components/ui/monitor"
+import { Reference } from "@/components/ui/reference"
 import { ArrowUpRightIcon, ListPlusIcon, Trash2Icon, XIcon } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import {
@@ -95,8 +96,9 @@ function useJustNow(at: number | undefined): boolean {
 
 type RowState = "show" | "on-air" | "shown"
 
+/** A side column of a window 1280 wide or less, where the word would push most references to a second line. */
 const ROUND_WHEN_NARROW =
-  "@max-[176px]/heard-card:size-10 @max-[176px]/heard-card:px-0! @max-[176px]/heard-card:[&>span]:sr-only"
+  "@max-[212px]/heard-card:size-10 @max-[212px]/heard-card:px-0! @max-[212px]/heard-card:[&>span]:sr-only"
 /** The tag takes its share of the row, so Show gives way sooner beside it. */
 const ROUND_BESIDE_SHOWN =
   "@max-[280px]/heard-card:size-10 @max-[280px]/heard-card:px-0! @max-[280px]/heard-card:[&>span]:sr-only"
@@ -171,8 +173,8 @@ function HeardRow({
         <div className="flex min-h-10 flex-wrap items-center gap-2 piece-strip:flex-nowrap">
           <div className="min-w-0 grow basis-16" title={`${reference} · ${how}`}>
             {maybe && <p className="text-xs leading-none font-semibold text-text-2">Maybe</p>}
-            <p className="truncate font-display text-xl leading-tight font-medium text-text @max-[160px]/heard-card:text-base">
-              {reference}
+            <p className="font-display text-xl leading-tight font-medium text-text @max-[160px]/heard-card:text-base">
+              <Reference name={reference} className="flex-wrap piece-strip:flex-nowrap" />
             </p>
           </div>
           {/* In the smallest card the On air tag shrinks to its dot and Shown
