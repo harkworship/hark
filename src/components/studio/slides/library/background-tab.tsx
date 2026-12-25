@@ -68,15 +68,28 @@ const GRADIENTS: SlideGradient[] = [
   },
 ]
 
-/** Put a photo behind the slide it was picked for, unless `bg` has been changed there since. */
+let picks = 0
+/** The photos {@link setPhoto} put up, each with the turn it was picked in. */
+const photoTurns = new WeakMap<SlideBackground, number>()
+
+/**
+ * Put a photo behind the slide it was picked for, unless `bg` has been changed
+ * there since. A photo picked before this one gives way, whichever loads first.
+ */
 async function setPhoto(m: MediaItem, bg: SlideBackground) {
+  const turn = ++picks
   const { draft, masterMode, activeSlideId: slideId } = ps()
   if (!(await readPhoto(m))) return
-  const now = ps().draft
-  const there = masterMode ? now?.master : now?.slides.find((x) => x.id === slideId)
-  if (now?.id !== draft?.id || there?.background !== bg) return
+  const there = () => {
+    const now = ps().draft
+    if (now?.id !== draft?.id) return undefined
+    return (masterMode ? now?.master : now?.slides.find((x) => x.id === slideId))?.background
+  }
+  const old = there()
+  if (!old || (old !== bg && (photoTurns.get(old) ?? turn) >= turn)) return
   const photo = { ...bg, type: "image" as const, image: { src: m.src, fit: "cover" as const } }
   ps().setSlideBackground(photo, true, { masterMode, slideId })
+  photoTurns.set(there()!, turn)
 }
 
 export function BackgroundTab() {
