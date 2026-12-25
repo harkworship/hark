@@ -1890,10 +1890,8 @@ fn a_hymnal_after_the_number_is_no_time_or_place_but_a_capitalised_event_is() {
     }
     let one = play(&[("Hymn 1,", 0), ("at the cross.", 2), ("tick", 11)]);
     assert!(!one.autos.is_empty() || !one.cards.is_empty(), "{one:?}");
-    for tail in ["during the offering."] {
-        let seen = play(&[("Hymn 72,", 0), (tail, 2), ("tick", 15)]);
-        assert!(seen.autos.is_empty() && !seen.cards.is_empty(), "{tail}: {seen:?}");
-    }
+    let seen = play(&[("Hymn 72,", 0), ("during the offering.", 2), ("tick", 15)]);
+    assert!(seen.autos.is_empty() && !seen.cards.is_empty(), "{seen:?}");
 }
 
 #[test]

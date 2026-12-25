@@ -1,6 +1,8 @@
 import { create } from "zustand"
 import type { Store } from "@tauri-apps/plugin-store"
 import { openStore, saveOrReport } from "@/lib/saved-store"
+import { isObject } from "@/lib/saved-shape"
+import { oneOf, text } from "@/lib/saved-value"
 import type { NdiResolution, NdiFrameRate, NdiAlphaMode } from "@/types/ndi"
 
 export type NdiOutputId = "audience" | "stage"
@@ -90,6 +92,31 @@ const profileOf = (c: NdiOutputConfig): NdiProfile => ({
   alphaMode: c.alphaMode,
 })
 
+const savedResolution = oneOf<NdiResolution>("r720p", "r1080p", "r4k")
+const savedFrameRate = oneOf<NdiFrameRate>(
+  "fps24",
+  "fps25",
+  "fps2997",
+  "fps30",
+  "fps50",
+  "fps5994",
+  "fps60",
+)
+const savedAlphaMode = oneOf<NdiAlphaMode>("noneOpaque", "straightAlpha", "premultipliedAlpha")
+
+/** An output as it was saved, always off. A field NDI can't use keeps its default. */
+function outputFrom(saved: unknown, usual: NdiOutputConfig): NdiOutputConfig {
+  const from: Record<string, unknown> = isObject(saved) ? saved : {}
+  const name = text(from.sourceName)
+  return {
+    enabled: false,
+    sourceName: name?.trim() ? name : usual.sourceName,
+    resolution: savedResolution(from.resolution) ?? usual.resolution,
+    frameRate: savedFrameRate(from.frameRate) ?? usual.frameRate,
+    alphaMode: savedAlphaMode(from.alphaMode) ?? usual.alphaMode,
+  }
+}
+
 let tauriStore: Store | null = null
 let hydrationPromise: Promise<void> | null = null
 let saveTimer: ReturnType<typeof setTimeout> | null = null
@@ -124,12 +151,12 @@ export function hydrateNdi(): Promise<void> {
   if (hydrationPromise) return hydrationPromise
   hydrationPromise = (async () => {
     const store = await getStore()
-    const audience = (await store.get("audience")) as Partial<NdiProfile> | undefined
-    const stage = (await store.get("stage")) as Partial<NdiProfile> | undefined
+    const audience = await store.get("audience")
+    const stage = await store.get("stage")
     seeThroughTold = (await store.get(SEE_THROUGH_TOLD)) === true
     useNdiStore.setState({
-      audience: { ...DEFAULT_AUDIENCE, ...audience, enabled: false },
-      stage: { ...DEFAULT_STAGE, ...stage, enabled: false },
+      audience: outputFrom(audience, DEFAULT_AUDIENCE),
+      stage: outputFrom(stage, DEFAULT_STAGE),
     })
     useNdiStore.subscribe((state, prev) => {
       if (state.audience === prev.audience && state.stage === prev.stage) return

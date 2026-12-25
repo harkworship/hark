@@ -96,6 +96,62 @@ describe("media controls scrubber", () => {
     expect(onPatch).toHaveBeenLastCalledWith({ seekToken: 1, seekTime: 4 })
   })
 
+  describe("the playback slider", () => {
+    const slider = () => host.querySelector<HTMLElement>('[role="slider"]')!
+    function press(key: string, init: KeyboardEventInit = {}) {
+      const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init })
+      act(() => void slider().dispatchEvent(e))
+      return e
+    }
+
+    it("says where the video is as a time", () => {
+      act(() => setProgress({ currentTime: 65.4, duration: 220 }))
+      expect(slider().getAttribute("aria-label")).toBe("Playback position")
+      expect(slider().getAttribute("aria-valuemin")).toBe("0")
+      expect(slider().getAttribute("aria-valuemax")).toBe("220")
+      expect(slider().getAttribute("aria-valuenow")).toBe("65")
+      expect(slider().getAttribute("aria-valuetext")).toBe("1:05 of 3:40")
+      expect(slider().tabIndex).toBe(0)
+    })
+
+    it("seeks with the keys, and stays inside the trim", async () => {
+      const long = { ...clip, inPoint: 10, outPoint: 100 }
+      await act(async () => root.render(<MediaControls media={long} onPatch={onPatch} />))
+      act(() => setProgress({ currentTime: 50, duration: 120 }))
+      expect(press("ArrowRight").defaultPrevented).toBe(true)
+      expect(onPatch).toHaveBeenLastCalledWith({ seekToken: 1, seekTime: 55 })
+      act(() => setProgress({ currentTime: 55, duration: 120 }))
+      press("ArrowLeft")
+      expect(onPatch).toHaveBeenLastCalledWith({ seekToken: 1, seekTime: 50 })
+      act(() => setProgress({ currentTime: 98, duration: 120 }))
+      press("ArrowUp")
+      expect(onPatch).toHaveBeenLastCalledWith({ seekToken: 1, seekTime: 100 })
+      act(() => setProgress({ currentTime: 100, duration: 120 }))
+      press("Home")
+      expect(onPatch).toHaveBeenLastCalledWith({ seekToken: 1, seekTime: 10 })
+    })
+
+    it("adds up quick presses, and holds a repeating key until the video has moved", () => {
+      act(() => setProgress({ currentTime: 20, duration: 120 }))
+      const long = { ...clip, inPoint: undefined, outPoint: undefined }
+      act(() => root.render(<MediaControls media={long} onPatch={onPatch} />))
+      press("ArrowRight")
+      press("ArrowRight")
+      expect(onPatch).toHaveBeenLastCalledWith({ seekToken: 1, seekTime: 30 })
+      press("ArrowRight", { repeat: true })
+      expect(onPatch).toHaveBeenCalledTimes(2)
+      act(() => setProgress({ currentTime: 30, duration: 120 }))
+      press("ArrowRight", { repeat: true })
+      expect(onPatch).toHaveBeenLastCalledWith({ seekToken: 1, seekTime: 35 })
+    })
+
+    it("leaves other keys alone", () => {
+      expect(press("b").defaultPrevented).toBe(false)
+      expect(press("ArrowRight", { altKey: true }).defaultPrevented).toBe(false)
+      expect(onPatch).not.toHaveBeenCalled()
+    })
+  })
+
   describe("trim drag", () => {
     function handle(which: "start" | "end") {
       const el = host.querySelector<HTMLDivElement>(`[title="Drag to set the ${which}"]`)!
@@ -117,6 +173,8 @@ describe("media controls scrubber", () => {
       expect(el.style.left).toBe("20%")
 
       fire(el, "pointerdown", 20)
+      // Held, so the drag goes on when the pointer slips off the thin handle.
+      expect(el.setPointerCapture).toHaveBeenCalledOnce()
       fire(el, "pointermove", 30)
       expect(el.style.left).toBe("30%")
       expect(onPatch).not.toHaveBeenCalled()
@@ -125,6 +183,16 @@ describe("media controls scrubber", () => {
 
       expect(onPatch).toHaveBeenCalledTimes(1)
       expect(onPatch).toHaveBeenCalledWith({ inPoint: 4, outPoint: 6 })
+    })
+
+    it("keeps its distance from the pointer when it is grabbed beside the dot", () => {
+      const el = handle("end")
+      // The end sits at 60%. A press 10% to its right must not pull it there.
+      fire(el, "pointerdown", 70)
+      fire(el, "pointermove", 75)
+      expect(el.style.left).toBe("65%")
+      fire(el, "pointerup", 75)
+      expect(onPatch).toHaveBeenLastCalledWith({ inPoint: 2, outPoint: 6.5 })
     })
 
     it("ignores moves from other pointers once released", () => {
@@ -154,6 +222,125 @@ describe("media controls scrubber", () => {
       expect(onPatch).toHaveBeenCalledTimes(1)
       expect(onPatch).toHaveBeenCalledWith({ inPoint: 2, outPoint: 9 })
     })
+  })
+
+  describe("trim handles from the keyboard", () => {
+    const long = { ...clip, inPoint: 10, outPoint: 100 }
+    const thumb = (which: "start" | "end") =>
+      host.querySelector<HTMLElement>(`[role="slider"][aria-label="Trim ${which}"]`)!
+    const key = (el: Element, type: "keydown" | "keyup", name: string, init = {}) => {
+      const e = new KeyboardEvent(type, { key: name, bubbles: true, cancelable: true, ...init })
+      act(() => void el.dispatchEvent(e))
+      return e
+    }
+    const show = async (media: MediaItem) => {
+      setProgress({ currentTime: 50, duration: 120 })
+      await act(async () => root.render(<MediaControls media={media} onPatch={onPatch} />))
+    }
+    const tap = (which: "start" | "end", name: string) => {
+      key(thumb(which), "keydown", name)
+      key(thumb(which), "keyup", name)
+    }
+
+    it("says where each end is, and how far it can go", async () => {
+      await show({ ...long, outPoint: undefined })
+      expect(thumb("start").tabIndex).toBe(0)
+      expect(thumb("start").getAttribute("aria-valuetext")).toBe("0:10")
+      expect(thumb("start").getAttribute("aria-valuemin")).toBe("0")
+      expect(thumb("start").getAttribute("aria-valuemax")).toBe("120")
+      expect(thumb("end").getAttribute("aria-valuetext")).toBe("2:00")
+      expect(thumb("end").getAttribute("aria-valuemin")).toBe("10")
+      expect(thumb("end").getAttribute("aria-valuemax")).toBe("120")
+    })
+
+    it("moves an end by the same step as the playback slider", async () => {
+      await show(long)
+      tap("start", "ArrowRight")
+      expect(onPatch).toHaveBeenLastCalledWith({ inPoint: 15, outPoint: 100 })
+      tap("start", "ArrowDown")
+      expect(onPatch).toHaveBeenLastCalledWith({ inPoint: 5, outPoint: 100 })
+      tap("end", "ArrowLeft")
+      expect(onPatch).toHaveBeenLastCalledWith({ inPoint: 10, outPoint: 95 })
+      tap("end", "ArrowUp")
+      expect(onPatch).toHaveBeenLastCalledWith({ inPoint: 10, outPoint: 105 })
+    })
+
+    it("stops at the file's own ends and short of the other handle", async () => {
+      await show(long)
+      tap("start", "Home")
+      expect(onPatch).toHaveBeenLastCalledWith({ inPoint: undefined, outPoint: 100 })
+      tap("start", "End")
+      expect(onPatch).toHaveBeenLastCalledWith({ inPoint: 99.9, outPoint: 100 })
+      tap("end", "End")
+      expect(onPatch).toHaveBeenLastCalledWith({ inPoint: 10, outPoint: undefined })
+      tap("end", "Home")
+      expect(onPatch).toHaveBeenLastCalledWith({ inPoint: 10, outPoint: 10.1 })
+    })
+
+    it("moves while a key is held, and saves once when it is let go", async () => {
+      await show(long)
+      const start = thumb("start")
+      expect(key(start, "keydown", "ArrowRight").defaultPrevented).toBe(true)
+      key(start, "keydown", "ArrowRight", { repeat: true })
+      key(start, "keydown", "ArrowRight", { repeat: true })
+      expect(host.querySelector<HTMLElement>('[title="Drag to set the start"]')!.style.left).toBe(
+        `${(25 / 120) * 100}%`,
+      )
+      expect(start.getAttribute("aria-valuetext")).toBe("0:25")
+      expect(start.getAttribute("aria-valuenow")).toBe("25")
+      expect(onPatch).not.toHaveBeenCalled()
+      key(start, "keyup", "ArrowRight")
+      expect(onPatch).toHaveBeenCalledTimes(1)
+      expect(onPatch).toHaveBeenCalledWith({ inPoint: 25, outPoint: 100 })
+    })
+
+    it("saves when focus leaves with the key still down", async () => {
+      await show(long)
+      act(() => thumb("end").focus())
+      key(thumb("end"), "keydown", "ArrowRight")
+      act(() => thumb("end").blur())
+      expect(onPatch).toHaveBeenCalledTimes(1)
+      expect(onPatch).toHaveBeenCalledWith({ inPoint: 10, outPoint: 105 })
+    })
+
+    it("keeps a drag going when it takes focus off the handle", async () => {
+      await show(long)
+      const start = thumb("start")
+      const el = start.parentElement!
+      el.setPointerCapture = vi.fn()
+      el.hasPointerCapture = () => false
+      el.parentElement!.getBoundingClientRect = () => ({ left: 0, width: 120 }) as DOMRect
+      const fire = (type: string, clientX: number) =>
+        act(() => void el.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX })))
+      act(() => start.focus())
+      fire("pointerdown", 10)
+      act(() => start.blur())
+      fire("pointermove", 30)
+      fire("pointerup", 30)
+      expect(onPatch).toHaveBeenCalledTimes(1)
+      expect(onPatch).toHaveBeenCalledWith({ inPoint: 30, outPoint: 100 })
+    })
+
+    it("leaves other keys alone", async () => {
+      await show(long)
+      expect(key(thumb("start"), "keydown", "b").defaultPrevented).toBe(false)
+      expect(key(thumb("start"), "keydown", "ArrowRight", { altKey: true }).defaultPrevented).toBe(
+        false,
+      )
+      key(thumb("start"), "keyup", "b")
+      expect(onPatch).not.toHaveBeenCalled()
+    })
+  })
+
+  it("says whether Loop and Mute are on", async () => {
+    const toggle = (name: string) => host.querySelector(`button[aria-label="${name}"]`)
+    expect(toggle("Loop")?.getAttribute("aria-pressed")).toBe("false")
+    expect(toggle("Mute")?.getAttribute("aria-pressed")).toBe("false")
+    await act(async () =>
+      root.render(<MediaControls media={{ ...clip, loop: true, mute: true }} onPatch={onPatch} />),
+    )
+    expect(toggle("Loop")?.getAttribute("aria-pressed")).toBe("true")
+    expect(toggle("Mute")?.getAttribute("aria-pressed")).toBe("true")
   })
 
   describe("Set In and Set Out", () => {

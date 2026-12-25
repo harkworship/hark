@@ -2,7 +2,16 @@ import { useRef } from "react"
 import { convertFileSrc } from "@tauri-apps/api/core"
 import type { BroadcastTheme } from "@/types"
 import { adjustOf, filterOf, focusOf, objectPosition, videoFilter } from "@/lib/background-adjust"
-import { nativeLoopWorks, playable } from "@/lib/playable"
+import {
+  begin,
+  goTo,
+  keepMoving,
+  nativeLoopWorks,
+  pause,
+  placeAt,
+  playable,
+  playFrom,
+} from "@/lib/playable"
 import { isLayerHidden } from "@/lib/verse-renderer"
 
 /**
@@ -36,27 +45,13 @@ export function ThemeVideoBackground({
   const onTimeUpdate = () => {
     const v = videoRef.current
     if (!v || video.outPoint == null || v.currentTime < video.outPoint) return
-    if (video.loop) v.currentTime = video.inPoint ?? 0
-    else v.pause()
+    if (video.loop) goTo(v, video.inPoint ?? 0)
+    else pause(v)
   }
 
   const onEnded = () => {
     const v = videoRef.current
-    if (!v || !video.loop) return
-    v.currentTime = video.inPoint ?? 0
-    void v.play().catch(() => {})
-  }
-
-  const onLoadedMetadata = () => {
-    const v = videoRef.current
-    const start = video.inPoint ?? 0
-    if (v && start > 0) {
-      try {
-        v.currentTime = start
-      } catch {
-        /* metadata not ready */
-      }
-    }
+    if (v && video.loop) playFrom(v, video.inPoint ?? 0)
   }
 
   const player = (
@@ -67,7 +62,11 @@ export function ThemeVideoBackground({
       loop={useNativeLoop}
       muted={video.mute}
       playsInline
-      onLoadedMetadata={onLoadedMetadata}
+      onLoadedMetadata={(e) => {
+        placeAt(e.currentTarget, video.inPoint ?? 0)
+        begin(e.currentTarget)
+      }}
+      onPlaying={(e) => keepMoving(e.currentTarget)}
       onTimeUpdate={onTimeUpdate}
       onEnded={onEnded}
       className={filter ? undefined : className}

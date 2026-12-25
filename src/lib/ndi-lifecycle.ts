@@ -182,9 +182,8 @@ async function read(id: NdiOutputId): Promise<void> {
  */
 export function readNdiFeeds(): Promise<void> {
   const ids = Object.keys(NDI_OUTPUT_IDS) as NdiOutputId[]
-  return Promise.all(ids.map((id) => (latest[id] === undefined ? read(id) : undefined))).then(
-    () => {},
-  )
+  const unread = ids.filter((id) => latest[id] === undefined)
+  return Promise.all(unread.map((id) => read(id))).then(() => {})
 }
 
 /**

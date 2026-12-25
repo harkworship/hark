@@ -162,6 +162,7 @@ pub fn to_detection(hit: &EarlyHit, now_ms: u64) -> Detection {
         transcript_snippet: hit.words.clone(),
         detected_at: now_ms,
         is_chapter_only: false,
+        from_memory: false,
     }
 }
 
@@ -421,7 +422,7 @@ mod tests {
         let d = to_detection(&hit, 7);
         assert_eq!(d.verse_ref.book_name, "James");
         assert_eq!((d.verse_ref.chapter, d.verse_ref.verse_start), (4, 8));
-        assert!(d.confidence < crate::merger::DEFAULT_AUTO_QUEUE_THRESHOLD);
+        assert!(d.confidence < crate::merger::AUTO_QUEUE_THRESHOLD);
         let merged = crate::DetectionMerger::new().merge(vec![], vec![d]);
         assert_eq!(merged.len(), 1);
         assert!(!merged[0].auto_queued);

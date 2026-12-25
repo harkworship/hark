@@ -4,6 +4,7 @@
 
 pub mod coerce;
 pub mod command;
+mod door;
 pub mod error;
 pub mod http;
 pub mod hub;

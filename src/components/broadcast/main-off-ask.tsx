@@ -3,7 +3,8 @@ import { Button } from "@/components/ui/button"
 
 /** The box under Main that asks before turning it off. */
 export function MainOffAsk({ main }: { main: ReturnType<typeof useMainSwitch> }) {
-  if (!main.asking) return null
+  const { asking, canBlank, keepRef, keepOn, blankInstead, turnOff } = main
+  if (!asking) return null
   return (
     <div
       role="group"
@@ -20,15 +21,15 @@ export function MainOffAsk({ main }: { main: ReturnType<typeof useMainSwitch> })
         </p>
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button variant="secondary" size="sm" autoFocus onClick={main.keepOn}>
+        <Button ref={keepRef} variant="secondary" size="sm" autoFocus onClick={keepOn}>
           Keep it on
         </Button>
-        {main.canBlank && (
-          <Button variant="secondary" size="sm" onClick={main.blankInstead}>
+        {canBlank && (
+          <Button variant="secondary" size="sm" onClick={blankInstead}>
             Blank instead
           </Button>
         )}
-        <Button variant="secondary" size="sm" onClick={main.turnOff}>
+        <Button variant="secondary" size="sm" onClick={turnOff}>
           Turn off
         </Button>
       </div>

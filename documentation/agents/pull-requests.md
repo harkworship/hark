@@ -32,7 +32,7 @@ How to capture:
 - Use realistic content: a real hymn, a long verse range, a full schedule. An empty app proves little.
 - Never capture the developer's screen or a machine they're using. Capture only the Hark window.
 
-How to attach (the repo is private, so links only render for people with access):
+How to attach (the repo is public, so anyone can see what you push):
 
 1. Put the files on the `pr-assets` branch, in a folder named after your branch. Use a separate worktree so your code branch never sees them:
    ```bash

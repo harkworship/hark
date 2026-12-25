@@ -16,9 +16,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use hark_decks::disk_reason;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use tokio::io::AsyncWriteExt;
 
 use crate::events::EVENT_WHISPER_DOWNLOAD;
@@ -52,6 +53,7 @@ pub struct ModelJobs {
 }
 
 /// The threads Whisper uses: half the computer's, so the screens keep the rest.
+#[cfg(feature = "whisper")]
 pub fn whisper_threads() -> i32 {
     let parallelism = std::thread::available_parallelism().map_or(4, usize::from);
     i32::try_from(parallelism / 2).unwrap_or(2).max(1)
@@ -72,17 +74,19 @@ pub fn processor_supported() -> bool {
     }
 }
 
+#[cfg(feature = "whisper")]
 pub const OLD_PROCESSOR: &str =
     "This computer's processor is too old for speech on this computer. Use Deepgram instead.";
+#[cfg(feature = "whisper")]
 pub const NO_MODEL: &str =
-    "Speech on this computer isn't downloaded yet. Download it in Settings > Speech, or use Deepgram.";
+    "Speech on this computer isn't downloaded yet. Download it in Settings > Speech to text, or use Deepgram.";
 
 fn part_path(dir: &Path) -> PathBuf {
     dir.join(format!("{MODEL_FILE}.part"))
 }
 
 /// Where Hark keeps a downloaded model.
-fn download_dir(app: &AppHandle) -> Result<PathBuf, String> {
+fn download_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     app.path()
         .app_local_data_dir()
         .map(|d| d.join("models").join("whisper"))
@@ -90,7 +94,7 @@ fn download_dir(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 /// A model a developer put in the repo, or one an installer carried.
-fn shipped_model(app: &AppHandle) -> Option<PathBuf> {
+fn shipped_model<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("models")
@@ -108,13 +112,42 @@ fn shipped_model(app: &AppHandle) -> Option<PathBuf> {
 }
 
 /// The model Whisper should load, if this computer has one.
-pub fn find_model(app: &AppHandle) -> Option<PathBuf> {
+pub fn find_model<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     shipped_model(app).or_else(|| {
         download_dir(app)
             .ok()
             .map(|d| d.join(MODEL_FILE))
-            .filter(|p| p.is_file())
+            .filter(|p| is_whole(p))
     })
+}
+
+/// A downloaded model of another size was cut short or damaged since, so it's fetched again.
+fn is_whole(model: &Path) -> bool {
+    std::fs::metadata(model).is_ok_and(|m| m.is_file() && m.len() == MODEL_BYTES)
+}
+
+/// Bytes in Hark's model folder that no download finished with: one that stopped part
+/// way, and a model that was damaged since.
+fn unfinished_bytes(dir: &Path) -> u64 {
+    let model = dir.join(MODEL_FILE);
+    let damaged = (!is_whole(&model)).then_some(model);
+    std::iter::once(part_path(dir))
+        .chain(damaged)
+        .filter_map(|file| std::fs::metadata(file).ok())
+        .map(|m| m.len())
+        .sum()
+}
+
+/// A damaged model is no use to the next download, and could leave it no room.
+fn clear_damaged(dir: &Path) -> std::io::Result<()> {
+    let model = dir.join(MODEL_FILE);
+    if is_whole(&model) {
+        return Ok(());
+    }
+    match std::fs::remove_file(model) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -127,22 +160,20 @@ pub struct ModelStatus {
     pub downloading: bool,
     /// The download's size, for the button.
     pub bytes: u64,
-    /// Bytes of a download that stopped part way, kept so it can pick up.
+    /// Bytes of a download that stopped part way, kept so it can pick up, or of a model
+    /// that was damaged since. Remove clears both.
     pub partial: u64,
 }
 
 #[tauri::command]
-pub fn whisper_model_status(app: AppHandle, jobs: State<'_, ModelJobs>) -> ModelStatus {
+pub fn whisper_model_status<R: Runtime>(app: AppHandle<R>, jobs: State<'_, ModelJobs>) -> ModelStatus {
     status(&app, &jobs)
 }
 
-fn status(app: &AppHandle, jobs: &ModelJobs) -> ModelStatus {
+fn status<R: Runtime>(app: &AppHandle<R>, jobs: &ModelJobs) -> ModelStatus {
     let shipped = shipped_model(app).is_some();
     let ready = find_model(app).is_some();
-    let partial = download_dir(app)
-        .ok()
-        .and_then(|d| std::fs::metadata(part_path(&d)).ok())
-        .map_or(0, |m| m.len());
+    let partial = download_dir(app).map_or(0, |d| unfinished_bytes(&d));
     ModelStatus {
         ready,
         removable: ready && !shipped,
@@ -173,8 +204,8 @@ impl Drop for Downloading<'_> {
 /// Downloads the model and replies once it is ready to use. A broken
 /// connection keeps what arrived, so the next try picks up from there.
 #[tauri::command]
-pub async fn download_whisper_model(
-    app: AppHandle,
+pub async fn download_whisper_model<R: Runtime>(
+    app: AppHandle<R>,
     jobs: State<'_, ModelJobs>,
 ) -> Result<ModelStatus, String> {
     if find_model(&app).is_some() {
@@ -188,7 +219,9 @@ pub async fn download_whisper_model(
 
     let dir = download_dir(&app)?;
     std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("Hark couldn't make a folder for the speech model: {e}"))?;
+        .map_err(|e| format!("Hark couldn't make a folder for the speech model: {}", disk_reason(&e)))?;
+    clear_damaged(&dir)
+        .map_err(|e| format!("Hark couldn't replace the damaged speech model: {}", disk_reason(&e)))?;
     let part = part_path(&dir);
     let done = dir.join(MODEL_FILE);
 
@@ -210,8 +243,11 @@ pub async fn download_whisper_model(
         let _ = tokio::fs::remove_file(&part).await;
         return Err("The download arrived damaged. Press Download to try again.".into());
     }
-    std::fs::rename(&part, &done)
-        .map_err(|e| format!("Hark couldn't save the speech model: {e}"))?;
+    let whole = done.clone();
+    tokio::task::spawn_blocking(move || hark_decks::name_when_stored(&part, &whole))
+        .await
+        .map_err(|e| format!("Hark couldn't save the speech model: {e}"))?
+        .map_err(|e| format!("Hark couldn't save the speech model: {}", disk_reason(&e)))?;
     log::info!("[Whisper] Model downloaded to {}", done.display());
     drop(flag);
     Ok(status(&app, &jobs))
@@ -239,7 +275,12 @@ async fn unless_cancelled<T>(
 }
 
 /// Streams the model into `part`, starting from whatever it already holds.
-async fn fetch(app: &AppHandle, jobs: &ModelJobs, dir: &Path, part: &Path) -> Result<(), String> {
+async fn fetch<R: Runtime>(
+    app: &AppHandle<R>,
+    jobs: &ModelJobs,
+    dir: &Path,
+    part: &Path,
+) -> Result<(), String> {
     let have = tokio::fs::metadata(part).await.map_or(0, |m| m.len());
     // Hark closed while checking a finished download. The check runs again.
     if have >= MODEL_BYTES {
@@ -255,16 +296,31 @@ async fn fetch(app: &AppHandle, jobs: &ModelJobs, dir: &Path, part: &Path) -> Re
         }
     }
 
+    stream(MODEL_URL, MODEL_BYTES, have, &jobs.cancel, part, |received| {
+        emit_progress(app, received, "download");
+    })
+    .await
+}
+
+/// Streams `url` into `part`, which already holds its first `have` bytes.
+async fn stream(
+    url: &str,
+    total: u64,
+    have: u64,
+    cancel: &AtomicBool,
+    part: &Path,
+    tell: impl Fn(u64),
+) -> Result<(), String> {
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| format!("Hark couldn't start the download: {e}"))?;
-    let mut request = client.get(MODEL_URL);
+    let mut request = client.get(url);
     if have > 0 {
         request = request.header(reqwest::header::RANGE, format!("bytes={have}-"));
     }
-    let mut response = unless_cancelled(&jobs.cancel, request.send())
+    let mut response = unless_cancelled(cancel, request.send())
         .await?
         .map_err(|e| broken(&e))?;
     let status = response.status();
@@ -282,30 +338,30 @@ async fn fetch(app: &AppHandle, jobs: &ModelJobs, dir: &Path, part: &Path) -> Re
         .truncate(!resumed)
         .open(part)
         .await
-        .map_err(|e| format!("Hark couldn't save the download: {e}"))?;
+        .map_err(|e| format!("Hark couldn't save the download: {}", disk_reason(&e)))?;
     let mut file = tokio::io::BufWriter::with_capacity(1 << 20, file);
     let mut received = if resumed { have } else { 0 };
     let mut told = Instant::now();
-    emit_progress(app, received, "download");
+    tell(received);
 
-    while let Some(chunk) = unless_cancelled(&jobs.cancel, response.chunk())
+    while let Some(chunk) = unless_cancelled(cancel, response.chunk())
         .await?
         .map_err(|e| broken(&e))?
     {
         file.write_all(&chunk)
             .await
-            .map_err(|e| format!("Hark couldn't save the download: {e}"))?;
+            .map_err(|e| format!("Hark couldn't save the download: {}", disk_reason(&e)))?;
         received += chunk.len() as u64;
         if told.elapsed() >= PROGRESS_EVERY {
             told = Instant::now();
-            emit_progress(app, received, "download");
+            tell(received);
         }
     }
     file.flush()
         .await
-        .map_err(|e| format!("Hark couldn't save the download: {e}"))?;
-    emit_progress(app, received, "download");
-    if received != MODEL_BYTES {
+        .map_err(|e| format!("Hark couldn't save the download: {}", disk_reason(&e)))?;
+    tell(received);
+    if received != total {
         return Err(
             "The download stopped early. Press Download to pick up where it left off.".into(),
         );
@@ -322,7 +378,7 @@ fn broken(e: &reqwest::Error) -> String {
     format!("The download stopped because {why}. Press Download to pick up where it left off.")
 }
 
-fn emit_progress(app: &AppHandle, received: u64, stage: &'static str) {
+fn emit_progress<R: Runtime>(app: &AppHandle<R>, received: u64, stage: &'static str) {
     let _ = app.emit(
         EVENT_WHISPER_DOWNLOAD,
         DownloadProgress {
@@ -365,9 +421,9 @@ pub fn cancel_whisper_download(jobs: State<'_, ModelJobs>) {
 
 /// Removes a downloaded model and any half-finished download. A model that
 /// came with Hark stays.
-#[tauri::command]
-pub fn delete_whisper_model(
-    app: AppHandle,
+#[tauri::command(async)]
+pub fn delete_whisper_model<R: Runtime>(
+    app: AppHandle<R>,
     jobs: State<'_, ModelJobs>,
     state: State<'_, Mutex<AppState>>,
 ) -> Result<ModelStatus, String> {
@@ -382,7 +438,7 @@ pub fn delete_whisper_model(
         match std::fs::remove_file(path) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("Hark couldn't remove the speech model: {e}")),
+            Err(e) => return Err(format!("Hark couldn't remove the speech model: {}", disk_reason(&e))),
         }
     }
     Ok(status(&app, &jobs))
@@ -490,9 +546,10 @@ async fn measure() -> Result<f64, String> {
     Ok(seconds)
 }
 
+/// Never reached: without Whisper the speed check returns before it measures.
 #[cfg(not(feature = "whisper"))]
-async fn measure() -> Result<f64, String> {
-    unreachable!("the speed check returns before measuring without Whisper")
+fn measure() -> std::future::Ready<Result<f64, String>> {
+    std::future::ready(Err("This copy of Hark has no speech to measure.".into()))
 }
 
 #[cfg(test)]
@@ -523,14 +580,47 @@ mod tests {
     }
 
     #[test]
+    fn a_model_that_was_cut_short_is_not_ready() {
+        let path = std::env::temp_dir().join(format!("hark-whisper-size-{}", std::process::id()));
+        assert!(!is_whole(&path));
+        let file = std::fs::File::create(&path).unwrap();
+        assert!(!is_whole(&path));
+        // Set to the size only, so it takes no room on the disk.
+        file.set_len(MODEL_BYTES).unwrap();
+        assert!(is_whole(&path));
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_model_can_be_removed_and_leaves_its_room_to_the_next_download() {
+        let dir = std::env::temp_dir().join(format!("hark-whisper-damaged-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sized = |file: PathBuf, bytes| std::fs::File::create(file).unwrap().set_len(bytes).unwrap();
+        clear_damaged(&dir).unwrap();
+        assert_eq!(unfinished_bytes(&dir), 0);
+
+        sized(dir.join(MODEL_FILE), 600);
+        sized(part_path(&dir), 30);
+        assert_eq!(unfinished_bytes(&dir), 630, "Settings offers to remove both");
+        clear_damaged(&dir).unwrap();
+        assert_eq!(unfinished_bytes(&dir), 30, "what was downloaded so far stays");
+
+        sized(dir.join(MODEL_FILE), MODEL_BYTES);
+        clear_damaged(&dir).unwrap();
+        assert!(is_whole(&dir.join(MODEL_FILE)));
+        assert_eq!(unfinished_bytes(&dir), 30, "a whole model isn't left over");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn free_space_reads_the_disk_holding_a_folder() {
         assert!(free_space(&std::env::temp_dir()).is_some_and(|b| b > 0));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn cancel_stops_a_stalled_wait() {
         let cancel = AtomicBool::new(false);
-        let started = Instant::now();
+        let started = tokio::time::Instant::now();
         let (out, ()) = tokio::join!(
             unless_cancelled(&cancel, std::future::pending::<()>()),
             async {
@@ -539,7 +629,43 @@ mod tests {
             }
         );
         assert_eq!(out, Err(CANCELLED.to_string()));
-        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(started.elapsed() < CANCEL_POLL * 2, "a cancel waits one poll at most");
+    }
+
+    /// Downloads "abcdef" onto a part file holding "abc", from a server that gives `answer`.
+    async fn resume(name: &str, answer: &'static str) -> (Result<(), String>, String) {
+        use tokio::io::AsyncReadExt;
+
+        let part = std::env::temp_dir().join(format!("hark-whisper-{name}-{}", std::process::id()));
+        std::fs::write(&part, "abc").unwrap();
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/model", server.local_addr().unwrap());
+        let answering = async {
+            let (mut asked, _) = server.accept().await.unwrap();
+            let mut request = [0; 2048];
+            let read = asked.read(&mut request).await.unwrap();
+            asked.write_all(answer.as_bytes()).await.unwrap();
+            String::from_utf8_lossy(&request[..read]).to_lowercase()
+        };
+        let cancel = AtomicBool::new(false);
+        let (done, request) = tokio::join!(stream(&url, 6, 3, &cancel, &part, |_| {}), answering);
+        assert!(request.contains("range: bytes=3-"), "{request}");
+        let held = std::fs::read_to_string(&part).unwrap();
+        std::fs::remove_file(&part).unwrap();
+        (done, held)
+    }
+
+    #[tokio::test]
+    async fn a_download_goes_on_from_what_the_server_sends() {
+        let rest = "HTTP/1.1 206 Partial Content\r\ncontent-length: 3\r\nconnection: close\r\n\r\ndef";
+        assert_eq!(resume("rest", rest).await, (Ok(()), "abcdef".into()));
+        // A server that doesn't do ranges sends the whole file, so what was there goes.
+        let whole = "HTTP/1.1 200 OK\r\ncontent-length: 6\r\nconnection: close\r\n\r\nabcdef";
+        assert_eq!(resume("whole", whole).await, (Ok(()), "abcdef".into()));
+        let short = "HTTP/1.1 206 Partial Content\r\ncontent-length: 1\r\nconnection: close\r\n\r\nd";
+        let (done, held) = resume("short", short).await;
+        assert!(done.unwrap_err().contains("stopped early"));
+        assert_eq!(held, "abcd", "kept for the next try");
     }
 
     #[tokio::test]
@@ -548,6 +674,7 @@ mod tests {
         assert_eq!(unless_cancelled(&cancel, async { 7 }).await, Ok(7));
     }
 
+    #[cfg(feature = "whisper")]
     #[test]
     fn whisper_gets_at_least_one_thread() {
         assert!(whisper_threads() >= 1);

@@ -22,9 +22,21 @@ export type Handle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w"
 
 export const HANDLES: Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"]
 
+/** Where each handle sits on its box, across and down, from 0 to 1. */
+export const HANDLE_AT: Record<Handle, [number, number]> = {
+  nw: [0, 0],
+  n: [0.5, 0],
+  ne: [1, 0],
+  e: [1, 0.5],
+  se: [1, 1],
+  s: [0.5, 1],
+  sw: [0, 1],
+  w: [0, 0.5],
+}
+
 const RAD = Math.PI / 180
 
-function rotate(px: number, py: number, deg: number): [number, number] {
+export function rotate(px: number, py: number, deg: number): [number, number] {
   if (!deg) return [px, py]
   const c = Math.cos(deg * RAD)
   const s = Math.sin(deg * RAD)
@@ -392,8 +404,8 @@ export function distribute<T extends RotBox & { id: string }>(
   const pos = axis === "x" ? "x" : "y"
   const size = axis === "x" ? "w" : "h"
   const sorted = items.map((it) => ({ it, a: aabb(it) })).sort((p, q) => p.a[pos] - q.a[pos])
-  const first = sorted[0].a
-  const last = sorted[sorted.length - 1].a
+  const first = sorted[0]!.a
+  const last = sorted[sorted.length - 1]!.a
   const span = last[pos] + last[size] - first[pos]
   const used = sorted.reduce((sum, p) => sum + p.a[size], 0)
   const gap = (span - used) / (sorted.length - 1)
@@ -407,14 +419,4 @@ export function distribute<T extends RotBox & { id: string }>(
     cursor += a[size] + gap
   }
   return out
-}
-
-/** Nudge distance for an arrow key: 1 px, or 10 px with Shift. */
-export function nudgeDelta(key: string, shift: boolean): [number, number] | null {
-  const n = shift ? 10 : 1
-  if (key === "ArrowLeft") return [-n, 0]
-  if (key === "ArrowRight") return [n, 0]
-  if (key === "ArrowUp") return [0, -n]
-  if (key === "ArrowDown") return [0, n]
-  return null
 }

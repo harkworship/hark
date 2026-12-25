@@ -63,6 +63,13 @@ fn number_twins(labels: &mut [DisplayLabel]) {
     }
 }
 
+/// The size a display query states for its packet, which Windows checks.
+#[cfg(windows)]
+#[expect(clippy::cast_possible_truncation, reason = "each packet is a few hundred bytes")]
+const fn packet_size<T>() -> u32 {
+    size_of::<T>() as u32
+}
+
 #[cfg(windows)]
 fn windows_labels() -> Vec<DisplayLabel> {
     use windows::Win32::Devices::Display::{
@@ -82,9 +89,10 @@ fn windows_labels() -> Vec<DisplayLabel> {
         let mut paths_len = 0u32;
         let mut modes_len = 0u32;
         // SAFETY: both pointers are to live u32s.
-        if unsafe { GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths_len, &mut modes_len) }
-            != ERROR_SUCCESS
-        {
+        let asked = unsafe {
+            GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &raw mut paths_len, &raw mut modes_len)
+        };
+        if asked != ERROR_SUCCESS {
             return Vec::new();
         }
         let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); paths_len as usize];
@@ -94,9 +102,9 @@ fn windows_labels() -> Vec<DisplayLabel> {
         let read = unsafe {
             QueryDisplayConfig(
                 QDC_ONLY_ACTIVE_PATHS,
-                &mut paths_len,
+                &raw mut paths_len,
                 paths.as_mut_ptr(),
-                &mut modes_len,
+                &raw mut modes_len,
                 modes.as_mut_ptr(),
                 None,
             )
@@ -115,18 +123,18 @@ fn windows_labels() -> Vec<DisplayLabel> {
     for path in &paths {
         let mut source = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
         source.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
-        source.header.size = size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32;
+        source.header.size = packet_size::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>();
         source.header.adapterId = path.sourceInfo.adapterId;
         source.header.id = path.sourceInfo.id;
         let mut target = DISPLAYCONFIG_TARGET_DEVICE_NAME::default();
         target.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
-        target.header.size = size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32;
+        target.header.size = packet_size::<DISPLAYCONFIG_TARGET_DEVICE_NAME>();
         target.header.adapterId = path.targetInfo.adapterId;
         target.header.id = path.targetInfo.id;
         // SAFETY: each header starts a packet of the size it states.
         let ok = unsafe {
-            DisplayConfigGetDeviceInfo(&mut source.header) == 0
-                && DisplayConfigGetDeviceInfo(&mut target.header) == 0
+            DisplayConfigGetDeviceInfo(&raw mut source.header) == 0
+                && DisplayConfigGetDeviceInfo(&raw mut target.header) == 0
         };
         if !ok {
             continue;

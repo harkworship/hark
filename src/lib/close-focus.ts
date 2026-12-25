@@ -7,7 +7,8 @@ import * as React from "react"
  * select again instead of reaching the operator keys, so Take is missed. After
  * a pick with the mouse, focus is left on nothing in particular and the
  * operator keys work. A select or menu opened from the keyboard still returns
- * focus to its trigger, so a keyboard user keeps their place.
+ * focus to its trigger, so a keyboard user keeps their place. When the pick
+ * opened a window that has taken focus, it stays there.
  *
  * The root provides a ref, the trigger records how it was last used, and the
  * content reads it when it closes. Nothing here renders.
@@ -37,12 +38,33 @@ export function useTriggerInput<E extends Element>({
   }
 }
 
+/**
+ * Whether a control outside the closing list has focus by now, as in a window
+ * the pick opened. The frame of the window the list is in doesn't count: focus
+ * only rests there because the list has gone.
+ */
+function focusMoved(e: Event): boolean {
+  const now = document.activeElement
+  if (!(now instanceof HTMLElement) || now.tabIndex < 0) return false
+  return !(e.currentTarget as Node | null)?.contains(now)
+}
+
+/**
+ * Whether something has the keys by now, as a window or a menu that closed
+ * is about to give them back. A press on the Search box closes what is in front
+ * and opens the finder at once, and the words typed next belong there.
+ */
+export function keysTaken(): boolean {
+  const now = document.activeElement
+  return now !== null && now !== document.body
+}
+
 /** The content's `onCloseAutoFocus`: keep focus off the trigger unless a key opened it. */
 export function useCloseAutoFocus(handler?: (e: Event) => void): (e: Event) => void {
   const openedRef = React.useContext(OpenedFromKeyboard)
   return (e) => {
     handler?.(e)
-    if (!e.defaultPrevented && !openedRef?.current) e.preventDefault()
+    if (!e.defaultPrevented && (!openedRef?.current || focusMoved(e))) e.preventDefault()
   }
 }
 

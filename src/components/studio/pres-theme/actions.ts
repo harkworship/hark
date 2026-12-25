@@ -11,7 +11,9 @@ import type { SlideMaster } from "@/types/presentation"
 import { sameValue } from "@/lib/same-value"
 import { presentationThemes, resolvedSummaryId } from "@/lib/summary-theme"
 import { useSettingsStore } from "@/stores/settings-store"
+import { refocusIfLost } from "../slides/actions"
 import { studioUi } from "../slides/studio-ui"
+import { releasePhotos } from "../theme/actions"
 import type { DesignerTab } from "../theme-kind"
 import { createSave } from "../theme-session"
 
@@ -19,7 +21,10 @@ const ps = () => usePresentationStore.getState()
 const bs = () => useBroadcastStore.getState()
 
 interface PresThemeUi {
-  /** The master as it was opened or last saved. The draft is unsaved when it differs in value. */
+  /**
+   * The master as it was opened or last saved. The draft is unsaved when it
+   * differs in value. Null for a new theme, which has never been saved.
+   */
   savedMaster: SlideMaster | null
   savedName: string
   saving: "saving" | "failed" | null
@@ -46,7 +51,7 @@ export const presThemeUi = {
 }
 
 /** Back to a clean Studio view. The clipboard stays, so copy works across studios. */
-function resetView(): void {
+export function resetView(): void {
   studioUi.reset()
   studioUi.set({ tab: "themes" })
 }
@@ -55,9 +60,11 @@ function resetView(): void {
 export function openTheme(id?: string, kind?: "presentation" | "summary"): void {
   ps().openThemeDesigner(id, kind)
   const s = ps()
+  // A new theme isn't on disk yet, so it counts as unsaved before its first change.
+  const isKept = s.themes.some((t) => t.id === s.themeEditingId)
   presThemeUi.set({
     ...initial,
-    savedMaster: s.draft?.master ?? null,
+    savedMaster: isKept ? (s.draft?.master ?? null) : null,
     savedName: s.themeDraftName,
   })
   resetView()
@@ -132,14 +139,16 @@ async function write(): Promise<boolean> {
     // Don't save is true and a later save starts from here.
     // Only this save's entry goes back, so a delete or New theme made while the
     // write was out stays.
+    const open = ps().themeEditingId === assigned
     usePresentationStore.setState((s) => ({
       themes: before
         ? s.themes.map((t) => (t.id === assigned ? before : t))
         : s.themes.filter((t) => t.id !== assigned),
-      themeEditingId: s.themeEditingId === assigned ? editingBefore : s.themeEditingId,
+      ...(open && { themeEditingId: editingBefore }),
     }))
-    // flushPresentationThemes has said in the island that the write failed.
-    presThemeUi.set({ saving: "failed" })
+    // flushPresentationThemes has said in the island that the write failed. A
+    // theme opened while the write was out has its own saved state.
+    presThemeUi.set({ saving: open ? "failed" : null })
     return false
   }
   // A theme opened while the write was out has its own saved state.
@@ -163,6 +172,8 @@ export function deleteTheme(id: string): void {
   const kind = ps().themeDraftKind
   ps().deleteTheme(id)
   if (wasOpen) openDefault(kind)
+  // The bin that was pressed went with the theme.
+  refocusIfLost()
 }
 
 /** Drop the scratch draft and everything the Studio kept for it. */
@@ -176,6 +187,8 @@ function dropDraft(): void {
 export function leave(): void {
   dropDraft()
   bs().setDesignerOpen(false)
+  // It may have been open on a Scripture or Song theme before this one.
+  releasePhotos()
 }
 
 /**
@@ -194,5 +207,5 @@ export function switchKind(to: DesignerTab): void {
   if (theme) s.startEditing(theme.id)
   s.setDesignerTab(to)
   // An unsaved draft may have been on the output. Put the saved theme back.
-  bs().syncProgramToOutput()
+  void bs().syncProgramToOutput()
 }

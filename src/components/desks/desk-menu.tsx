@@ -8,6 +8,7 @@ import {
   ListIcon,
   PlusIcon,
 } from "lucide-react"
+import { Overlay } from "@/components/overlay"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -28,6 +29,7 @@ import {
 import { altKey, shortcutFor, TEMPLATE_NAME, templateLayout } from "@/desks/model"
 import { activeDesk, type DeskStart, desks, NAME_MAX, useDesks } from "@/desks/store"
 import { useHeldSaid } from "@/desks/use-held-said"
+import { keysTaken } from "@/lib/close-focus"
 import { cn } from "@/lib/utils"
 import { DeskKey, DeskThumb } from "./thumb"
 import { ManageDesksDialog } from "./manage-desks"
@@ -53,8 +55,7 @@ export function DeskButton() {
   // instead, unless the next dialog already has it.
   const backToButton = (e: Event) => {
     e.preventDefault()
-    const at = document.activeElement
-    if (!at || at === document.body) buttonRef.current?.focus()
+    if (!keysTaken()) buttonRef.current?.focus()
   }
 
   return (
@@ -68,8 +69,9 @@ export function DeskButton() {
             data-desk-button
             aria-label={`Desk: ${current.name}${key ? `, ${key}` : ""}`}
           >
-            {/* In a small window the name needs the room more. */}
-            <LayoutGridIcon className="max-[1279px]:hidden" />
+            {/* In a small window the name needs the room more. With the icon,
+                even "Worship" is cut short below 1440 px. */}
+            <LayoutGridIcon className="bar-tight:hidden" />
             <span className="truncate">{current.name}</span>
             <ChevronDownIcon className="size-4! text-text-2 transition-transform in-aria-expanded:rotate-180" />
           </Button>
@@ -125,17 +127,24 @@ export function DeskButton() {
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <NewDeskDialog
-        open={dialog === "new"}
-        onOpenChange={(o) => setDialog(o ? "new" : null)}
+      <Overlay
+        name="Desk settings"
+        useOpen={() => dialog !== null}
+        close={() => setDialog(null)}
         onCloseAutoFocus={backToButton}
-      />
-      <ManageDesksDialog
-        open={dialog === "manage"}
-        onOpenChange={(o) => setDialog(o ? "manage" : null)}
-        onNew={() => setDialog("new")}
-        onCloseAutoFocus={backToButton}
-      />
+      >
+        <NewDeskDialog
+          open={dialog === "new"}
+          onOpenChange={(o) => setDialog(o ? "new" : null)}
+          onCloseAutoFocus={backToButton}
+        />
+        <ManageDesksDialog
+          open={dialog === "manage"}
+          onOpenChange={(o) => setDialog(o ? "manage" : null)}
+          onNew={() => setDialog("new")}
+          onCloseAutoFocus={backToButton}
+        />
+      </Overlay>
     </>
   )
 }
@@ -192,7 +201,7 @@ function NewDeskForm({ onDone }: { onDone: () => void }) {
       }}
     >
       <DialogHeader>
-        <DialogTitle className="font-display text-2xl font-semibold">New desk</DialogTitle>
+        <DialogTitle>New desk</DialogTitle>
         <DialogDescription className="text-text-2">
           {key
             ? `It gets the next free shortcut, ${key}. After nine desks, new ones start without one.`

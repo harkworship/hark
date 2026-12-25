@@ -17,7 +17,7 @@ const CONDENSED = "Barlow Condensed"
 /** A hand-drawn face that ships in src/assets/fonts, under the OFL. */
 const HAND = "Caveat"
 
-const base = BUILTIN_THEMES[0]
+const base = BUILTIN_THEMES[0]!
 
 /** Song lyrics start smaller than scripture verses: four lines must fit. */
 const LYRIC_SIZE = 64

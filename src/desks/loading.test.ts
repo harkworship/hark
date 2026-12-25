@@ -91,9 +91,6 @@ vi.mock("@tauri-apps/plugin-store", () => ({
     return Promise.resolve(handle)
   },
 }))
-vi.mock("@tauri-apps/api/window", () => ({
-  getCurrentWindow: () => ({ onCloseRequested: () => Promise.resolve(() => {}) }),
-}))
 
 // Each test loads a fresh store module, since hydration runs once per module.
 async function freshStore() {
@@ -262,6 +259,8 @@ describe("loading desks.json", () => {
     await hydrateDesks()
     expect(desks.get().activeId).toBe("main")
     expect(island.get().notice?.title).toBe("Saved desks did not load")
+    // Nothing is in the way of a save, so the notice must not say there is.
+    expect(island.get().notice?.detail).not.toContain("not saved")
 
     await new Promise((r) => setTimeout(r, 0))
     // The operator fixes the file by hand. A quit leaves it as they made it.

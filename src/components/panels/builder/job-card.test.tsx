@@ -11,14 +11,14 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
 }))
-vi.mock("@/lib/ai-deck/run", async (orig) => ({
-  ...(await orig<typeof import("@/lib/ai-deck/run")>()),
+vi.mock("@/engine/ai-deck/run", async (orig) => ({
+  ...(await orig<typeof import("@/engine/ai-deck/run")>()),
   cancelJob: vi.fn(),
   retryJob: vi.fn(() => null),
   dismissJob: vi.fn(),
 }))
 
-import { cancelJob, dismissJob, resetJobs, retryJob, useJobStore } from "@/lib/ai-deck/run"
+import { cancelJob, dismissJob, resetJobs, retryJob, useJobStore } from "@/engine/ai-deck/run"
 import { JobCard } from "./job-card"
 import { mountEnv } from "./test-helpers"
 

@@ -19,6 +19,7 @@ import { ScreensMenu } from "@/components/broadcast/screens-menu"
 import { CountdownDialog } from "@/components/controls/countdown-dialog"
 import { DeskButton } from "@/components/desks/desk-menu"
 import { ThemeDesigner } from "@/components/lazy"
+import { Overlay } from "@/components/overlay"
 import { SettingsDialog } from "@/components/settings/settings-dialog"
 import { Button } from "@/components/ui/button"
 import {
@@ -32,10 +33,11 @@ import { changeEdit } from "@/desks/focus"
 import { desks, useDesks } from "@/desks/store"
 import { useHeldSaid } from "@/desks/use-held-said"
 import { screenSummary, useScreenRows } from "@/engine/screen-status"
-import { isKeyboardHome } from "@/engine/keymap"
+import { isKeyboardHome } from "@/engine/key-focus"
+import { keysTaken } from "@/lib/close-focus"
 import { useAriaKeys, useKeyLabel } from "@/lib/hotkeys-live"
 import { toggleMode, useMode } from "@/lib/mode"
-import { openSettings } from "@/lib/settings-dialog"
+import { openSettings, restoreSettingsFocus, useSettingsDialogStore } from "@/lib/settings-dialog"
 import { cn } from "@/lib/utils"
 import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
@@ -64,6 +66,8 @@ function bindDate(el: HTMLElement | null) {
   const timer = setInterval(paint, 60_000)
   return () => clearInterval(timer)
 }
+
+const useSettingsOpen = () => useSettingsDialogStore((s) => s.isOpen)
 
 /**
  * The top of the main window: the mark and the desk button, the island in the
@@ -155,12 +159,28 @@ export function TopBar() {
         )}
       </div>
 
-      <SettingsDialog />
-      <CountdownDialog
-        open={countdownOpen}
-        onOpenChange={setCountdownOpen}
+      <Overlay
+        name="Settings"
+        useOpen={useSettingsOpen}
+        close={() => useSettingsDialogStore.getState().closeSettings()}
+        onCloseAutoFocus={(e) => {
+          if (restoreSettingsFocus()) e.preventDefault()
+        }}
+      >
+        <SettingsDialog />
+      </Overlay>
+      <Overlay
+        name="Countdown setup"
+        useOpen={() => countdownOpen}
+        close={() => setCountdownOpen(false)}
         onCloseAutoFocus={backToMore}
-      />
+      >
+        <CountdownDialog
+          open={countdownOpen}
+          onOpenChange={setCountdownOpen}
+          onCloseAutoFocus={backToMore}
+        />
+      </Overlay>
       <ThemeDesigner onCloseAutoFocus={backToMore} />
     </header>
   )
@@ -229,12 +249,13 @@ function Label({ children }: { children: string }) {
  */
 function ScreensButton() {
   const screens = useUiStore((s) => s.screens)
+  const closeScreens = useUiStore((s) => s.closeScreens)
   const rows = useScreenRows()
   const { problems } = screenSummary(rows)
   const button = useRef<HTMLButtonElement>(null)
   const backToButton = (e: Event) => {
     e.preventDefault()
-    button.current?.focus()
+    if (!keysTaken()) button.current?.focus()
   }
   return (
     <>
@@ -259,14 +280,21 @@ function ScreensButton() {
           )}
         </Button>
       </ScreensMenu>
-      <BroadcastSettings
-        open={screens !== null}
-        tab={screens ?? undefined}
+      <Overlay
+        name="Screens settings"
+        useOpen={() => screens !== null}
+        close={closeScreens}
         onCloseAutoFocus={backToButton}
-        onOpenChange={(open) => {
-          if (!open) useUiStore.getState().closeScreens()
-        }}
-      />
+      >
+        <BroadcastSettings
+          open={screens !== null}
+          tab={screens ?? undefined}
+          onCloseAutoFocus={backToButton}
+          onOpenChange={(open) => {
+            if (!open) closeScreens()
+          }}
+        />
+      </Overlay>
     </>
   )
 }

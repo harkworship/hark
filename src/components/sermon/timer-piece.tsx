@@ -3,8 +3,8 @@ import { PauseIcon, PlayIcon, RotateCcwIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { elapsed as clockText } from "@/engine/island"
-import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
+import { clockText } from "@/lib/clock-text"
+import { focusHoldsKeys, keepFocus } from "@/engine/key-focus"
 import { notify } from "@/engine/notify"
 import {
   focusTimer,
@@ -23,7 +23,7 @@ import {
   progress,
   standingText,
 } from "@/lib/sermon-timer"
-import { cn } from "@/lib/utils"
+import { cn, TALL_HIT } from "@/lib/utils"
 import { clampSermonMinutes, useSettingsStore } from "@/stores/settings-store"
 
 const PRESETS = [20, 25, 30, 35, 40, 45]
@@ -145,7 +145,7 @@ export function TimerPiece() {
       ref={bindTimer}
       data-slot="timer-piece"
       data-phase="under"
-      className="group/timer @container flex min-h-0 flex-col gap-3 overflow-y-auto rounded-card bg-surface p-4 shadow-card inset-ring-1 inset-ring-card-edge piece-strip:flex-row piece-strip:items-center piece-strip:gap-4 piece-strip:overflow-hidden piece-strip:py-3 piece-band:piece-slim:flex-wrap piece-band:piece-slim:content-center piece-band:piece-slim:gap-y-1 piece-tiny:gap-2 piece-thin:py-1.5 [@container_piece_(176px<height<=256px)]:gap-2 [@container_piece_(max-height:176px)_and_(384px<width<=416px)]:gap-2 [@container_piece_(max-height:176px)_and_(max-width:160px)]:gap-1 [@container_piece_(max-height:176px)_and_(max-width:160px)]:px-2"
+      className="group/timer @container relative flex min-h-0 flex-col gap-3 overflow-y-auto rounded-card bg-surface p-4 shadow-card inset-ring-1 inset-ring-card-edge piece-strip:flex-row piece-strip:items-center piece-strip:gap-4 piece-strip:overflow-hidden piece-strip:py-3 piece-band:piece-slim:flex-wrap piece-band:piece-slim:content-center piece-band:piece-slim:gap-y-1 piece-tiny:gap-2 piece-thin:py-1.5 [@container_piece_(176px<height<=256px)]:gap-2 [@container_piece_(max-height:176px)_and_(384px<width<=416px)]:gap-2 [@container_piece_(max-height:176px)_and_(max-width:160px)]:gap-1 [@container_piece_(max-height:176px)_and_(max-width:160px)]:px-2"
     >
       {/* A short strip under 320px wide has no room for the target beside the
           count. A box under 256px tall drops what the count and bar already
@@ -250,7 +250,7 @@ function TargetPicker({ minutes }: { minutes: number }) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button ref={trigger} variant="outline" size="xs">
+        <Button ref={trigger} variant="outline" size="xs" className={TALL_HIT}>
           {/* A strip keeps the minutes; the word stays for screen readers. */}
           <span className="piece-strip:sr-only">Target</span> {minutes} min
         </Button>

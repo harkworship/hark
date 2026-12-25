@@ -1,11 +1,11 @@
-import { RotateCcwIcon, SlidersHorizontalIcon, Volume2Icon, VolumeXIcon } from "lucide-react"
+import { RotateCcwIcon, SlidersHorizontalIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import type { MediaItem } from "@/types"
 import { stickyPatch } from "@/lib/media-patch"
-import { cn } from "@/lib/utils"
+import { cn, TALL_HIT } from "@/lib/utils"
 import { ZoomButtons } from "./frame-controls"
-import { MediaControls, PlayPauseButton, Scrubber } from "./media-controls"
+import { MediaControls, MuteButton, PlayPauseButton, Scrubber } from "./media-controls"
 
 // Shown only when the bar itself is at least this wide.
 const WIDE = "hidden @min-[640px]/bar:inline-flex"
@@ -28,12 +28,15 @@ export function LiveMediaBar({
   media,
   onPatch,
   stage = "program",
+  roomOff = false,
   allControls = true,
   className,
 }: {
   media: MediaItem
   onPatch: (patch: Partial<MediaItem>) => void
   stage?: "program" | "preview"
+  /** No screen is on to show it, so the bar of what is on screen isn't red. */
+  roomOff?: boolean
   /**
    * Offer zoom, mute and every other setting here. Off while they all show
    * under the bar, so nothing is there twice.
@@ -51,22 +54,23 @@ export function LiveMediaBar({
     <div
       data-slot="live-media-bar"
       data-stage={stage}
-      className={cn("@container/bar min-w-0 shrink-0", className)}
+      // Clipped, so the reach of its buttons can't give the box around it a scrollbar.
+      className={cn("@container/bar min-w-0 shrink-0 overflow-y-clip", className)}
     >
       <div className="flex h-8 min-w-0 items-center gap-2">
         <span
           aria-hidden
-          data-slot={live ? "live-dot" : "preview-dot"}
+          data-slot={!live ? "preview-dot" : roomOff ? undefined : "live-dot"}
           className={cn(
             "size-2 shrink-0 rounded-full @min-[640px]/bar:hidden",
-            live ? "bg-live" : "bg-chalk",
+            !live ? "bg-chalk" : roomOff ? "bg-warning" : "bg-live",
           )}
         />
         <span
           className={cn(
             WIDE,
             "shrink-0 text-sm leading-[1.4] font-semibold tracking-[-0.005em]",
-            live ? "text-live" : "text-text",
+            live && !roomOff ? "text-live" : "text-text",
           )}
         >
           {live ? "On screen" : "In preview"}
@@ -88,7 +92,7 @@ export function LiveMediaBar({
               size="icon-xs"
               title="Restart from beginning"
               onClick={() => apply({ restartToken: (media.restartToken ?? 0) + 1, paused: false })}
-              className={`${WIDE} shrink-0`}
+              className={cn(TALL_HIT, WIDE, "shrink-0")}
             >
               <RotateCcwIcon className="size-3.5" />
             </Button>
@@ -96,19 +100,7 @@ export function LiveMediaBar({
               <Scrubber media={media} apply={apply} timesClassName={MID} />
             </div>
             {allControls && (
-              <Button
-                variant="outline"
-                size="icon-xs"
-                title={media.mute ? "Muted" : "Audio on"}
-                onClick={() => apply({ mute: !media.mute })}
-                className={`${WIDE} shrink-0`}
-              >
-                {media.mute ? (
-                  <VolumeXIcon className="size-3.5" />
-                ) : (
-                  <Volume2Icon className="size-3.5" />
-                )}
-              </Button>
+              <MuteButton media={media} apply={apply} className={cn(WIDE, "shrink-0")} />
             )}
           </>
         )}
@@ -118,7 +110,12 @@ export function LiveMediaBar({
         {allControls && (
           <Popover>
             <PopoverTrigger asChild>
-              <Button variant="outline" size="icon-xs" title="All controls" className="shrink-0">
+              <Button
+                variant="outline"
+                size="icon-xs"
+                title="All controls"
+                className={cn(TALL_HIT, "shrink-0")}
+              >
                 <SlidersHorizontalIcon className="size-3.5" />
               </Button>
             </PopoverTrigger>

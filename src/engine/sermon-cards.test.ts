@@ -2,6 +2,7 @@
 import { createElement, act } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { open } from "@tauri-apps/plugin-dialog"
 import { useCloudStore } from "@/stores/cloud-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -9,15 +10,20 @@ import { useTranscriptStore } from "@/stores/transcript-store"
 import { RESUME_WITHIN_MS } from "@/lib/sermon-timer"
 import { freeAccount } from "@/test/cloud-account"
 import { island } from "./island"
+import { currentSermon } from "./remote-sermon"
 import {
   LONG_SERMON_MS,
   OFF_GRACE_MS,
   resetSermonState,
+  resumeWindowNow,
   sermon,
+  showSummaryProblem,
   startSermonLoop,
   useResumeWindow,
   WRITE_GIVE_UP_MS,
 } from "./sermon"
+import { refuse } from "./sermon/resume"
+import { sermonTimer } from "./sermon-timer"
 import { transcription } from "./transcription"
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn(), ask: vi.fn(), open: vi.fn() }))
@@ -31,6 +37,11 @@ const cloud = vi.hoisted(() => ({
   minutesLeft: 30,
   folderThere: true,
   writes: [] as { folder: string; name: string; alt: string; overwrite: boolean; text: string }[],
+  /** Why the folder can't be written to, when a test sets it. */
+  writeFails: null as string | null,
+  /** The next write waits for `writeDone`, as on a slow drive. */
+  holdWrite: false,
+  writeDone: () => {},
   opened: [] as string[],
   startDone: () => {},
 }))
@@ -57,8 +68,14 @@ vi.mock("@tauri-apps/api/core", () => ({
     if (cmd === "summary_folder_exists") return Promise.resolve(cloud.folderThere)
     if (cmd === "summary_write_file") {
       const w = args as (typeof cloud.writes)[number]
+      if (cloud.writeFails) return Promise.reject(cloud.writeFails)
       cloud.writes.push(w)
-      return Promise.resolve(`${w.folder}/${w.name}`)
+      const path = `${w.folder}/${w.name}`
+      if (!cloud.holdWrite) return Promise.resolve(path)
+      cloud.holdWrite = false
+      return new Promise((done) => {
+        cloud.writeDone = () => done(path)
+      })
     }
     if (cmd === "summary_open_file") {
       cloud.opened.push(args.path as string)
@@ -96,12 +113,15 @@ let stop: () => void
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 15, 18, 5, 0) })
   resetSermonState()
+  sermonTimer.reset()
   island.reset()
   cloud.sent = 0
   cloud.hold = false
   cloud.minutesLeft = 30
   cloud.folderThere = true
   cloud.writes = []
+  cloud.writeFails = null
+  cloud.holdWrite = false
   cloud.opened = []
   useCloudStore.setState({ phase: "signedIn", email: "a@b.c", account: null })
   useSettingsStore.setState({ summariesEnabled: true, autoSaveSummaries: false, summaryFolder: "" })
@@ -224,6 +244,59 @@ describe("saving into the summary folder", () => {
     expect(cloud.opened).toEqual(["/home/ama/Documents/Sermons/Sermon summary 2026-12-15.md"])
   })
 
+  it("says why it wasn't saved, and saves in the folder picked next", async () => {
+    cloud.writeFails = "Hark couldn't save it: the disk is full. Free some space, then try again."
+    await endSermon()
+    const failed = island.get().errors[0]
+    expect(failed).toMatchObject({
+      title: "Summary was not saved",
+      action: { label: "Choose folder" },
+    })
+    expect(failed!.detail).toBe(
+      "Hark couldn't save it: the disk is full. Free some space, then try again. Or pick another folder, and it saves there.",
+    )
+    cloud.writeFails = null
+    vi.mocked(open).mockResolvedValueOnce("/media/usb/Sermons" as never)
+    failed!.action!.run()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(cloud.writes.map((w) => w.folder)).toEqual(["/media/usb/Sermons"])
+    expect(island.get().errors).toEqual([])
+  })
+
+  it("says so when the folder picker doesn't open, and still offers to save", async () => {
+    cloud.writeFails = "Hark couldn't save it: the disk is full. Free some space, then try again."
+    await endSermon()
+    vi.mocked(open).mockRejectedValueOnce("no portal")
+    island.get().errors[0]!.action!.run()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(island.get().errors[0]).toMatchObject({
+      title: "Hark couldn't open the folder picker",
+      detail: "no portal",
+    })
+    expect(notice()?.action?.label).toBe("Save")
+  })
+
+  it("finishes a slow save of the draft before it saves the whole summary over it", async () => {
+    cloud.hold = true
+    cloud.holdWrite = true
+    listening(false)
+    await vi.advanceTimersByTimeAsync(WRITE_GIVE_UP_MS + SEC)
+    expect(cloud.writes).toHaveLength(1)
+    // The last rewrite arrives while the draft is still being written.
+    cloud.release()
+    await vi.advanceTimersByTimeAsync(SEC)
+    expect(cloud.writes).toHaveLength(1)
+    cloud.writeDone()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(cloud.writes.map((w) => [w.name, w.overwrite])).toEqual([
+      ["Sermon summary 2026-12-15.md", false],
+      ["Sermon summary 2026-12-15.md", true],
+    ])
+    expect(cloud.writes[0]!.text).not.toContain("Grace, in full")
+    expect(cloud.writes[1]!.text).toContain("Grace, in full 1.")
+    expect(notice()?.title).toBe("Summary saved in Sermons")
+  })
+
   it("falls back to the Save offer when the folder is gone", async () => {
     cloud.folderThere = false
     await endSermon()
@@ -260,6 +333,60 @@ describe("saving into the summary folder", () => {
     expect(cloud.writes).toHaveLength(2)
     expect(cloud.writes[1]!.overwrite).toBe(false)
     expect(cloud.writes[1]!.name).toMatch(/^Sermon summary 2026-12-15 \d\d-\d\d\.md$/)
+  })
+})
+
+describe("listening with Sermon never pressed", () => {
+  beforeEach(async () => {
+    stop()
+    listening(false)
+    useSermonSummaryStore.setState({ enabled: false })
+    useSermonSummaryStore.getState().reset()
+    useTranscriptStore.setState({ segments: [] })
+    resetSermonState()
+    sermonTimer.reset()
+    island.reset()
+    stop = startSermonLoop()
+    await listenAgain()
+  })
+
+  it.each([true, false])(
+    "says nothing of a sermon at the stop, and offers no resume (summaries on: %s)",
+    async (summariesEnabled) => {
+      useSettingsStore.setState({ summariesEnabled })
+      await endSermon()
+      expect(notice()).toBeNull()
+      expect(resumeWindowNow()).toBeNull()
+
+      // The first press of Sermon starts one. It picks nothing up.
+      sermon.toggle()
+      cloud.startDone()
+      await vi.advanceTimersByTimeAsync(0)
+      await listenAgain()
+      expect(notice()).toBeNull()
+      await endSermon()
+      expect(notice()?.title).toMatch(/^Sermon ended at/)
+      expect(resumeWindowNow()).not.toBeNull()
+    },
+  )
+
+  it("still offers both for a sermon that listening alone carried on", async () => {
+    useSermonSummaryStore.setState({ enabled: true })
+    await endSermon()
+    // Its next start was refused, which puts Sermon back off.
+    refuse()
+    await listenAgain()
+    expect(notice()?.title).toBe("Sermon picked up again")
+    await endSermon()
+    expect(notice()?.title).toMatch(/^Sermon ended at/)
+    expect(resumeWindowNow()).not.toBeNull()
+  })
+
+  it("still offers both for a summary written by hand", async () => {
+    useSermonSummaryStore.getState().applyResult("Grace.", ["Grace."], 20, Date.now())
+    await endSermon()
+    expect(notice()?.title).toBe("Sermon summary is ready")
+    expect(resumeWindowNow()).not.toBeNull()
   })
 })
 
@@ -334,6 +461,30 @@ describe("the window to resume", () => {
 describe("asking to sign in", () => {
   beforeEach(() => useCloudStore.setState({ phase: "signedOut", email: null, account: null }))
 
+  it.each(["signedOut", "signingIn"] as const)(
+    "promises no summary on the phone, before End or after it (%s)",
+    async (phase) => {
+      useCloudStore.setState({ phase })
+      useSermonSummaryStore.setState({ paragraphs: [] })
+      expect(currentSermon().after_end).toBe("timer")
+      sermon.toggle()
+      await endSermon()
+      expect(currentSermon().banner).toMatchObject({
+        title: expect.stringMatching(/^Sermon ended at/),
+        detail: "Resume sermon works for 10 minutes.",
+      })
+    },
+  )
+
+  it("says the timer carries on, not the summary, when the sermon is picked up again", async () => {
+    await endSermon()
+    await listenAgain()
+    expect(notice()).toMatchObject({
+      title: "Sermon picked up again",
+      detail: expect.stringMatching(/^The timer carries on from/),
+    })
+  })
+
   it("asks once a sermon, with Sign in as the primary and Timer only beside it", async () => {
     manyWords()
     await vi.advanceTimersByTimeAsync(70 * SEC)
@@ -345,6 +496,18 @@ describe("asking to sign in", () => {
     island.clearNotice(notice()!.id)
     await vi.advanceTimersByTimeAsync(3 * MIN)
     expect(notice()?.title).not.toBe("Sign in for a sermon summary")
+  })
+
+  it("goes by itself, since the desk is dim while it is up, and the mark still offers Sign in", async () => {
+    manyWords()
+    await vi.advanceTimersByTimeAsync(70 * SEC)
+    expect(notice()?.title).toBe("Sign in for a sermon summary")
+    await vi.advanceTimersByTimeAsync(21 * SEC)
+    expect(notice()?.title).not.toBe("Sign in for a sermon summary")
+    showSummaryProblem("signedOut")
+    expect(island.get().errors).toMatchObject([
+      { title: "Signed out of Hark Cloud", action: { label: "Sign in" } },
+    ])
   })
 
   it("Timer only turns summaries off for good", async () => {

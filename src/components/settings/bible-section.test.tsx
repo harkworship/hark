@@ -5,22 +5,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 /** The picker's reply waits until the test releases it. */
 const reply = { release: () => {} }
+const LISTED = {
+  bibles: [
+    {
+      abbreviation: "BSB",
+      title: "Berean Standard Bible",
+      language: "en",
+      license: "Public domain",
+      bytes: 1_300_000,
+    },
+    { abbreviation: "ESV", title: "English Standard", language: "en", license: "", bytes: 1 },
+  ],
+  hymnals: [],
+}
 /** What the list of Bibles to add answers, and what Hark was asked. */
 const packs = {
-  list: (): Promise<unknown> =>
-    Promise.resolve({
-      bibles: [
-        {
-          abbreviation: "BSB",
-          title: "Berean Standard Bible",
-          language: "en",
-          license: "Public domain",
-          bytes: 1_300_000,
-        },
-        { abbreviation: "ESV", title: "English Standard", language: "en", license: "", bytes: 1 },
-      ],
-      hymnals: [],
-    }),
+  list: (): Promise<unknown> => Promise.resolve(LISTED),
   calls: [] as [string, unknown][],
 }
 
@@ -50,7 +50,7 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: () => Promise.resolve(),
 }))
 
-import { packs as packStore, usePacks } from "@/lib/packs"
+import { packs as packStore, usePacks } from "@/engine/packs"
 import { useBibleStore } from "@/stores/bible-store"
 import { BibleSection } from "./bible-section"
 
@@ -77,6 +77,7 @@ describe("Settings Bible version", () => {
       translationRevision: 0,
     })
     packStore.reset()
+    packs.list = () => Promise.resolve(LISTED)
     packs.calls = []
     document.body.innerHTML = ""
     root = createRoot(document.body.appendChild(document.createElement("div")))
@@ -111,6 +112,35 @@ describe("Settings Bible version", () => {
     expect(button("Remove ESV")).not.toBeNull()
     expect(button("Remove NIV")).toBeNull()
     expect(button("Remove KJV")).toBeNull()
+  })
+
+  const answer = (name: string) =>
+    [...document.querySelectorAll('[role="alertdialog"] button')].find(
+      (b): b is HTMLElement => b.textContent === name,
+    )!
+
+  it("asks before a downloaded Bible goes, since getting it back needs the internet", async () => {
+    const removed = () => packs.calls.filter(([cmd]) => cmd === "remove_bible")
+    await act(async () => button("Remove ESV")!.click())
+    const ask = document.querySelector('[role="alertdialog"]')!
+    expect(ask.textContent).toContain("Remove ESV from this computer?")
+    expect(ask.textContent).toContain("needs the internet")
+    expect(document.activeElement).toBe(answer("Keep it"))
+
+    await act(async () => answer("Keep it").click())
+    await settle()
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+    expect(document.activeElement).toBe(button("Remove ESV"))
+    expect(removed()).toEqual([])
+
+    await act(async () => button("Remove ESV")!.click())
+    // A double click on the bin can land its second press on the question.
+    const second = new MouseEvent("click", { bubbles: true, cancelable: true, detail: 2 })
+    await act(async () => void answer("Remove").dispatchEvent(second))
+    expect(removed()).toEqual([])
+    await act(async () => answer("Remove").click())
+    await settle()
+    expect(removed()).toEqual([["remove_bible", { translationId: 3 }]])
   })
 
   it("lists the Bibles not here yet, and adds one with a press", async () => {

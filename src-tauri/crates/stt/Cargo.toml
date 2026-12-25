@@ -2,6 +2,7 @@
 name = "hark-stt"
 version = "0.1.0"
 edition = "2021"
+publish = false
 
 [lints]
 workspace = true
@@ -30,6 +31,9 @@ whisper-rs = { version = "0.16", features = ["metal", "raw-api"], optional = tru
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 whisper-rs = { version = "0.16", features = ["raw-api"], optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 
 [features]
 whisper = ["dep:whisper-rs"]

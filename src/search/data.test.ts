@@ -1,11 +1,16 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 
-import { chapterOf, forgetSongs, RETRY_MS, songOf } from "./data"
+import { chapterOf, forgetSongs, RETRY_MS, retrySong, songOf } from "./data"
 import { answer, GRACE } from "./fixtures"
+import type { Song } from "@/types"
 
+beforeEach(() => {
+  invoke.mockReset()
+  forgetSongs()
+})
 afterEach(() => vi.restoreAllMocks())
 
 describe("search lookups", () => {
@@ -34,5 +39,21 @@ describe("search lookups", () => {
     expect((await songOf("sda", GRACE.id))?.sections).toHaveLength(4)
     forgetSongs()
     expect((await songOf("sda", GRACE.id))?.sections).toHaveLength(1)
+  })
+
+  it("drops a second try at a song that lands after the hymnals change", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    invoke.mockRejectedValueOnce(new Error("busy"))
+    expect(await songOf("sda", GRACE.id)).toBeNull()
+    let land!: (song: Song) => void
+    invoke.mockReturnValueOnce(new Promise<Song>((r) => (land = r)))
+    const again = retrySong("sda", GRACE.id)
+    forgetSongs()
+    const edited = { ...GRACE, title: "Edited" }
+    invoke.mockResolvedValueOnce(edited)
+    expect(await songOf("sda", GRACE.id)).toBe(edited)
+    land(GRACE)
+    await again
+    expect(await songOf("sda", GRACE.id)).toBe(edited)
   })
 })

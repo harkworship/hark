@@ -30,7 +30,7 @@ describe("PanelHeader", () => {
     act(() =>
       root!.render(
         <PanelHeader title="On screen">
-          <button type="button">Show output</button>
+          <button type="button">On screen options</button>
         </PanelHeader>,
       ),
     )

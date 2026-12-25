@@ -3,11 +3,12 @@
  * searchable list of the operator's hymns from every loaded hymnal. Picking
  * one shows its slides on the stage and in the strip.
  */
-import { useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
+import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { Popover } from "radix-ui"
 import { ChevronDownIcon, SearchIcon } from "lucide-react"
-import { songOf } from "@/search/data"
+import { notify } from "@/engine/notify"
+import { retrySong, songOf } from "@/search/data"
 import { cn } from "@/lib/utils"
 import type { SongSummary } from "@/types"
 import { themeUi, useThemeUi } from "./studio-ui"
@@ -51,7 +52,19 @@ export function HymnPicker() {
   // Only the latest request may fill the list.
   const ticket = useRef(0)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Only the hymn picked last may show.
+  const picks = useRef(0)
   const listId = useId()
+
+  // Nothing still being read may answer once the Studio is closed.
+  useEffect(
+    () => () => {
+      picks.current++
+      ticket.current++
+      if (timer.current) clearTimeout(timer.current)
+    },
+    [],
+  )
 
   const load = (q: string) => {
     const mine = ++ticket.current
@@ -91,15 +104,21 @@ export function HymnPicker() {
 
   const rows = list.kind === "rows" ? list.rows : []
 
-  const pick = (row: SongSummary | undefined) => {
+  const pick = async (row: SongSummary | undefined) => {
     if (!row) return
     onOpenChange(false)
-    void songOf(row.hymnalSlug, row.id).then(
-      (song) => {
-        if (song?.sections.length) showHymn(song)
-      },
-      () => {},
-    )
+    const mine = ++picks.current
+    // A failed read is remembered for a while, so ask again now.
+    const song = (await songOf(row.hymnalSlug, row.id)) ?? (await retrySong(row.hymnalSlug, row.id))
+    if (mine !== picks.current) return
+    if (!song) {
+      notify.warn(`Hark couldn't read ${row.title}. Try again.`, { id: "hymn-pick" })
+    } else if (!song.sections.length) {
+      notify.warn(`${row.title} has no verses to show`, { id: "hymn-pick" })
+    } else {
+      notify.clear("hymn-pick")
+      showHymn(song)
+    }
   }
 
   const onKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -113,7 +132,7 @@ export function HymnPicker() {
     } else if (e.key === "Enter") {
       e.preventDefault()
       // Only a row found for the words in the box.
-      if (list.kind === "rows" && list.query === query) pick(rows[active])
+      if (list.kind === "rows" && list.query === query) void pick(rows[active])
     }
   }
 
@@ -186,7 +205,7 @@ export function HymnPicker() {
                 aria-selected={i === active}
                 tabIndex={-1}
                 onPointerMove={() => i !== active && setActive(i)}
-                onClick={() => pick(r)}
+                onClick={() => void pick(r)}
                 className={cn(
                   "flex h-10 cursor-default items-center gap-3 rounded-sm px-3 text-[14px]",
                   i === active && "bg-control-hover",

@@ -13,4 +13,4 @@ Part of the agent guide. Start at [AGENTS.md](../../AGENTS.md).
 - Rust: errors are typed per crate with `thiserror` and reach the operator as words, not panics. Keep long work off the main thread.
 - Inferred types over annotations. `any` is the enemy.
 - Default to no comment. Write one for a constraint, a platform quirk or an invariant the code can't show, in a line or two. Don't narrate the code or the fix you just made; the PR carries that.
-- Security matters, but don't over-index on it. The remote servers have no password by design and are documented as trusted-network only. Read `.github/SECURITY.md` before changing them.
+- Security matters, but don't over-index on it. The phone server asks every caller for a key or a pairing code. OSC has no password by design and is documented as trusted-network only. Read `.github/SECURITY.md` before changing them.

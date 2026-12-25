@@ -1,17 +1,13 @@
 pub mod embedder;
 pub mod profile;
 pub mod index;
-pub mod chunker;
-pub mod cache;
 pub mod detector;
-pub mod synonyms;
-pub mod ensemble;
 
 #[cfg(feature = "onnx")]
 pub mod onnx_embedder;
 
 #[cfg(feature = "vector-search")]
-pub mod hnsw_index;
+pub mod flat_index;
 
 #[cfg(feature = "onnx")]
 pub mod precompute;

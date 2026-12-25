@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Runtime, State};
 use tauri_plugin_store::StoreExt;
 
 /// Check that a saved data file parses before tauri-plugin-store opens it.
@@ -14,13 +14,13 @@ use tauri_plugin_store::StoreExt;
 /// file that does not parse is copied next to itself with a `.corrupt` name,
 /// and the error tells the frontend not to open the store, so nothing saves
 /// over it. A missing or empty file is fine: the store starts empty as normal.
-#[tauri::command]
-pub fn check_saved_file(app: AppHandle, name: String) -> Result<(), String> {
+#[tauri::command(async)]
+pub fn check_saved_file<R: Runtime>(app: AppHandle<R>, name: String) -> Result<(), String> {
     check_file(&store_path(&app, &name)?, now_ms())
 }
 
 /// Where a store file lives. Only plain names from the app's own stores, never a path.
-fn store_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
+fn store_path<R: Runtime>(app: &AppHandle<R>, name: &str) -> Result<PathBuf, String> {
     if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
         return Err(format!("Not a saved data file name: {name}"));
     }
@@ -31,8 +31,8 @@ fn store_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
 /// frontend can use, before the frontend writes over it. The copy goes to
 /// `<file>.corrupt`, as for a file that does not parse. A missing file needs
 /// no copy.
-#[tauri::command]
-pub fn keep_saved_copy(app: AppHandle, name: String) -> Result<(), String> {
+#[tauri::command(async)]
+pub fn keep_saved_copy<R: Runtime>(app: AppHandle<R>, name: String) -> Result<(), String> {
     copy_file(&store_path(&app, &name)?, now_ms())
 }
 
@@ -73,7 +73,7 @@ pub fn saved_order(order_state: State<'_, SaveOrder>, name: String, key: String)
 }
 
 /// Set one key in a store the frontend has open, unless a value with a
-/// higher `order` was already written to it.
+/// higher `order` was already written to it. The file is written a moment later.
 ///
 /// The store plugin runs each set as its own async command, so two sets can
 /// land in either order, and a set sent just before a reload can land after
@@ -85,8 +85,8 @@ pub fn saved_order(order_state: State<'_, SaveOrder>, name: String, key: String)
 /// again. `order` must be a whole number: a fraction can be read back one step
 /// high, which looks like a higher save.
 #[tauri::command]
-pub fn set_saved_value(
-    app: AppHandle,
+pub fn set_saved_value<R: Runtime>(
+    app: AppHandle<R>,
     order_state: State<'_, SaveOrder>,
     name: String,
     key: String,
@@ -98,17 +98,20 @@ pub fn set_saved_value(
         return Err(format!("Not a save order: {order}"));
     }
     let store = app.get_store(&name).ok_or_else(|| format!("{name} is not open"))?;
-    Ok(order_state.write_if_newer(&name, &key, order, || store.set(key.clone(), value)))
+    let held = order_state.write_if_newer(&name, &key, order, || store.set(key.clone(), value));
+    // The page may be gone before it can ask for a save.
+    crate::saved_files::save_soon(&app, &name);
+    Ok(held)
 }
 
 fn copy_file(path: &Path, now: u128) -> Result<(), String> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(format!("Could not read {}: {e}", path.display())),
+        Err(e) => return Err(format!("Couldn't read {}: {e}", path.display())),
     };
     let copy = keep_copy(path, &bytes, now)
-        .map_err(|e| format!("{} could not be copied: {e}", path.display()))?;
+        .map_err(|e| format!("{} couldn't be copied: {e}", path.display()))?;
     log::warn!("[saved-data] {} holds nothing usable. Copy kept at {}", path.display(), copy.display());
     Ok(())
 }
@@ -116,7 +119,7 @@ fn copy_file(path: &Path, now: u128) -> Result<(), String> {
 /// Read one key from a saved data file without the store plugin, for code
 /// that runs before the frontend has checked the file. A missing or
 /// unreadable file gives `None` and is left as it is.
-pub fn read_saved_value(app: &AppHandle, name: &str, key: &str) -> Option<serde_json::Value> {
+pub fn read_saved_value<R: Runtime>(app: &AppHandle<R>, name: &str, key: &str) -> Option<serde_json::Value> {
     let path = tauri_plugin_store::resolve_store_path(app, name).ok()?;
     read_key(&path, key)
 }
@@ -140,11 +143,12 @@ fn check_file(path: &Path, now: u128) -> Result<(), String> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(format!("Could not read {}: {e}", path.display())),
+        Err(e) => return Err(format!("Couldn't read {}: {e}", path.display())),
     };
-    // A write cut off by a crash or a full disk can leave nothing. There is
-    // nothing in it to keep, so it counts as missing and the store starts empty.
+    // A write cut off by a crash or a full disk left nothing, in a Hark from before
+    // `saved_files.rs`. There is nothing in it to keep, so it counts as missing and the store starts empty.
     if bytes.iter().all(u8::is_ascii_whitespace) {
+        log::warn!("[saved-data] {} was empty, so it starts again", path.display());
         return Ok(());
     }
     // The plugin reads a store as one JSON object of keys to values.
@@ -153,7 +157,7 @@ fn check_file(path: &Path, now: u128) -> Result<(), String> {
         return Ok(());
     };
     let copy = keep_copy(path, &bytes, now)
-        .map_err(|e| format!("{} does not parse ({parse}) and could not be copied: {e}", path.display()))?;
+        .map_err(|e| format!("{} does not parse ({parse}) and couldn't be copied: {e}", path.display()))?;
     log::error!("[saved-data] {} does not parse: {parse}. Copy kept at {}", path.display(), copy.display());
     Err(format!(
         "{} does not parse ({parse}). It was not loaded, and a copy is kept at {}",
@@ -189,7 +193,10 @@ fn keep_copy(path: &Path, bytes: &[u8], now: u128) -> std::io::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{json, Value};
+
     use super::*;
+    use crate::test_app::Hark;
 
     /// A fresh folder for one test.
     fn dir(name: &str) -> PathBuf {
@@ -326,5 +333,70 @@ mod tests {
         std::fs::write(&file, b"[]").unwrap();
         assert!(check_file(&file, 1).is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Open a store by name, as the page does. Answers the id the page asks for it by.
+    fn open(hark: &Hark, name: &str) -> Value {
+        hark.ask("plugin:store|load", json!({ "path": name, "options": { "autoSave": false } })).unwrap()
+    }
+
+    fn set(hark: &Hark, name: &str, value: &str, order: f64) -> Result<Value, Value> {
+        hark.ask("set_saved_value", json!({ "name": name, "key": "saved", "value": value, "order": order }))
+    }
+
+    #[test]
+    fn each_file_keeps_its_own_newest_value() {
+        let hark = Hark::new();
+        let files = ["desks.json", "themes.json"].map(|name| (name, open(&hark, name)));
+        assert_eq!(set(&hark, "desks.json", "new", 20.0).unwrap(), 20.0);
+        assert_eq!(set(&hark, "desks.json", "late", 10.0).unwrap(), 20.0);
+        assert_eq!(set(&hark, "themes.json", "theirs", 5.0).unwrap(), 5.0);
+
+        for ((name, id), (value, order)) in files.iter().zip([("new", 20.0), ("theirs", 5.0)]) {
+            hark.ask("plugin:store|save", json!({ "rid": id })).unwrap();
+            assert_eq!(read_key(&hark.folder.join(name), "saved"), Some(json!(value)), "{name}");
+            let held = |key| hark.ask("saved_order", json!({ "name": name, "key": key })).unwrap();
+            assert_eq!((held("saved"), held("other")), (json!(order), json!(0.0)), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_value_for_a_closed_file_or_with_no_order_is_refused() {
+        let hark = Hark::new();
+        assert_eq!(set(&hark, "desks.json", "lost", 1.0).unwrap_err(), "desks.json is not open");
+        open(&hark, "desks.json");
+        // The page's NaN and Infinity reach Hark as null.
+        let no_order = json!({ "name": "desks.json", "key": "saved", "value": 1, "order": null });
+        assert!(hark.ask("set_saved_value", no_order).is_err());
+        assert_eq!(hark.ask("saved_order", json!({ "name": "desks.json", "key": "saved" })).unwrap(), 0.0);
+    }
+
+    #[test]
+    fn a_damaged_file_is_refused_with_a_copy_beside_it() {
+        let hark = Hark::new();
+        let check = |name| hark.ask("check_saved_file", json!({ "name": name }));
+        std::fs::write(hark.folder.join("schedule.json"), b"{\"items\":[").unwrap();
+        std::fs::write(hark.folder.join("themes.json"), b"{\"items\":[]}").unwrap();
+
+        let why = check("schedule.json").unwrap_err().to_string();
+        assert!(why.contains("schedule.json.corrupt"), "{why}");
+        assert_eq!(std::fs::read(hark.folder.join("schedule.json.corrupt")).unwrap(), b"{\"items\":[");
+        assert_eq!([check("themes.json"), check("new.json")], [Ok(Value::Null), Ok(Value::Null)]);
+        assert!(!hark.folder.join("themes.json.corrupt").exists());
+
+        hark.ask("keep_saved_copy", json!({ "name": "themes.json" })).unwrap();
+        assert_eq!(std::fs::read(hark.folder.join("themes.json.corrupt")).unwrap(), b"{\"items\":[]}");
+    }
+
+    #[test]
+    fn only_a_plain_name_reaches_a_file() {
+        let hark = Hark::new();
+        for name in ["", "../desks.json", "decks/index.json", "C:\\desks.json", ".hidden"] {
+            let refused = format!("Not a saved data file name: {name}");
+            for command in ["check_saved_file", "keep_saved_copy"] {
+                assert_eq!(hark.ask(command, json!({ "name": name })).unwrap_err(), refused, "{command}");
+            }
+            assert_eq!(set(&hark, name, "x", 1.0).unwrap_err(), refused);
+        }
     }
 }

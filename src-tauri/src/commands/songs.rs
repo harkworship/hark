@@ -109,8 +109,8 @@ pub struct SongHit {
     pub summary: SongSummary,
     /// The first line of the first section, if the song has any.
     pub first_line: Option<String>,
-    /// How many sections (slides) the song has.
-    pub sections: i64,
+    /// How many verses the song has. A chorus isn't one.
+    pub verses: i64,
 }
 
 /// Search songs like [`search_songs`], adding each hit's first line and section count.
@@ -134,14 +134,14 @@ pub async fn find_songs(
         Vec::new()
     });
     let mut previews: std::collections::HashMap<(String, i64), (String, i64)> =
-        previews.into_iter().map(|p| (p.key, (p.first_line, p.sections))).collect();
+        previews.into_iter().map(|p| (p.key, (p.first_line, p.verses))).collect();
     Ok(found
         .into_iter()
         .map(|summary| {
             let preview = previews.remove(&(summary.hymnal_slug.clone(), summary.id));
             SongHit {
                 first_line: preview.as_ref().map(|p| p.0.clone()),
-                sections: preview.map_or(0, |p| p.1),
+                verses: preview.map_or(0, |p| p.1),
                 summary,
             }
         })
@@ -150,8 +150,12 @@ pub async fn find_songs(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+    use tauri::Manager;
+
     use super::*;
-    use std::sync::mpsc;
+    use crate::state::lock_or_recover;
+    use crate::state::testing::stuck_on_the_library;
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -164,18 +168,36 @@ mod tests {
         let expected = db.get_family_sibling("sda", 1).unwrap().map(|s| s.id);
         // A long Bible read holds the database.
         let scan = db.hold_connection();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn({
-            let state = Arc::clone(&state);
-            move || {
-                let _ = tx.send(family_sibling(&state, "sda", 1));
-            }
-        });
-        std::thread::sleep(Duration::from_millis(100));
+        let rx = stuck_on_the_library(&state, &db, |state| family_sibling(state, "sda", 1));
         assert!(rx.try_recv().is_err(), "the sibling waits for the database");
-        drop(state.try_lock().expect("AppState is free while the sibling loads"));
         drop(scan);
         let got = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
         assert_eq!(got.map(|s| s.id), expected);
+    }
+
+    /// Two hymnals that both have a song 1, as an added hymnal and Hark's own can.
+    #[test]
+    fn a_hymn_is_opened_from_the_hymnal_it_was_found_in() {
+        let (db, _bundled, _user) = hark_bible::testing::colliding_first_line_fixture();
+        let hark = crate::test_app::Hark::new();
+        lock_or_recover(&hark.app.state::<Mutex<AppState>>()).bible_db = Some(Arc::new(db));
+
+        let found = hark.ask("find_songs", json!({ "query": "shepherd", "limit": 10 })).unwrap();
+        let found = found.as_array().unwrap();
+        assert_eq!(found.len(), 2);
+        for hit in found {
+            let (hymnal, id) = (&hit["hymnalSlug"], &hit["id"]);
+            let song = hark.ask("get_song", json!({ "hymnal": hymnal, "id": id })).unwrap();
+            assert_eq!(song["title"], hit["title"]);
+            assert_eq!(song["sections"][0]["text"], hit["firstLine"], "{hit}");
+            assert_eq!(hit["verses"], 1);
+            let only = json!({ "query": "shepherd", "hymnal": hymnal, "limit": 10 });
+            assert_eq!(hark.ask("find_songs", only.clone()).unwrap(), json!([hit]));
+            assert_eq!(hark.ask("search_songs", only).unwrap()[0]["hymnalSlug"], *hymnal);
+            let listed = hark.ask("list_songs", json!({ "hymnal": hymnal, "limit": 10 })).unwrap();
+            assert_eq!(listed.as_array().unwrap().len(), 1);
+        }
+        assert_eq!(hark.ask("get_song", json!({ "hymnal": "sda", "id": 7 })).unwrap(), json!(null));
+        assert_eq!(hark.ask("list_songs", json!({ "limit": 1 })).unwrap().as_array().unwrap().len(), 1);
     }
 }

@@ -1,12 +1,15 @@
 import { startDeskSaving } from "@/desks/store"
-import { refreshRenderedDeck } from "@/hooks/use-presentations"
 import { startDeckFollow, startPassageFollow, startSongFollow } from "@/stores/schedule-store"
+import { startBookNames } from "./book-names"
 import { startCloud } from "./cloud"
 import { startCountdownWatch } from "./countdown"
+import { refreshRenderedDeck } from "./deck-render"
 import { startDetectionEvents } from "./detection"
+import { startHeardShown } from "./heard-shown"
 import { startKeymap } from "./keymap"
 import { startMicWatch } from "./mic"
 import { startOutputEvents } from "./outputs"
+import { startPressAfterDrag } from "./press-after-drag"
 import { startProgramVideo } from "./program-video"
 import { startRemote } from "./remote"
 import { startScreenWatch } from "./screen-watch"
@@ -15,6 +18,7 @@ import { startSongs } from "./songs"
 import { startSummaryDeck } from "./summary-deck"
 import { all, on, reportListenFailures } from "./tauri"
 import { startTranscriptionEvents } from "./transcription"
+import { startUnhandledWatch } from "./unhandled"
 
 export { notify } from "./notify"
 export { outputs } from "./outputs"
@@ -26,16 +30,21 @@ let stop: (() => void) | null = null
 
 /** Each engine part, by the name used when it fails to start. */
 const parts: Record<string, () => () => void> = {
+  // First, so a failure while the rest start is not silent.
+  "failure watch": startUnhandledWatch,
   songs: startSongs,
+  "book names": startBookNames,
   desks: startDeskSaving,
   transcription: startTranscriptionEvents,
   mic: startMicWatch,
   detection: startDetectionEvents,
+  "heard list": startHeardShown,
   cloud: startCloud,
   sermon: startSermonLoop,
   // The summary deck in the schedule follows each rewrite and edit of its points.
   "summary deck": startSummaryDeck,
   keys: startKeymap,
+  "presses after a drag": startPressAfterDrag,
   remote: startRemote,
   outputs: startOutputEvents,
   "lost screens": startScreenWatch,

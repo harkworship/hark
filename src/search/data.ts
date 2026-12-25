@@ -29,7 +29,8 @@ function cached<T>(limit: number, empty: T) {
   }
   const ask = (key: string, hit: Entry): Promise<T> => {
     hit.again ??= hit.load().then((value) => {
-      if (map.get(key) === hit) map.set(key, { p: settled(value), load: hit.load })
+      if (map.get(key) === hit)
+        map.set(key, { p: settle(Promise.resolve(value), value), load: hit.load })
       changed()
       return value
     }, failing(hit))
@@ -45,7 +46,9 @@ function cached<T>(limit: number, empty: T) {
       return hit.p
     }
     const entry: Entry = { p: Promise.resolve(empty), load }
-    entry.p = load().catch(failing(entry))
+    const p = load().catch(failing(entry))
+    entry.p = p
+    void p.then((value) => settle(p, value))
     map.set(key, entry)
     if (map.size > limit) map.delete(map.keys().next().value!)
     return entry.p
@@ -62,11 +65,12 @@ function cached<T>(limit: number, empty: T) {
 }
 
 /**
- * A resolved promise that React's `use()` reads at once. Without the marks it
- * would suspend for a tick, and a retry that lands would flash the fallback.
+ * Mark a promise that has resolved, so React's `use()` reads it at once.
+ * Without the marks a first look suspends for a tick: a retry that lands would
+ * flash the fallback, and Search would open without its field.
  */
-function settled<T>(value: T): Promise<T> {
-  return Object.assign(Promise.resolve(value), { status: "fulfilled" as const, value })
+function settle<T>(p: Promise<T>, value: T): Promise<T> {
+  return Object.assign(p, { status: "fulfilled" as const, value })
 }
 
 const listeners = new Set<() => void>()
@@ -95,6 +99,7 @@ export function chapterOf(translationId: number, bookNumber: number, chapter: nu
 const booksKey = (translationId: number) => String(translationId)
 const chapterKey = (translationId: number, bookNumber: number, chapter: number) =>
   `${translationId}:${bookNumber}:${chapter}`
+const songKey = (hymnalSlug: string, id: number) => `${hymnalSlug}:${id}`
 
 /** Whether the book names for this Bible could not be read. Re-renders when that changes. */
 export function useBooksFailed(translationId: number): boolean {
@@ -110,15 +115,21 @@ export function useChapterFailed(translationId: number, bookNumber?: number, cha
   )
 }
 
+/** Whether this song could not be read, which is not the same as having no verses. */
+export function useSongFailed(hymnalSlug: string, id: number): boolean {
+  return useSyncExternalStore(subscribe, () => songs.failed(songKey(hymnalSlug, id)))
+}
+
 export const booksFailed = (translationId: number) => books.failed(booksKey(translationId))
 export const chapterFailed = (translationId: number, bookNumber: number, chapter: number) =>
   chapters.failed(chapterKey(translationId, bookNumber, chapter))
 export const retryBooks = (translationId: number) => books.retry(booksKey(translationId))
 export const retryChapter = (translationId: number, bookNumber: number, chapter: number) =>
   chapters.retry(chapterKey(translationId, bookNumber, chapter))
+export const retrySong = (hymnalSlug: string, id: number) => songs.retry(songKey(hymnalSlug, id))
 
 export function songOf(hymnalSlug: string, id: number): Promise<Song | null> {
-  return songs(`${hymnalSlug}:${id}`, () =>
+  return songs(songKey(hymnalSlug, id), () =>
     invoke<Song | null>("get_song", { hymnal: hymnalSlug, id }),
   )
 }

@@ -3,7 +3,16 @@ import { act, type ReactNode } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import { forcedColorRules } from "@/test/forced-colors"
+import { looseLabels } from "@/test/hidden-labels"
+import { Badge } from "./badge"
 import { Button } from "./button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "./dropdown-menu"
+import { PieceShell } from "./piece"
 import { RadioGroup, RadioGroupItem } from "./radio-group"
 import { Slider } from "./slider"
 import { Switch } from "./switch"
@@ -12,6 +21,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "./tabs"
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
 }
+
+const source = import.meta.glob<string>("/src/components/**/!(*.test).tsx", {
+  query: "?raw",
+  import: "default",
+  eager: true,
+})
 
 let root: Root | null = null
 let host: HTMLElement | null = null
@@ -46,6 +61,31 @@ async function key(el: Element, k: string) {
     await new Promise((r) => setTimeout(r, 0))
   })
 }
+
+describe("hidden labels in a list", () => {
+  it("keeps a button's or a tag's with it at every size, so the list scrolls them", () => {
+    const sizes = ["default", "xs", "sm", "lg", "icon", "icon-xs", "icon-sm", "icon-lg"] as const
+    const el = render(
+      <div className="overflow-y-auto">
+        {sizes.map((size) => (
+          <Button key={size} size={size}>
+            <span className="sr-only">{size}</span>
+          </Button>
+        ))}
+        <Badge>
+          <span className="sr-only">tag</span>
+        </Badge>
+      </div>,
+    )
+    expect(looseLabels(el)).toEqual([])
+  })
+
+  it("holds anything else a list lets out inside its piece", () => {
+    const el = render(<PieceShell />)
+    expect(el.firstElementChild!.className).toMatch(/(^|\s)relative(\s|$)/)
+    expect(el.firstElementChild!.className).toContain("overflow-hidden")
+  })
+})
 
 describe("Button", () => {
   // Leading-icon padding keys off svg:first-child, which skips text nodes.
@@ -89,6 +129,67 @@ describe("Button", () => {
     const cls = el.querySelector("button")!.className
     expect(cls).toContain("border-control-line")
     expect(cls).not.toContain("border-ghost")
+  })
+
+  it.each([
+    ["xs", 24, "after:-inset-y-[7px]"],
+    ["icon-xs", 24, "after:-inset-[7px]"],
+    ["sm", 32, "after:-inset-y-[3px]"],
+    ["icon-sm", 32, "after:-inset-[3px]"],
+  ] as const)("presses the %s size over 36 px of height", (size, drawn, area) => {
+    const el = render(<Button size={size}>Add</Button>)
+    const cls = el.querySelector("button")!.className.split(" ")
+    expect(cls).toEqual(expect.arrayContaining(["relative", "after:absolute", area]))
+    // The area starts inside the 1 px border on each side.
+    const px = Number(area.match(/(\d+)px/)![1])
+    expect(drawn - 2 + 2 * px).toBe(36)
+    expect(cls).toContain(`${size.startsWith("icon") ? "size" : "h"}-${drawn / 4}`)
+  })
+
+  it("is never cut back to its drawn size where a small one is used", () => {
+    const cut = Object.entries(source).flatMap(([path, text]) =>
+      text
+        .split(/<Button\b/)
+        .slice(1)
+        .map((after) => after.split("</Button>")[0]!)
+        .filter((button) => /size="(icon-)?xs"/.test(button))
+        // Clipping is fine on one that takes no room, as long as it stops once the button shows.
+        .filter(
+          (button) =>
+            /[\s"](static|after:(hidden|static))[\s"]/.test(button) ||
+            (/[\s"]overflow-(hidden|clip)[\s"]/.test(button) &&
+              !/group-hover:overflow-visible.*focus-visible:overflow-visible/.test(button)),
+        )
+        .map((button) => `${path}: ${button.trim()}`),
+    )
+    expect(cut).toEqual([])
+  })
+})
+
+describe("the press area of the small controls", () => {
+  it("is at least 36 px high on a switch, a slider and a menu's row", () => {
+    render(
+      <>
+        <Switch aria-label="Loop" />
+        <Slider value={[1]} />
+        <DropdownMenu open>
+          <DropdownMenuTrigger>More</DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuItem>Rename</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </>,
+    )
+    const classes = (selector: string) => document.querySelector(selector)!.className.split(" ")
+    // 32 px drawn and 2 px more on each side.
+    expect(classes('[role="switch"]')).toEqual(
+      expect.arrayContaining(["relative", "h-8", "after:absolute", "after:-inset-0.5"]),
+    )
+    // 20 px drawn and 8 px more above and below.
+    expect(classes('[data-slot="slider"]')).toEqual(
+      expect.arrayContaining(["relative", "h-5", "before:absolute", "before:-inset-y-2"]),
+    )
+    expect(classes('[role="menuitem"]')).toContain("min-h-9")
   })
 })
 
@@ -186,7 +287,7 @@ describe("Slider", () => {
     const el = render(<Slider aria-label="Volume" defaultValue={[50]} />)
     const thumb = el.querySelector('[role="slider"]') as HTMLElement
     expect(thumb.className).toContain("size-5")
-    expect(thumb.className).toContain("after:-inset-1")
+    expect(thumb.className).toContain("after:-inset-2")
   })
 })
 

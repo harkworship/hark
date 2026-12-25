@@ -6,11 +6,14 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 vi.mock("@/lib/context-search", () => ({ searchContextWithFuse: fuzzy }))
 
 import { answer, BOOKS, GRACE_HIT, verse } from "./fixtures"
-import { pickerStep } from "./reference"
+import { pickerStep } from "@/lib/bible-reference"
 import { answerKey } from "./rows"
 import { MEANING_FLOOR, search, TYPE_MS } from "./store"
 
 const asked = (cmd: string) => invoke.mock.calls.filter(([c]) => c === cmd)
+
+/** Everything a late answer sets off has run once this resolves. */
+const landed = () => new Promise<void>((r) => setTimeout(r, 0))
 
 beforeEach(() => {
   search.reset()
@@ -37,6 +40,49 @@ describe("search store", () => {
     expect(asked("search_verses")).toHaveLength(0)
   })
 
+  it("looks for verse words from the third letter, so joy finds verses", async () => {
+    const joy = verse(43, 3, 16)
+    invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) =>
+      cmd === "search_verses" ? [joy] : answer(cmd, args),
+    )
+    search.openFinder({ query: "jo" })
+    await search.settle()
+    expect(asked("search_verses")).toHaveLength(0)
+    expect(asked("find_songs")).toHaveLength(1)
+
+    search.setQuery("joy")
+    await search.settle()
+    expect(search.get().verses).toEqual([joy])
+  })
+
+  it("looks only for songs in Songs, and only for verses in the Bible", async () => {
+    search.openFinder({ scope: "songs", query: "god so love" })
+    await search.settle()
+    expect(asked("search_verses")).toHaveLength(0)
+    expect(asked("semantic_search")).toHaveLength(0)
+
+    invoke.mockClear()
+    search.openFinder({ scope: "bible", query: "god so love" })
+    await search.settle()
+    expect(asked("search_verses")).toHaveLength(1)
+    expect(asked("find_songs")).toHaveLength(0)
+  })
+
+  it("looks by meaning from five letters, and only in the Bible scope", async () => {
+    for (const [scope, query] of [
+      ["bible", "hope"],
+      ["all", "mercy"],
+    ] as const) {
+      search.openFinder({ scope, query })
+      await search.settle()
+      expect(asked("search_verses")).not.toHaveLength(0)
+      expect(asked("semantic_search")).toHaveLength(0)
+    }
+    search.openFinder({ scope: "bible", query: "mercy" })
+    await search.settle()
+    expect(asked("semantic_search")).toHaveLength(1)
+  })
+
   it("waits for typing to pause before asking", () => {
     vi.useFakeTimers()
     search.openFinder()
@@ -57,7 +103,7 @@ describe("search store", () => {
     search.openFinder({ scope: "songs", query: "amazing" })
     await vi.waitFor(() => expect(search.get().songs).toEqual([GRACE_HIT]))
     slow([])
-    await Promise.resolve()
+    await landed()
     expect(search.get().songs).toEqual([GRACE_HIT])
   })
 
@@ -68,11 +114,33 @@ describe("search store", () => {
     search.setQuery("235")
     expect(search.get().loading).toBe(true)
     slow([GRACE_HIT])
-    await Promise.resolve()
-    await Promise.resolve()
+    await landed()
     expect(search.get().songs).toEqual([])
     expect(search.get().loading).toBe(true)
   })
+
+  it.each(["words", "meaning", "likeness"])(
+    "drops verses found by %s that land after a newer search has answered",
+    async (by) => {
+      let land = () => {}
+      const late = new Promise<void>((r) => (land = r))
+      const hit = { ...verse(43, 3, 17), verse_ref: "", verse_text: "late", similarity: 0.9 }
+      invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) => {
+        if (cmd === "search_verses" && by === "words") return late.then(() => [verse(43, 3, 17)])
+        if (cmd === "semantic_search" && by === "meaning")
+          return late.then(() => ({ hits: [hit], words_failed: false }))
+        return answer(cmd, args)
+      })
+      fuzzy.mockImplementation(() => late.then(() => [hit]))
+      search.openFinder({ scope: "bible", query: "lord is my shepard" })
+      await landed()
+      search.openFinder({ scope: "songs", query: "amazing" })
+      await search.settle()
+      land()
+      await landed()
+      expect(search.get()).toMatchObject({ songs: [GRACE_HIT], verses: [], loading: false })
+    },
+  )
 
   it("settles at once on the answer for the text in the field", async () => {
     search.openFinder({ scope: "songs", query: "zzz" })

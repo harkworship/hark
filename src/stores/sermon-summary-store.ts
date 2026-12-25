@@ -11,7 +11,7 @@ export function sermonPart<T>(
 ): T[] {
   const part: T[] = []
   for (let i = first; i < segments.length; i++) {
-    if (!skipped.some(([from, to]) => i >= from && i < to)) part.push(segments[i])
+    if (!skipped.some(([from, to]) => i >= from && i < to)) part.push(segments[i]!)
   }
   return part
 }

@@ -12,7 +12,8 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { invoke } from "@tauri-apps/api/core"
 import { PreviewPanel } from "@/components/panels/preview-panel"
-import { bibleActions } from "@/hooks/use-bible"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import { bibleActions } from "@/search/bible"
 import { desks } from "@/desks/store"
 import { library } from "@/search/library"
 import { search } from "@/search/store"
@@ -21,9 +22,12 @@ import { useBibleStore } from "@/stores/bible-store"
 import { isHeld, useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import { useSettingsStore } from "@/stores/settings-store"
+import { useUiStore } from "@/stores/ui-store"
 import { sanitizeOverrides } from "@/lib/hotkeys"
 import { island, SETTLE_MS } from "./island"
-import { keepFocus, startKeymap } from "./keymap"
+import { keepFocus } from "./key-focus"
+import { startKeymap } from "./keymap"
+import { sermon } from "./sermon"
 
 const toggleBlank = useBroadcastStore.getState().toggleBlack
 
@@ -55,12 +59,26 @@ describe("operator keys", () => {
 
   afterEach(() => {
     stop()
+    useBroadcastStore.setState({ toggleBlack: toggleBlank })
+    useUiStore.getState().setHelpOpen(false)
     vi.restoreAllMocks()
   })
 
   it("takes on Space from the page", () => {
     press(document.body, { code: "Space", key: " " })
     expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("starts the sermon on Alt+S, once however long it is held, and opens the keys on ?", () => {
+    const toggle = vi.spyOn(sermon, "toggle").mockImplementation(() => {})
+    press(document.body, { code: "KeyS", key: "s", altKey: true })
+    press(document.body, { code: "KeyS", key: "s", altKey: true, repeat: true })
+    expect(toggle).toHaveBeenCalledTimes(1)
+    expect(useUiStore.getState().helpOpen).toBe(false)
+
+    press(document.body, { code: "Slash", key: "?", shiftKey: true })
+    expect(useUiStore.getState().helpOpen).toBe(true)
+    expect(toggle).toHaveBeenCalledTimes(1)
   })
 
   /** What the webview does for Tab: keydown, focus moves, keyup. */
@@ -82,6 +100,73 @@ describe("operator keys", () => {
     press(b, { code: "Space", key: " " })
     press(b, { code: "Enter", key: "Enter" })
     expect(take).not.toHaveBeenCalled()
+  })
+
+  it("lets a button Shift+Tab moved to have Space and Enter where WebKitGTK does not name the key", () => {
+    const back = { key: "Unidentified", code: "Tab", shiftKey: true }
+    const b = button()
+    press(document.body, back)
+    b.focus()
+    b.dispatchEvent(new KeyboardEvent("keyup", { ...back, bubbles: true }))
+    press(b, { code: "Space", key: " " })
+    press(b, { code: "Enter", key: "Enter" })
+    expect(take).not.toHaveBeenCalled()
+
+    // One that moved nothing is over with its keyup, so focus put somewhere
+    // later is not its doing.
+    b.blur()
+    press(document.body, back)
+    document.body.dispatchEvent(new KeyboardEvent("keyup", { ...back, bubbles: true }))
+    const other = button()
+    other.focus()
+    press(other, { code: "Enter", key: "Enter" })
+    expect(take).toHaveBeenCalledTimes(1)
+  })
+
+  it("puts focus back on a control clicked on its icon, so Shift+Tab leaves it", () => {
+    const back = { key: "Tab", code: "Tab", shiftKey: true }
+    const b = button()
+    const icon = b.appendChild(document.createElement("span"))
+    const put = vi.fn()
+    b.addEventListener("focus", put)
+    icon.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    b.focus()
+    press(b, back)
+    expect(put).toHaveBeenCalledTimes(2)
+    expect(document.activeElement).toBe(b)
+    // The click still gave Space to Take.
+    b.dispatchEvent(new KeyboardEvent("keyup", { ...back, bubbles: true }))
+    press(b, { code: "Space", key: " " })
+    expect(take).toHaveBeenCalledTimes(1)
+
+    // One Tab reached is left alone.
+    b.blur()
+    tabTo(b)
+    put.mockClear()
+    press(b, back)
+    expect(put).not.toHaveBeenCalled()
+  })
+
+  it("lets Shift+Tab leave a clicked radio", () => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    const root = createRoot(document.body.appendChild(document.createElement("div")))
+    act(() =>
+      root.render(
+        <RadioGroup value="auto">
+          <RadioGroupItem value="auto" />
+          <RadioGroupItem value="cpu" />
+        </RadioGroup>,
+      ),
+    )
+    const chosen = document.querySelector<HTMLElement>('[role="radio"]')!
+    chosen.firstElementChild!.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+    act(() => chosen.focus())
+    act(() => void press(chosen, { key: "Tab", code: "Tab", shiftKey: true }))
+
+    // The group is out of the way, or Shift+Tab lands on it and it picks the radio again.
+    expect(document.activeElement).toBe(chosen)
+    expect(document.querySelector<HTMLElement>('[role="radiogroup"]')!.tabIndex).toBe(-1)
+    act(() => root.unmount())
   })
 
   it("takes on Space after a click left focus on a button, until Tab moves it there", () => {
@@ -322,7 +407,7 @@ describe("operator keys", () => {
     const b = button()
     tabTo(b)
     press(b, { code: "Space", key: " " })
-    press(b, { key: "a", code: "KeyA" })
+    press(b, { key: "F6", code: "F6" })
     b.remove()
     press(document.body, { code: "Space", key: " " })
     expect(take).toHaveBeenCalledTimes(1)
@@ -768,6 +853,33 @@ describe("operator keys", () => {
     expect(next).toHaveBeenCalledTimes(1)
   })
 
+  it.each(["dialog-overlay", "sheet-overlay"])(
+    "leaves the desk alone behind an open dialog, even with focus on the page (%s)",
+    (slot) => {
+      const step = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const openLibrary = vi.spyOn(library, "open").mockImplementation(() => {})
+      const backdrop = document.body.appendChild(document.createElement("div"))
+      backdrop.dataset.slot = slot
+      backdrop.dataset.state = "open"
+      const keys = () => {
+        press(document.body, { code: "Space", key: " " })
+        press(document.body, { code: "Enter", key: "Enter" })
+        press(document.body, { code: "KeyB", key: "b" })
+        press(document.body, { code: "ArrowDown", key: "ArrowDown" })
+        press(document.body, { code: "ArrowRight", key: "ArrowRight" })
+        press(document.body, { code: "KeyL", key: "l", ctrlKey: true })
+      }
+      keys()
+      for (const did of [take, black, step, next, openLibrary]) expect(did).not.toHaveBeenCalled()
+
+      // It is fading out, so the desk is the operator's again.
+      backdrop.dataset.state = "closed"
+      keys()
+      expect(take).toHaveBeenCalledTimes(2)
+      for (const did of [black, step, next, openLibrary]) expect(did).toHaveBeenCalledTimes(1)
+    },
+  )
+
   it("steps Preview on ← and →, the screen on ↑ and ↓, and the schedule on PageUp and PageDown", () => {
     const live = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
     const nextItem = vi.spyOn(scheduleActions, "nextItem").mockImplementation(() => {})
@@ -821,6 +933,78 @@ describe("operator keys", () => {
     press(input, { code: "Space", key: " " })
     expect(black).not.toHaveBeenCalled()
     expect(take).not.toHaveBeenCalled()
+  })
+
+  it("marks no words across the desk or a window on Ctrl+A, and leaves it to a field or a list", () => {
+    const selectAll = { key: "a", code: "KeyA", ctrlKey: true, cancelable: true }
+    const pressed = (el: Element, init = selectAll) => {
+      const e = new KeyboardEvent("keydown", { bubbles: true, ...init })
+      el.dispatchEvent(e)
+      return e.defaultPrevented
+    }
+    const input = document.createElement("input")
+    const dialog = document.createElement("div")
+    dialog.setAttribute("role", "dialog")
+    dialog.dataset.state = "open"
+    const line = document.createElement("p")
+    dialog.append(line)
+    document.body.append(input)
+    expect(pressed(document.body)).toBe(true)
+    expect(pressed(input)).toBe(false)
+    expect(pressed(document.body, { ...selectAll, key: "/", code: "Slash" })).toBe(true)
+    expect(pressed(document.body, { ...selectAll, key: "c", code: "KeyC" })).toBe(false)
+    document.body.append(dialog)
+    expect(pressed(line)).toBe(true)
+  })
+
+  describe("a slider", () => {
+    const field = (type: string) => {
+      const input = document.createElement("input")
+      input.type = type
+      document.body.appendChild(input)
+      return input
+    }
+    /** Press `el`, which gives it focus, then let go over `over`. */
+    const drag = (el: HTMLElement, over: Element = el, end = "pointerup") => {
+      el.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+      el.focus()
+      over.dispatchEvent(new Event(end, { bubbles: true }))
+    }
+
+    it("gives the keys back to the room once it is let go", () => {
+      const slider = field("range")
+      drag(slider)
+      press(document.activeElement!, { key: "b", code: "KeyB" })
+      press(document.activeElement!, { key: "ArrowRight" })
+      press(document.activeElement!, { key: " ", code: "Space" })
+      expect(black).toHaveBeenCalledTimes(1)
+      expect(next).toHaveBeenCalledTimes(1)
+      expect(take).toHaveBeenCalledTimes(1)
+    })
+
+    it("does so when it is let go elsewhere, or the drag is cut off", () => {
+      const slider = field("range")
+      drag(slider, document.body)
+      expect(document.activeElement).toBe(document.body)
+      drag(slider, slider, "pointercancel")
+      expect(document.activeElement).toBe(document.body)
+    })
+
+    it("keeps its arrows when Tab reached it, even after a drag", () => {
+      const slider = field("range")
+      tabTo(slider)
+      drag(slider)
+      const arrow = press(slider, { key: "ArrowRight" })
+      expect(document.activeElement).toBe(slider)
+      expect(arrow.defaultPrevented).toBe(false)
+      expect(next).not.toHaveBeenCalled()
+    })
+
+    it("is not mistaken for a text field, which keeps focus after a click", () => {
+      const text = field("text")
+      drag(text)
+      expect(document.activeElement).toBe(text)
+    })
   })
 
   it("shows the heard item on Shift+Enter and never takes Preview with it", () => {
@@ -917,7 +1101,7 @@ describe("show the top of Heard today", () => {
     take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
     useBroadcastStore.setState({ isDesignerOpen: false })
     useDetectionStore.getState().clearDetections()
-    useDetectionStore.getState().addDetection(heard)
+    useDetectionStore.getState().addDetections([heard])
     vi.setSystemTime(Date.now() + SETTLE_MS)
     stop = startKeymap()
   })
@@ -1225,7 +1409,11 @@ describe("desk keys", () => {
       next = vi.spyOn(scheduleActions, "previewAdvance").mockImplementation(() => {})
       useBroadcastStore.setState({ toggleBlack: black, isDesignerOpen: false })
     })
-    afterEach(() => useSettingsStore.setState({ hotkeys: {} }))
+    afterEach(() => {
+      useSettingsStore.setState({ hotkeys: {} })
+      useBroadcastStore.setState({ toggleBlack: toggleBlank })
+      vi.restoreAllMocks()
+    })
 
     it("blanks on the new key and no longer on the old one", () => {
       setSavedKeys({ blank: "KeyH" })
@@ -1249,13 +1437,16 @@ describe("desk keys", () => {
       expect(black).toHaveBeenCalledTimes(1)
     })
 
-    it("steps slides on a rebound arrow replacement and keeps repeating", () => {
+    it("steps slides on a rebound arrow replacement and keeps repeating", async () => {
       setSavedKeys({ nextSlide: "KeyN" })
       press(document.body, { code: "ArrowDown", key: "ArrowDown" })
       expect(next).not.toHaveBeenCalled()
       press(document.body, { code: "KeyN", key: "n" })
-      press(document.body, { code: "KeyN", key: "n", repeat: true })
-      expect(next).toHaveBeenCalledTimes(2)
+      // A held key steps again once the step before it has been drawn.
+      await vi.waitFor(() => {
+        press(document.body, { code: "KeyN", key: "n", repeat: true })
+        expect(next).toHaveBeenCalledTimes(2)
+      })
     })
 
     it("moves the library to a new key, and the old key stops opening it", () => {

@@ -212,7 +212,7 @@ function makeKit(id: CollectionId, d: Design): Kit {
     }
   }
   const bug = [text("label", { x: 96, y: 76, w: 1200, h: 72 }, sans, 50)]
-  bug[0].style.align = "left"
+  bug[0]!.style.align = "left"
   const point = (box: Box) => [
     rule(box, 356, 72),
     text("kicker", row(box, 384, 68), sans, 54, accent),

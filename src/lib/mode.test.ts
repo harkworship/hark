@@ -3,7 +3,9 @@ import { act, createElement } from "react"
 import { createRoot } from "react-dom/client"
 import { describe, expect, it, vi } from "vitest"
 
-const { invoke } = vi.hoisted(() => ({ invoke: vi.fn(() => Promise.resolve()) }))
+const { invoke } = vi.hoisted(() => ({
+  invoke: vi.fn<(command: string, args?: unknown) => Promise<unknown>>(() => Promise.resolve(null)),
+}))
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 
 declare global {
@@ -39,9 +41,60 @@ describe("mode", () => {
     invoke.mockClear()
     const { applyMode, toggleMode } = await import("./mode")
     applyMode()
-    expect(invoke).toHaveBeenLastCalledWith("remember_window_mode", { booth: true })
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenLastCalledWith("remember_window_mode", { booth: true }),
+    )
     toggleMode()
     expect(invoke).toHaveBeenLastCalledWith("remember_window_mode", { booth: false })
+  })
+
+  it("goes back to Booth when only Rust's copy outlived a power cut", async () => {
+    localStorage.removeItem("hark.mode")
+    vi.resetModules()
+    invoke.mockClear()
+    invoke.mockResolvedValueOnce(true)
+    const { applyMode, getMode } = await import("./mode")
+    applyMode()
+    await vi.waitFor(() => expect(getMode()).toBe("booth"))
+    expect(document.documentElement.dataset.mode).toBe("booth")
+    expect(localStorage.getItem("hark.mode")).toBe("booth")
+    expect(invoke).not.toHaveBeenCalledWith("remember_window_mode", { booth: false })
+  })
+
+  it("goes back to Booth when a power cut left the page with an older Light", async () => {
+    localStorage.setItem("hark.mode", "light")
+    vi.resetModules()
+    invoke.mockClear()
+    invoke.mockResolvedValueOnce(true)
+    const { applyMode, getMode } = await import("./mode")
+    applyMode()
+    await vi.waitFor(() => expect(getMode()).toBe("booth"))
+    expect(localStorage.getItem("hark.mode")).toBe("booth")
+    expect(invoke).not.toHaveBeenCalledWith("remember_window_mode", { booth: false })
+  })
+
+  it("goes back to Light when a power cut left the page with an older Booth", async () => {
+    localStorage.setItem("hark.mode", "booth")
+    vi.resetModules()
+    invoke.mockResolvedValueOnce(false)
+    const { applyMode, getMode } = await import("./mode")
+    applyMode()
+    await vi.waitFor(() => expect(getMode()).toBe("light"))
+    expect(localStorage.getItem("hark.mode")).toBe("light")
+  })
+
+  it("keeps a mode picked while Rust's copy was still being read", async () => {
+    localStorage.removeItem("hark.mode")
+    vi.resetModules()
+    let answer: (booth: boolean) => void = () => {}
+    invoke.mockReturnValueOnce(new Promise<unknown>((resolve) => (answer = resolve)))
+    const { applyMode, getMode, toggleMode } = await import("./mode")
+    applyMode()
+    toggleMode()
+    toggleMode()
+    answer(true)
+    await Promise.resolve()
+    expect(getMode()).toBe("light")
   })
 
   it("re-renders a component that reads it", async () => {

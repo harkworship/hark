@@ -53,7 +53,8 @@ export function DeckPreview({ onClose }: { onClose: () => void }) {
         const next = nextBuildStep(slides[at], p.build, d)
         if (next !== null) return { at, build: next }
         const to = at + d
-        return to < 0 || to >= slides.length ? p : { at: to, build: 0 }
+        if (to < 0 || to >= slides.length) return p
+        return { at: to, build: d < 0 ? totalClickSteps(slides[to]) : 0 }
       }),
     [slides],
   )

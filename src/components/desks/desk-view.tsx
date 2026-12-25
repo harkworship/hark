@@ -32,10 +32,10 @@ import { changeEdit } from "@/desks/focus"
 import { isDragging, setDragCancel } from "@/desks/drag"
 import { say } from "@/desks/said"
 import { activeDesk, desks, shownLayout, useDesks } from "@/desks/store"
-import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
+import { focusHoldsKeys, keepFocus } from "@/engine/key-focus"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { cn } from "@/lib/utils"
-import { StudioConfirm } from "@/components/studio/theme-kind"
+import { StudioConfirm } from "@/components/ui/confirm"
 import { Said } from "./said"
 
 // One element per piece for the life of the window. React skips an element it
@@ -89,7 +89,10 @@ export function DeskView() {
     <main
       aria-label="Desk"
       data-slot="desk"
-      className="relative min-h-0 overflow-auto px-4 pt-2.5 pb-4"
+      // WebKitGTK draws scroll bars over everything in the window, a dialog too,
+      // so the desk's go clear while one is open. Every piece inherits this.
+      // A drag begun in a gap marks no words. What was heard can still be copied.
+      className="relative min-h-0 overflow-auto px-4 pt-2.5 pb-4 select-none modal-open:[scrollbar-color:transparent_transparent]"
     >
       {/* Below this the pieces stop shrinking and the desk scrolls instead.
           494 px is the height the desk gets in the 1024x600 minimum window. */}
@@ -453,7 +456,7 @@ function removePiece(id: PieceId) {
   })
 }
 
-/** Remove a piece. Preview and On screen ask first, since they show the output. */
+/** Remove a piece. Preview and On screen ask first, since the operator goes by them. */
 function RemoveButton({ id }: { id: PieceId }) {
   const name = PIECE_NAME[id]
   const deskName = useDesks((s) => activeDesk(s).name)
@@ -477,7 +480,10 @@ function RemoveButton({ id }: { id: PieceId }) {
           Remove {name} from {deskName}?
         </p>
         <p className="text-text-2">
-          The output keeps running. You just won't see it on this desk. Undo brings it back.
+          {id === "preview"
+            ? "You won't see what's next on this desk, but Enter and Space still put it on screen."
+            : "The main screen keeps showing it. You just won't see it on this desk."}{" "}
+          Undo brings it back.
         </p>
         <div className="flex justify-end gap-2 pt-1">
           <PopoverClose asChild>

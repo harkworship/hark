@@ -1,0 +1,76 @@
+# Looks for known security holes in the packages Hark uses, and for a licence
+# we can't ship. Runs when a dependency changes, before a release is built, and
+# every Monday, because most holes are found in packages that haven't changed.
+name: Dependencies
+on:
+  pull_request:
+    paths:
+      - bun.lock
+      - package.json
+      - relay/bun.lock
+      - relay/package.json
+      - src-tauri/Cargo.lock
+      - src-tauri/**/Cargo.toml
+      - src-tauri/deny.toml
+      - scripts/*-licenses.ts
+      - .github/workflows/dependencies.yml
+      - .github/actions/**
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      shipped-only:
+        description: Pass over the JavaScript tools that never reach an installer
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependencies-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  javascript:
+    name: JavaScript packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/javascript
+      # A hole in a lint or build tool shouldn't hold up an urgent release. Vite
+      # is one, and --prod alone keeps it, because Tailwind's plugin has it as a peer.
+      - run: bun audit --audit-level=moderate ${{ inputs.shipped-only && '--prod --omit=peer' || '' }}
+      # The relay's packages are all tools. None of them ship.
+      - if: ${{ !inputs.shipped-only }}
+        run: bun audit --audit-level=moderate
+        working-directory: relay
+      - run: bun install --frozen-lockfile
+      - run: bun run scripts/check-licenses.ts
+
+  rust:
+    name: Rust packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      VERSION: 0.22.3
+      SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust
+      - name: Fetch cargo-deny
+        run: |
+          name="cargo-deny-${VERSION}-x86_64-unknown-linux-musl"
+          curl --retry 3 -fsSL "https://github.com/EmbarkStudios/cargo-deny/releases/download/${VERSION}/${name}.tar.gz" -o "$RUNNER_TEMP/deny.tar.gz"
+          echo "${SHA256}  $RUNNER_TEMP/deny.tar.gz" | sha256sum -c
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/deny.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 "${name}/cargo-deny"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - working-directory: src-tauri
+        run: cargo deny --locked --workspace check advisories licenses sources

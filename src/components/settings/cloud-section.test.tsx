@@ -43,8 +43,10 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }))
 
-vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }))
+const pickFolder = vi.hoisted(() => vi.fn())
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: pickFolder }))
 
+import { island } from "@/engine/island"
 import { useCloudStore, type CloudAccount } from "@/stores/cloud-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { accountOf, freeAccount, GRACE, noonOn } from "@/test/cloud-account"
@@ -202,6 +204,13 @@ describe("invites", () => {
     expect(text()).not.toContain("A church's owner can invite")
     expect(button("Accept")).toBeDefined()
     expect(button("Decline")).toBeDefined()
+  })
+
+  it("makes only the first invite's Accept the main button", async () => {
+    const second = { ...INVITE, id: "6f1c4e1e-0000-4000-8000-0000000000bb", church_name: "Zion" }
+    await signedIn(freeAccount({ invites: [INVITE, second] }))
+    const accepts = [...host.querySelectorAll("button")].filter((b) => b.textContent === "Accept")
+    expect(accepts.map((b) => b.dataset.variant)).toEqual(["default", "secondary"])
   })
 
   it("accepts with the invite's id and shows the church after", async () => {
@@ -545,10 +554,25 @@ describe("the summary switches", () => {
     useSettingsStore.setState({ autoSaveSummaries: true, summaryFolder: "/mnt/church/Sermons" })
     rust.folderThere = false
     await signedIn(freeAccount())
-    expect(text()).toContain("this folder isn't there now")
+    const why = [...document.querySelectorAll('[role="status"]')].find((p) =>
+      p.textContent!.includes("this folder isn't there now"),
+    )
+    expect(why?.className).toContain("text-warning")
     expect(text()).toContain("mnt › church › Sermons")
     expect(sw("summaries-autosave").getAttribute("aria-checked")).toBe("false")
     expect(useSettingsStore.getState().autoSaveSummaries).toBe(true)
+  })
+
+  it("says so when the folder picker doesn't open, and keeps the folder", async () => {
+    island.reset()
+    useSettingsStore.setState({ autoSaveSummaries: true, summaryFolder: "/mnt/church/Sermons" })
+    pickFolder.mockRejectedValueOnce("no portal")
+    await signedIn(freeAccount())
+    await act(async () => button("Choose folder")!.click())
+    expect(island.get().errors).toMatchObject([
+      { title: "Hark couldn't open the folder picker", detail: "no portal" },
+    ])
+    expect(useSettingsStore.getState().summaryFolder).toBe("/mnt/church/Sermons")
   })
 })
 

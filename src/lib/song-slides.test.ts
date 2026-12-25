@@ -287,6 +287,23 @@ describe("splitting a section too long to read", () => {
     ])
   })
 
+  it("never goes over the line limit while it looks for parts that fit", () => {
+    const text = [
+      "Holy, holy,",
+      "Lord of all,",
+      "we lift our song of praise to You",
+      "for all the love that You have shown.",
+      "Amen.",
+    ].join("\n")
+    // The two long lines don't fit together. Three lines with one of them do.
+    const slides = buildSongSlides(
+      { song: SONG, id: "h", sections: [{ position: 1, label: "Verse 1", kind: "verse", text }] },
+      { titleSlide: false, linesPerSlide: 2 },
+      (r) => r.segments.map((g) => g.text).join("").length <= 60,
+    )
+    expect(slides.map((s) => linesShown(s.render))).toEqual([2, 1, 1, 1])
+  })
+
   it("counts both languages, so neither side runs over", () => {
     const short: SongSection[] = [{ position: 1, label: "Verse 1", kind: "verse", text: "a\nb" }]
     const long: SongSection[] = [{ ...short[0], text: "1\n2\n3\n4\n5\n6" }]
@@ -334,6 +351,25 @@ describe("splitting a section too long to read", () => {
       expect(texts(slides)).toEqual([
         "Abide with me, fast falls the",
         "eventide and darkness deepens",
+      ])
+    })
+
+    it("takes one piece more when the fewest can't be even", () => {
+      const line =
+        "Whatever my lot, Thou hast taught me to say, it is well, it is well with my soul"
+      const slides = buildSongSlides(
+        { song: SONG, id: "r", sections: one(line) },
+        PLAIN_RULES,
+        shortLines(16),
+      )
+      // Five pieces fit too, but only as "me to say, it is" and "well, it is well".
+      expect(texts(slides)).toEqual([
+        "Whatever my lot,",
+        "Thou hast taught",
+        "me to say,",
+        "it is well,",
+        "it is well",
+        "with my soul",
       ])
     })
 

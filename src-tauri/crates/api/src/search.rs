@@ -112,6 +112,7 @@ mod tests {
     fn kinds_parse_from_their_words() {
         assert_eq!(SearchKind::parse("songs"), Some(SearchKind::Songs));
         assert_eq!(SearchKind::parse("bible"), Some(SearchKind::Bible));
+        assert_eq!([SearchKind::Songs, SearchKind::Bible].map(SearchKind::as_str), ["songs", "bible"]);
         assert_eq!(SearchKind::parse("Songs"), None);
         assert_eq!(SearchKind::parse(""), None);
     }
@@ -125,16 +126,22 @@ mod tests {
     }
 
     #[test]
-    fn a_hit_leaves_out_text_it_does_not_have() {
-        let hit = Hit {
-            id: "sda:1".into(),
-            kind: HitKind::Hymn,
-            title: "Praise".into(),
-            detail: "SDA Hymnal 1".into(),
-            text: None,
+    fn a_hit_names_its_kind_and_leaves_out_text_it_does_not_have() {
+        let hit = |kind, text: Option<&str>| {
+            serde_json::to_value(Hit {
+                id: "sda:1".into(),
+                kind,
+                title: "Praise".into(),
+                detail: "SDA Hymnal 1".into(),
+                text: text.map(Into::into),
+            })
+            .unwrap()
         };
-        let json = serde_json::to_value(&hit).unwrap();
-        assert_eq!(json["kind"], "hymn");
-        assert!(json.get("text").is_none());
+        assert_eq!(hit(HitKind::Song, None)["kind"], "song");
+        assert_eq!(hit(HitKind::Hymn, None)["kind"], "hymn");
+        assert!(hit(HitKind::Hymn, None).get("text").is_none());
+        let verse = hit(HitKind::Verse, Some("For God so loved"));
+        assert_eq!(verse["kind"], "verse");
+        assert_eq!(verse["text"], "For God so loved");
     }
 }

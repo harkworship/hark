@@ -1,11 +1,48 @@
 import { describe, expect, it } from "vitest"
 import type { TextElement } from "@/types/presentation"
+import { SLIDE_H, SLIDE_W } from "@/types/presentation"
 import { KITS, KIT_IDS, frameById } from "./index"
 import { sampleService } from "./sample-service"
 import { FLOORS } from "./fit"
 import { renderAll, renderFrame } from "./render"
 
 const texts = (els: { type: string }[]) => els.filter((e): e is TextElement => e.type === "text")
+
+describe("a frame's background", () => {
+  const words = { title: "Grace", verse: "Jesus wept.", reference: "John 11:35", sub: "One" }
+  const drawn = KIT_IDS.flatMap((id) =>
+    KITS[id].frames.map((frame) => ({ id, frame, made: renderFrame(KITS[id], frame, words) })),
+  )
+
+  it("mirrors the art behind the words on a frame that turns it round", () => {
+    const turned = drawn.filter(({ frame: f }) => f.background.kind === "art" && f.background.flipX)
+    expect(turned.length).toBeGreaterThan(0)
+    for (const { id, frame, made } of turned) {
+      const pictures = made.elements.filter((e) => e.name === "Background")
+      expect(pictures, `${id} ${frame.id}`).toHaveLength(1)
+      const [art] = pictures
+      expect(art).toMatchObject({ type: "image", x: 0, y: 0, w: SLIDE_W, h: SLIDE_H, flipX: true })
+      for (const e of made.elements) if (e !== art) expect(e.zIndex).toBeGreaterThan(art.zIndex)
+      // The colour under it, in case the art can't load.
+      expect(made.background).toMatchObject({ type: "solid" })
+    }
+  })
+
+  it("puts art drawn as it is straight on the slide", () => {
+    const plain = drawn.filter(({ frame: f }) => f.background.kind === "art" && !f.background.flipX)
+    expect(plain.length).toBeGreaterThan(0)
+    for (const { id, frame, made } of plain) {
+      expect(made.background.type, `${id} ${frame.id}`).toBe("image")
+      expect(made.elements.some((e) => e.name === "Background")).toBe(false)
+    }
+  })
+
+  it("leaves a lower third clear, for the camera behind it", () => {
+    const clear = drawn.filter(({ frame: f }) => f.background.kind === "none")
+    expect(clear.length).toBeGreaterThan(0)
+    for (const { made } of clear) expect(made.background.type).toBe("none")
+  })
+})
 
 describe("renderFrame", () => {
   for (const id of KIT_IDS) {
@@ -23,6 +60,45 @@ describe("renderFrame", () => {
       }
     })
   }
+
+  it("leaves the line along the edge of a third where it was drawn", () => {
+    for (const id of KIT_IDS) {
+      for (const frame of KITS[id].frames) {
+        const edges = frame.layers
+          .filter((l) => l.type === "shape")
+          .filter((l) => l.box.w === SLIDE_W || l.box.h === SLIDE_H)
+        const { elements } = renderFrame(KITS[id], frame, {
+          verse: "Jesus wept.",
+          reference: "John 11:35",
+          lyric: "Holy, holy, holy",
+        })
+        for (const { name, box } of edges)
+          expect(
+            elements.find((e) => e.name === name),
+            `${id} ${frame.id} ${name}`,
+          ).toMatchObject(box)
+      }
+    }
+  })
+
+  it("starts words with room to grow where the design starts them", () => {
+    let seen = 0
+    for (const id of KIT_IDS) {
+      for (const frame of KITS[id].frames) {
+        for (const l of frame.layers) {
+          if (l.type !== "text" || !l.tight || l.style.align !== "left") continue
+          if (l.slot === null || l.slot === "lockup") continue
+          const { elements } = renderFrame(KITS[id], frame, { [l.slot]: "Sunday morning" })
+          const el = texts(elements).find((e) => e.name === l.slot)!
+          expect(el.x, `${id} ${frame.id} ${l.slot}`).toBeCloseTo(l.box.x, 0)
+          expect(el.w).toBeGreaterThanOrEqual(l.box.w)
+          expect(el.x + el.w).toBeLessThan(SLIDE_W)
+          seen++
+        }
+      }
+    }
+    expect(seen).toBeGreaterThan(0)
+  })
 
   it("keeps key words as styled runs", () => {
     const kit = KITS.linocut

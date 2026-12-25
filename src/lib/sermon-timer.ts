@@ -1,4 +1,4 @@
-import { elapsed as clockText } from "@/engine/island"
+import { clockText } from "@/lib/clock-text"
 
 /**
  * The sermon timer's math. A count-up clock that can pause, kept as plain

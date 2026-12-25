@@ -88,7 +88,9 @@ describe("summary roles", () => {
   })
 
   it("keeps role boxes off the deck's master", () => {
-    expect(deckMaster(NOTES).elements.some((e) => e.type === "text" && e.role)).toBe(false)
+    const church: TextElement = { ...roleElement(NOTES, "summaryPoint")!, role: "footer" }
+    const signed = { ...NOTES, elements: [...NOTES.elements, { ...church, text: "Grace Chapel" }] }
+    expect(textsOf(deckMaster(signed).elements).map((e) => e.text)).toEqual(["Grace Chapel"])
   })
 })
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { canvasCommand, gridCommand } from "./keys"
 import { hexToHsv, hsvToHex, normalizeHex, documentColours } from "./colour"
 
@@ -35,6 +35,11 @@ describe("canvasCommand", () => {
     expect(canvasCommand({ key: "Escape" })).toEqual({ kind: "escape" })
     expect(canvasCommand({ key: "Enter" })).toEqual({ kind: "edit" })
     expect(canvasCommand({ key: "Tab", shiftKey: true })).toEqual({ kind: "cycle", back: true })
+    // Shift+Tab as WebKitGTK names it.
+    expect(canvasCommand({ key: "Unidentified", code: "Tab", shiftKey: true })).toEqual({
+      kind: "cycle",
+      back: true,
+    })
     expect(canvasCommand({ key: "q" })).toBeNull()
   })
 
@@ -52,8 +57,19 @@ describe("canvasCommand", () => {
     expect(ctrl("G", { shiftKey: true })).toEqual({ kind: "ungroup" })
     expect(ctrl("L", { shiftKey: true })).toEqual({ kind: "lock" })
     expect(ctrl("l")).toBeNull()
+    // A German keyboard swaps Y and Z. The letter printed on the key counts.
+    expect(ctrl("y", { code: "KeyZ" })).toEqual({ kind: "redo" })
+    expect(ctrl("z", { code: "KeyY" })).toEqual({ kind: "undo" })
+    // A Russian one has no Latin letters, so there the place of the key counts.
+    expect(ctrl("я", { code: "KeyZ" })).toEqual({ kind: "undo" })
+    expect(ctrl("н", { code: "KeyY" })).toEqual({ kind: "redo" })
     expect(ctrl("]")).toEqual({ kind: "forward" })
     expect(ctrl("[")).toEqual({ kind: "backward" })
+    expect(ctrl("ъ", { code: "BracketRight" })).toEqual({ kind: "forward" })
+    expect(ctrl("ü", { code: "BracketLeft" })).toEqual({ kind: "backward" })
+    // German, Italian and Spanish ones have + there, and Ctrl with + zooms.
+    expect(ctrl("+", { code: "BracketRight" })).toBeNull()
+    expect(ctrl("=", { code: "BracketRight" })).toBeNull()
     expect(canvasCommand({ key: "c", metaKey: true })).toEqual({ kind: "copy" })
   })
 
@@ -125,5 +141,22 @@ describe("colour", () => {
       "#ffffff",
       "#000000",
     ])
+  })
+})
+
+describe("key hints", () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const namesOn = async (userAgent: string) => {
+    vi.stubGlobal("navigator", { userAgent })
+    vi.resetModules()
+    return (await import("./keys")).KEY
+  }
+
+  it("names the keys as this computer labels them", async () => {
+    const pc = await namesOn("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+    expect([pc.copy, pc.forward, pc.ungroup]).toEqual(["Ctrl C", "Ctrl ]", "Ctrl Shift G"])
+    const mac = await namesOn("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)")
+    expect([mac.copy, mac.forward, mac.ungroup]).toEqual(["⌘C", "⌘]", "⌘⇧G"])
   })
 })

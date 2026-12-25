@@ -13,9 +13,11 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }))
 
+import { until } from "@/test/clock"
 import { forcedColorRules } from "@/test/forced-colors"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useMediaStore } from "@/stores/media-store"
+import { useOutputStore } from "@/stores/output-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { MediaItem } from "@/types"
 import { CountdownDialog } from "@/components/controls/countdown-dialog"
@@ -121,7 +123,7 @@ describe("selected segments carry aria-pressed", () => {
       [...document.querySelectorAll("nav[aria-label=Library] button")].find(
         (b) => b.textContent === label,
       )!
-    await vi.waitFor(() => expect(tab("Themes")).toBeDefined())
+    await until(() => expect(tab("Themes")).toBeDefined())
     expect(tab("Themes").matches(pressed)).toBe(true)
     expect(tab("Text").matches(pressed)).toBe(false)
     const open = usePresentationStore.getState().themeEditingId
@@ -137,6 +139,8 @@ describe("live media in forced colours", () => {
   let root: Root
 
   beforeEach(() => {
+    // The room sees it only while a screen is on.
+    useOutputStore.setState({ outputOpen: true })
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     document.body.innerHTML = ""
     useMediaStore.setState({ items: [video, { ...video, id: "v2", name: "Outro" }] })

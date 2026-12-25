@@ -15,13 +15,12 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   }),
 }))
 
-describe("broadcast store preview/program", () => {
-  beforeEach(() => {
-    invokeMock.mockReset()
-    invokeMock.mockResolvedValue(undefined)
-    vi.resetModules()
-  })
+beforeEach(() => {
+  invokeMock.mockReset().mockResolvedValue(undefined)
+  vi.resetModules()
+})
 
+describe("broadcast store preview/program", () => {
   it("take() copies preview → program and pushes it to the output window", async () => {
     const { useBroadcastStore } = await import("./broadcast-store")
     const theme = useBroadcastStore.getState().themes[0]
@@ -143,6 +142,17 @@ describe("broadcast store preview/program", () => {
     expect(isHeld(useBroadcastStore.getState())).toBe(false)
   })
 
+  it("a countdown with no time left takes nothing off the screen", async () => {
+    const { useBroadcastStore } = await import("./broadcast-store")
+    const verse = { reference: "John 3:16", segments: [{ text: "For God so loved" }] }
+    useBroadcastStore.getState().setProgram(verse)
+    useBroadcastStore
+      .getState()
+      .startCountdown({ endsAtEpochMs: Date.now(), message: "", onZero: "black" })
+    expect(useBroadcastStore.getState().program).toEqual(verse)
+    expect(useBroadcastStore.getState().programCountdown).toBeNull()
+  })
+
   it("toggleBlack() does not bring back a go-black countdown that ran out while blank", async () => {
     vi.useFakeTimers()
     try {
@@ -188,9 +198,91 @@ describe("broadcast store preview/program", () => {
   })
 })
 
-describe("loading saved themes", () => {
-  beforeEach(() => vi.resetModules())
+describe("a frame that doesn't reach the room screen", () => {
+  const stores = async () => {
+    const { useBroadcastStore } = await import("./broadcast-store")
+    const { island } = await import("@/engine/island")
+    const said = () => island.get().errors.map((e) => e.title)
+    return { store: useBroadcastStore.getState(), island, said }
+  }
+  const settled = () => new Promise<void>((done) => setTimeout(done))
+  const john = { reference: "John 3:16", segments: [{ text: "For God so loved" }] }
 
+  it("says so once, and sends the same frame again on Try again", async () => {
+    const { store, island, said } = await stores()
+    invokeMock.mockRejectedValue("the output is gone")
+    store.setProgram(john)
+    store.toggleBlack()
+    await settled()
+    expect(said()).toEqual(["The room screen didn't update"])
+
+    invokeMock.mockReset()
+    invokeMock.mockResolvedValue(undefined)
+    island.get().errors[0].action!.run()
+    await settled()
+    expect(invokeMock).toHaveBeenCalledExactlyOnceWith(
+      "set_live_output",
+      expect.objectContaining({ payload: expect.objectContaining({ verse: null }) }),
+    )
+    expect(said()).toEqual([])
+  })
+
+  it("goes by the newest frame, whichever answers last", async () => {
+    const { store, said } = await stores()
+    let failFirst: (why: string) => void = () => {}
+    invokeMock.mockReturnValueOnce(new Promise((_, fail) => (failFirst = fail)))
+    invokeMock.mockResolvedValue(undefined)
+    store.setProgram(john)
+    store.clearProgram()
+    failFirst("the output is gone")
+    await settled()
+    expect(said()).toEqual([])
+  })
+
+  it("never puts an older frame back when Try again is pressed as the next one goes out", async () => {
+    const { store, island } = await stores()
+    invokeMock.mockRejectedValue("the output is gone")
+    store.setProgram(john)
+    await settled()
+    const again = island.get().errors[0].action!.run
+
+    invokeMock.mockReset()
+    invokeMock.mockReturnValue(new Promise(() => {}))
+    store.clearProgram()
+    again()
+    for (const [, sent] of invokeMock.mock.calls)
+      expect(sent).toEqual({ payload: expect.objectContaining({ verse: null }) })
+  })
+
+  it("still sends what is on now on Try again after showing the hidden window failed too", async () => {
+    const { store, island, said } = await stores()
+    invokeMock.mockRejectedValue("the output is gone")
+    store.setProgram(john)
+    await settled()
+    expect(await store.syncProgramToOutput(7)).toBe(false)
+
+    invokeMock.mockReset()
+    invokeMock.mockResolvedValue(undefined)
+    island.get().errors[0].action!.run()
+    await settled()
+    expect(invokeMock).toHaveBeenCalledExactlyOnceWith(
+      "set_live_output",
+      expect.objectContaining({
+        payload: expect.objectContaining({ verse: john, cut: undefined }),
+      }),
+    )
+    expect(said()).toEqual([])
+  })
+
+  it("leaves a push made to show a hidden window to the message that has for it", async () => {
+    const { store, said } = await stores()
+    invokeMock.mockRejectedValue("the output is gone")
+    expect(await store.syncProgramToOutput(7)).toBe(false)
+    expect(said()).toEqual([])
+  })
+})
+
+describe("loading saved themes", () => {
   /** Load the store over a disk holding `theme` saved in `format`. */
   async function loadSaved(theme: BroadcastTheme, format: number | undefined) {
     const { load } = await import("@tauri-apps/plugin-store")
@@ -216,14 +308,12 @@ describe("loading saved themes", () => {
 })
 
 describe("saving themes in the background", () => {
-  beforeEach(() => vi.resetModules())
-
   it("raises the save-failed notice when the debounced write fails", async () => {
     vi.useFakeTimers()
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+    const { load } = await import("@tauri-apps/plugin-store")
+    const disk = await load("broadcast-themes.json")
     try {
-      const { load } = await import("@tauri-apps/plugin-store")
-      const disk = await load("broadcast-themes.json")
       vi.mocked(disk.save).mockRejectedValue(new Error("disk full"))
       const { island } = await import("@/engine/island")
       island.reset()
@@ -240,10 +330,11 @@ describe("saving themes in the background", () => {
       expect(errors).toHaveLength(1)
       expect(errors[0]).toMatchObject({
         id: "save-failed:broadcast-themes.json",
-        title: "Could not save the scripture and song themes",
+        title: "Couldn't save the scripture and song themes",
       })
       expect(errors[0].detail).toContain("disk full")
     } finally {
+      vi.mocked(disk.save).mockReset()
       errorSpy.mockRestore()
       vi.useRealTimers()
     }
@@ -251,12 +342,6 @@ describe("saving themes in the background", () => {
 })
 
 describe("saving a copy of a built-in theme", () => {
-  beforeEach(() => {
-    invokeMock.mockReset()
-    invokeMock.mockResolvedValue(undefined)
-    vi.resetModules()
-  })
-
   it("keeps the default and stays off the room when the built-in was not the default", async () => {
     const { useBroadcastStore: store } = await import("./broadcast-store")
     const { BUILTIN_THEMES } = await import("@/lib/builtin-themes")

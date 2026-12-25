@@ -6,16 +6,27 @@ use serde_json::{Map, Number, Value};
 
 use crate::color::ColorCx;
 use crate::media::MediaTable;
-use crate::pkg::{Package, Rels};
+use crate::pkg::{Package, Picture, Rels};
+use crate::slide::Part;
 use crate::table::TableStyles;
 use crate::xml::XmlNode;
 
 pub(crate) type Obj = Map<String, Value>;
 
+/// A font face some words on a slide are set in.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct UsedFont {
+    pub family: String,
+    pub bold: bool,
+    pub italic: bool,
+}
+
 pub(crate) struct Issue {
     pub code: String,
     pub element: Option<String>,
     pub detail: String,
+    /// Where it comes from, when that is a layout or master other slides show too.
+    pub shared: Option<String>,
 }
 
 /// Ids made of the deck's own prefix and eight base36 characters. Each unit (a
@@ -66,19 +77,21 @@ pub(crate) struct DeckCx<'a> {
     /// The slide's size in design px. 1920 by 1080 for 16:9, 1440 by 1080 for 4:3.
     pub w: f64,
     pub h: f64,
-    pub default_text: Option<XmlNode>,
+    /// The presentation's own text style, and what the presentation links to.
+    pub default_text: Option<(&'a XmlNode, &'a Rels)>,
     pub tables: TableStyles,
     pub slide_paths: Vec<String>,
     /// Put in front of every id this conversion makes.
     pub id_prefix: String,
 }
 
-/// Where placeholders look for what they leave out.
+/// Where placeholders look for what they leave out. Each part comes with its own
+/// relationships, for the pictures it names.
 #[derive(Default)]
 pub(crate) struct Inherit<'a> {
-    pub layout: Option<&'a XmlNode>,
-    pub master: Option<&'a XmlNode>,
-    pub tx_styles: Option<&'a XmlNode>,
+    pub layout: Option<&'a Part>,
+    pub master: Option<&'a Part>,
+    pub theme: Option<&'a Part>,
 }
 
 pub(crate) struct Walker<'a> {
@@ -88,13 +101,15 @@ pub(crate) struct Walker<'a> {
     pub inherit: Inherit<'a>,
     pub ids: IdGen,
     pub issues: Vec<Issue>,
-    pub fonts: HashMap<String, BTreeSet<char>>,
+    pub fonts: BTreeSet<UsedFont>,
     pub slide_no: usize,
     /// Shape id in the file to the element ids it became, for animations.
     pub spids: HashMap<String, Vec<String>>,
     pub elements: usize,
-    /// Set while walking a SmartArt drawing, so a diagram inside one is refused.
-    pub in_diagram: bool,
+    /// The ids of the layout's and master's objects, and which one each is.
+    pub shared: HashMap<String, String>,
+    /// What the `SmartArt` drawing being walked links to. A diagram inside one is refused.
+    pub diagram: Option<Rels>,
 }
 
 impl<'a> Walker<'a> {
@@ -112,11 +127,33 @@ impl<'a> Walker<'a> {
             inherit: Inherit::default(),
             ids: IdGen::new(&deck.id_prefix, unit),
             issues: Vec::new(),
-            fonts: HashMap::new(),
+            fonts: BTreeSet::new(),
             slide_no,
             spids: HashMap::new(),
             elements: 0,
-            in_diagram: false,
+            shared: HashMap::new(),
+            diagram: None,
+        }
+    }
+
+    /// The relationships of the part being walked: a diagram's drawing has its own.
+    pub(crate) fn rels(&self) -> &Rels {
+        self.diagram.as_ref().unwrap_or(self.rels)
+    }
+
+    /// Where `picture` is in the package. `None` when it isn't there.
+    pub(crate) fn held<'p>(&self, picture: &'p Picture) -> Option<&'p str> {
+        let path = picture.path.as_deref()?;
+        self.deck.pkg.stamp(path).is_some().then_some(path)
+    }
+
+    /// Says that `picture` isn't in the deck. One named by the layout, the master or the
+    /// theme is the same loss on every slide, so the report keeps it once.
+    pub(crate) fn lost_picture(&mut self, picture: &Picture, why: &str) {
+        let own = self.rels().part() == picture.part;
+        self.issue("image-missing", None, why);
+        if let (false, Some(i)) = (own, self.issues.last_mut()) {
+            i.shared = Some(format!("{} picture {}", picture.part, picture.id));
         }
     }
 
@@ -125,7 +162,14 @@ impl<'a> Walker<'a> {
             code: code.to_string(),
             element: element.map(str::to_string),
             detail: detail.to_string(),
+            shared: None,
         });
+    }
+
+    /// Nothing for this object, and a line in the report so the operator hears of it.
+    pub(crate) fn leave_out(&mut self, why: &str) -> Option<Obj> {
+        self.issue("object-dropped", None, why);
+        None
     }
 
     pub(crate) fn px(&self, emu: f64) -> f64 {

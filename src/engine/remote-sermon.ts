@@ -37,6 +37,8 @@ export interface SermonFacts {
   didntStart: boolean
   summariesOn: boolean
   autoSave: boolean
+  /** Some of this sermon's summary is written, or being written. */
+  begun: boolean
   signedOut: boolean
   accountOffline: boolean
   cloudProblem: "free_hour_used" | "allowance_used" | "offline" | null
@@ -78,6 +80,10 @@ const CHIP_BANNERS: Record<ChipKind, Banner> = {
   },
 }
 
+/** Hark Cloud won't write any more of this summary as things stand. A busy one still gets there. */
+const cantWrite = (f: SermonFacts) =>
+  summaryChip({ ...f, sermonOn: true, busySince: null, micProblem: false }) !== null
+
 const minutesText = (m: number) => `${m} ${m === 1 ? "minute" : "minutes"}`
 
 function bannerOf(f: SermonFacts): Banner | undefined {
@@ -94,18 +100,20 @@ function bannerOf(f: SermonFacts): Banner | undefined {
   if (f.on && f.micProblem) {
     return {
       title: "Hark can't hear the sermon",
-      detail: f.summariesOn
-        ? "Mic disconnected on the computer. The timer keeps running and the summary waits for the mic. Fix the mic on the computer."
-        : "Mic disconnected on the computer. The timer keeps running. Fix the mic on the computer.",
+      detail:
+        f.summariesOn && !cantWrite(f)
+          ? "Mic disconnected on the computer. The timer keeps running and the summary waits for the mic. Fix the mic on the computer."
+          : "Mic disconnected on the computer. The timer keeps running. Fix the mic on the computer.",
       tone: "problem",
     }
   }
   if (!f.on && f.resume && f.now - f.resume.stoppedAt < ENDED_BANNER_MS) {
     return {
       title: `Sermon ended at ${minutesText(f.resume.minutes)}`,
-      detail: f.summariesOn
-        ? "The computer is writing the summary. Resume sermon works for 10 minutes."
-        : "Resume sermon works for 10 minutes.",
+      detail:
+        f.summariesOn && f.begun && !cantWrite(f)
+          ? "The computer is writing the summary. Resume sermon works for 10 minutes."
+          : "Resume sermon works for 10 minutes.",
       tone: "info",
     }
   }
@@ -136,7 +144,7 @@ export function sermonBlock(f: SermonFacts): RemoteSermon {
     ...(f.on && { timer: { elapsed: Math.floor(f.elapsedMs / 1000), running: f.running } }),
     ...(!f.on && f.resume && { resume: { minutes: f.resume.minutes } }),
     ...(banner && { banner }),
-    after_end: !f.summariesOn ? "timer" : f.autoSave ? "save" : "ask",
+    after_end: !f.summariesOn || (!f.begun && cantWrite(f)) ? "timer" : f.autoSave ? "save" : "ask",
   }
 }
 
@@ -155,7 +163,9 @@ export function currentSermon(): RemoteSermon {
     didntStart: sermonDidntStart(),
     summariesOn: settings.summariesEnabled,
     autoSave: settings.autoSaveSummaries && settings.summaryFolder !== "",
-    signedOut: cloud.phase === "signedOut",
+    begun: summary.paragraphs.length > 0 || summary.status === "updating",
+    // Until a sign-in comes back from the browser there is still no account.
+    signedOut: cloud.phase === "signedOut" || cloud.phase === "signingIn",
     accountOffline: cloud.offline,
     cloudProblem: summary.cloudProblem?.kind ?? null,
     busySince: summary.busySince,

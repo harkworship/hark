@@ -402,6 +402,23 @@ describe("mic watch", () => {
     expect(useTranscriptStore.getState().isTranscribing).toBe(false)
   })
 
+  it("ends the test when the mic changes and Hark can't stop the old one", async () => {
+    cleanups.push(startMicWatch())
+    await micTest.start()
+    expect(useMicTest.getState().open).toBe(true)
+
+    failing.set("stop_transcription", "IPC bridge closed")
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    await tick()
+    expect(transcription.unconfirmed()).toBe(true)
+    failing.clear()
+    await transcription.stop()
+
+    // Settings offers Test mic again, not Stop test over nothing.
+    expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+    expect(useMicTest.getState().open).toBe(false)
+  })
+
   it("restarts a test once, still as a test, when the mic changes twice while it stops", async () => {
     cleanups.push(startMicWatch())
     await micTest.start()
@@ -701,6 +718,42 @@ describe("mic watch", () => {
       expect(useAudioStore.getState().sourceLost).toBe(false)
       expect(island.get().problemSaid).toBe("Mic is back")
     })
+  })
+
+  it("says once when Mic boost didn't reach the mic, and takes it back when it does", async () => {
+    vi.mocked(notify.error).mockClear()
+    vi.mocked(notify.clear).mockClear()
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    cleanups.push(startMicWatch())
+    await tick()
+    failing.set("set_mic_gain", "no answer")
+    useSettingsStore.setState({ gain: 1.4 })
+    useSettingsStore.setState({ gain: 1.7 })
+    await tick()
+    // Only for the boost the slider shows now.
+    expect(vi.mocked(notify.error).mock.calls).toEqual([
+      ["Mic boost didn't take effect", expect.objectContaining({ id: "mic-boost" })],
+    ])
+
+    failing.clear()
+    useSettingsStore.setState({ gain: 1.8 })
+    await tick()
+    expect(notify.clear).toHaveBeenLastCalledWith("mic-boost")
+    vi.mocked(console.error).mockRestore()
+  })
+
+  it("says nothing about a boost that failed once a newer one is on its way", async () => {
+    vi.mocked(notify.error).mockClear()
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    cleanups.push(startMicWatch())
+    await tick()
+    failing.set("set_mic_gain", "no answer")
+    useSettingsStore.setState({ gain: 1.4 })
+    failing.clear()
+    useSettingsStore.setState({ gain: 1.7 })
+    await tick()
+    expect(notify.error).not.toHaveBeenCalled()
+    vi.mocked(console.error).mockRestore()
   })
 
   it("says when the mic check can't open the mic, and tries again", () => {

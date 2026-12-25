@@ -4,15 +4,20 @@ import { createRoot } from "react-dom/client"
 import { beforeAll, expect, it, vi } from "vitest"
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
-vi.mock("@tauri-apps/api/core", () => ({ invoke }))
+vi.mock("@tauri-apps/api/core", () => ({ invoke, convertFileSrc: (p: string) => p }))
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
 }))
+vi.mock("@tauri-apps/api/window", () => ({
+  availableMonitors: vi.fn(() => Promise.resolve([])),
+  primaryMonitor: vi.fn(() => Promise.resolve(null)),
+  currentMonitor: vi.fn(() => Promise.resolve(null)),
+}))
 
 import { readNdiFeeds } from "@/lib/ndi-lifecycle"
 import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
-import { NdiSection } from "./ndi-section"
+import { BroadcastSettings } from "@/components/broadcast/broadcast-settings"
 import { VideoSection } from "./video-section"
 
 declare global {
@@ -21,6 +26,11 @@ declare global {
 
 beforeAll(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
 })
 
 // Module state in the NDI lifecycle starts fresh in this file, as it does
@@ -43,7 +53,7 @@ it("shows a feed the backend kept through a reload as on, locked until read, and
   act(() =>
     root.render(
       <>
-        <NdiSection />
+        <BroadcastSettings open onOpenChange={() => {}} tab="ndi" />
         <VideoSection />
       </>,
     ),

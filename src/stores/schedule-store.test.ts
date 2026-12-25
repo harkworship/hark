@@ -69,7 +69,7 @@ import { useBroadcastStore } from "./broadcast-store"
 import { useBibleStore } from "./bible-store"
 import { usePresentationStore } from "./presentation-store"
 import { island, SETTLE_MS } from "@/engine/island"
-import { computeNext, computeNextTarget } from "@/lib/stage-sync"
+import { comingUp, computeNextTarget } from "@/lib/stage-sync"
 import { snapshot } from "@/engine/remote-snapshot"
 import { useSettingsStore } from "./settings-store"
 import { slidesForItem } from "@/lib/schedule-slides"
@@ -127,6 +127,8 @@ beforeEach(() => {
     liveSlideIndex: 0,
   })
   useBroadcastStore.setState({ preview: null, program: null })
+  // A cued deck reads its slides from the library when it is there.
+  usePresentationStore.setState(usePresentationStore.getInitialState(), true)
 })
 
 describe("schedule live flow", () => {
@@ -528,7 +530,7 @@ describe("schedule live flow", () => {
       scheduleActions.commitLive()
       scheduleActions.liveAdvance(1)
       expect(words()).toEqual(["two"])
-      expect(computeNext()?.text).toBe("twi c")
+      expect(comingUp().next?.text).toBe("twi c")
       expect(snapshot().next?.text).toBe("twi c")
       scheduleActions.liveAdvance(1)
       expect(snapshot().live?.text).toBe("twi c")
@@ -627,6 +629,29 @@ describe("schedule live flow", () => {
       expect(next?.slide.render.segments.map((x) => x.text)).toEqual(["line c"])
       scheduleActions.liveAdvance(1)
       expect(bs().program).toEqual(next?.slide.render)
+    })
+
+    it("holds back a second Show pressed before Preview moved on, however late it is handled", () => {
+      vi.useFakeTimers({ toFake: ["Date"] })
+      try {
+        useScheduleStore.getState().addSong(SONG)
+        useScheduleStore.getState().addSong(OTHER)
+        const [first, second] = useScheduleStore.getState().items
+        scheduleActions.takeItem(first.id)
+
+        // The first Show kept the computer busy, and the second waited its turn.
+        vi.setSystemTime(Date.now() + SETTLE_MS + 100)
+        vi.stubGlobal("event", { timeStamp: performance.now() - 300 })
+        expect(scheduleActions.commitLive()).toBe(false)
+        expect(useScheduleStore.getState().liveItem?.id).toBe(first.id)
+
+        vi.unstubAllGlobals()
+        expect(scheduleActions.commitLive()).toBe(true)
+        expect(useScheduleStore.getState().liveItem?.id).toBe(second.id)
+      } finally {
+        vi.unstubAllGlobals()
+        vi.useRealTimers()
+      }
     })
 
     it("still holds back a quick second Show when the next hymn splits", () => {
@@ -921,6 +946,18 @@ describe("bilingual display snapshot", () => {
     expect(item.pairedLabel).toBe("Twi Hymnal")
   })
 
+  it("keeps each chosen stanza beside its own translation when only some are used", () => {
+    const [verse2, refrain] = [2, 1]
+    scheduleActions.cueSong(SONG, 0, {
+      displayMode: "both",
+      sibling: SIBLING,
+      only: [refrain, verse2],
+    })
+    const cued = useScheduleStore.getState().cuedItem as SongScheduleItem
+    expect(cued.sections).toEqual([SONG.sections[refrain], SONG.sections[verse2]])
+    expect(cued.pairedSections?.map((s) => s?.text ?? null)).toEqual(["twi ref", null])
+  })
+
   it("mode 'primary' leaves the bilingual fields absent (undefined, not null)", () => {
     scheduleActions.cueSong(SONG, 0, { displayMode: "primary", sibling: SIBLING })
     const cued = useScheduleStore.getState().cuedItem as SongScheduleItem
@@ -1130,6 +1167,22 @@ describe("updatePresentationItem", () => {
       expect(aired().some((x) => x?.elements.some((e) => e.id === "s1-t"))).toBe(false)
     })
 
+    it("brings a slide back from Blank with the builds the room had already seen", () => {
+      const click = { type: "fade", durationMs: 300, delayMs: 0, trigger: "click" } as const
+      const base = slide("s1", "one")
+      const built: Slide = { ...base, elements: [{ ...base.elements[0], animation: click }] }
+      scheduleActions.cuePresentation(deck("d1", "Deck", [built, slide("s2", "two")]), 0)
+      scheduleActions.commitLive()
+      scheduleActions.nextSlide()
+      const live = () => useBroadcastStore.getState()
+      expect(live().programBuildStep).toBe(1)
+      live().toggleBlack()
+      expect(live().programSlide).toBeNull()
+      live().toggleBlack()
+      expect(live().programSlide?.elements[0].id).toBe("s1-t")
+      expect(live().programBuildStep).toBe(1)
+    })
+
     it("spends Next only on builds that show", () => {
       const click = { type: "fade", durationMs: 300, delayMs: 0, trigger: "click" } as const
       const base = slide("s1", "one")
@@ -1183,6 +1236,44 @@ describe("updatePresentationItem", () => {
       scheduleActions.takeItem(itemFor("d1"))
       expect(shown()).toEqual(["s2-t"])
       expect(useScheduleStore.getState().liveItem).toMatchObject({ slides: [{ id: "s2" }] })
+    })
+
+    describe("with every slide hidden since", () => {
+      const NOTHING = { tone: "warn", title: "Nothing to show from Notices" }
+      const d = deck("d1", "Notices", [slide("s1", "one"), slide("s2", "two")])
+      const hideAll = () =>
+        usePresentationStore
+          .getState()
+          .upsert({ ...d, slides: d.slides.map((s) => ({ ...s, hidden: true })) })
+
+      beforeEach(() => {
+        island.reset()
+        usePresentationStore.getState().upsert(d)
+      })
+      afterEach(() => island.reset())
+
+      it.each([
+        ["Home", scheduleActions.firstSlide],
+        ["End", scheduleActions.lastSlide],
+        ["a click on a slide", () => scheduleActions.selectSlide(1)],
+      ])("%s keeps the room's slide up and says why nothing else shows", (_, press) => {
+        scheduleActions.cuePresentation(d, 0)
+        scheduleActions.commitLive()
+        hideAll()
+        press()
+        expect(shown()).toEqual(["s1-t"])
+        expect(island.get().notice).toMatchObject(NOTHING)
+      })
+
+      it("Show leaves the room as it was and says why", () => {
+        scheduleActions.showVerse(VERSE, "John 3:16")
+        scheduleActions.cuePresentation(d, 0)
+        hideAll()
+        expect(scheduleActions.commitLive()).toBe(false)
+        expect(useBroadcastStore.getState().program?.reference).toContain("John 3:16")
+        expect(shown()).toBeNull()
+        expect(island.get().notice).toMatchObject(NOTHING)
+      })
     })
 
     it("falls back to the scheduled copy when the deck is gone", () => {

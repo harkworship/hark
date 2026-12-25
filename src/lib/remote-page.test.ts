@@ -473,6 +473,37 @@ describe("phone page: commands", () => {
     expect(text()).toContain("Blanked by booth")
   })
 
+  it("says nothing of what comes next while nothing is on screen", async () => {
+    await ready({ ...SNAP, on_air: false, live: null, next: null })
+    expect(text()).toContain("Nothing on screen.")
+    expect(text()).not.toMatch(/up next|nothing after/i)
+  })
+
+  it("counts slides in a presentation, and parts in a hymn or a passage", async () => {
+    const at = { slide_index: 2, slide_count: 4 }
+    await ready({ ...SNAP, live: { ...SNAP.live, kind: "slide", ...at } })
+    expect(text()).toContain("Slide 3 of 4")
+    for (const kind of ["hymn", "song", "verse"]) {
+      streams[0].write(status({ ...SNAP, live: { ...SNAP.live, kind, ...at } }))
+      await flush()
+      expect(text()).toContain("Part 3 of 4")
+      expect(text()).not.toContain("Slide")
+    }
+  })
+
+  it("speaks of a last slide only when the item on screen has slides", async () => {
+    const last = { slide_index: 7, slide_count: 8 }
+    await ready({ ...SNAP, next: null, live: { ...SNAP.live, kind: "slide", ...last } })
+    expect(text()).toContain("This is the last slide of this item.")
+    streams[0].write(status({ ...SNAP, next: null, live: { ...SNAP.live, kind: "hymn", ...last } }))
+    await flush()
+    expect(text()).toContain("This is the last part of this item.")
+    streams[0].write(status({ ...SNAP, next: null, live: { ...SNAP.live, kind: "countdown" } }))
+    await flush()
+    expect(text()).toContain("Nothing more in this item.")
+    expect(text()).not.toContain("last slide")
+  })
+
   it("gives the preacher no Blank button unless the booth allows it", async () => {
     await ready()
     expect(root().querySelector('[data-a="blank"]')).toBeNull()
@@ -519,6 +550,31 @@ describe("phone page: commands", () => {
     await flush()
     expect(root().querySelector(".tag.air")).toBeNull()
     expect(text()).toContain("Behind Blank")
+  })
+
+  it("tells two hymns of one name apart by their numbers", async () => {
+    localStorage.setItem(
+      "hark-remote",
+      JSON.stringify({ key: "k3y", host: null, role: "operator" }),
+    )
+    const schedule = {
+      items: [
+        { id: "a", kind: "hymn", title: "Amazing Grace", state: null, number: 108 },
+        { id: "b", kind: "hymn", title: "Amazing Grace", state: null, number: 295 },
+        { id: "c", kind: "verse", title: "John 3:16", state: null },
+      ],
+      index: null,
+    }
+    await ready({ ...SNAP, role: "operator", schedule })
+    click('[data-a="sheet"]')
+    await flush()
+    const facts = () => [...document.querySelectorAll(".item small")].map((e) => e.textContent)
+    expect(facts()).toEqual(["Hymn 108", "Hymn 295", "Verse"])
+
+    click('[data-a="sheetx"]')
+    click('[data-a="find"]')
+    await flush()
+    expect(facts()).toEqual(["Hymn 108 · In today's schedule", "Hymn 295 · In today's schedule"])
   })
 
   it("keeps the schedule's On screen tag off red once it loses touch with Hark", async () => {
@@ -883,6 +939,35 @@ describe("phone page: search", () => {
     expect(command(controls()[0])).toEqual({ command: "cue_item", value: "s1" })
   })
 
+  it("keeps two hymns of one name in Recent, picked here or in the schedule", async () => {
+    const other = { ...HYMN, id: "sda:109", detail: "SDA Hymnal 109 · Amazing grace, how" }
+    answers["/api/v1/search?kind=songs&q=amazing"] = () => asSearch([HYMN, other])
+    const row = (id: string, number: number) => ({
+      id,
+      kind: "hymn",
+      title: HYMN.title,
+      number,
+      state: "none",
+    })
+    const items = [row("a", 108), row("b", 109), row("c", 110)]
+    await opened({ ...OP, schedule: { items, index: 0 } })
+    await type("amazing")
+    await settle()
+    const rows = () => [...sheet()!.querySelectorAll<HTMLElement>('[data-a="hit"]')]
+    const facts = () => rows().map((r) => r.querySelector("small")!.textContent)
+    for (const pick of [0, 1]) {
+      rows()[pick].click()
+      await flush()
+      const outcomes = [{ req: reqOf(controls().at(-1)!), why: null }]
+      streams[0].write(status({ ...OP, schedule: { items, index: 0 }, outcomes }))
+      await vi.advanceTimersByTimeAsync(100)
+    }
+    sheet()!.querySelector<HTMLElement>('[data-a="fclr"]')!.click()
+
+    // Both picked, newest first, then the one of the schedule not picked yet.
+    expect(facts()).toEqual([other.detail, HYMN.detail, "Hymn 110 · In today's schedule"])
+  })
+
   it("says what to type when there is nothing recent, and closes on Escape", async () => {
     await opened({ ...OP, schedule: null })
     expect(sheet()!.textContent).toContain("Type a song title")
@@ -966,7 +1051,7 @@ describe("phone page: the live picture", () => {
     `event: picture\ndata: ${JSON.stringify(state === "ok" ? { seq, state, rev } : { seq, state })}\n\n`
   /** The JPEG Hark answers with, and the screen it shows. */
   const jpeg = (seq: number, rev = 0, body = "jpeg") =>
-    new Response(new Blob([body]), {
+    new Response(body, {
       headers: { "X-Hark-Picture": String(seq), "X-Hark-Picture-Rev": String(rev) },
     })
   const fetched = () => requests.filter((r) => r.url === "/api/v1/picture")

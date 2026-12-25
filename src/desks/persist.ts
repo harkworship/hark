@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core"
-import { getCurrentWindow } from "@tauri-apps/api/window"
 import { load, type Store } from "@tauri-apps/plugin-store"
 import { island } from "@/engine/island"
 import { cleanLayout, cleanName, type Desk, upgradeLayout } from "./model"
@@ -21,15 +20,13 @@ export function bindDesks(h: Host) {
 // is up are saved, together under one key, so a save is one snapshot. An open
 // edit is not saved.
 //
-// Each change goes to the store at once, through set_saved_value. The store
-// writes itself to disk a moment later, and the store plugin saves every open
-// store when Hark exits, so a quit the page never hears of (the Dock, a
+// Each change goes to the store at once, through set_saved_value. Hark writes
+// the store to disk a moment later, and every open store when it exits
+// (src-tauri/src/saved_files.rs), so a quit the page never hears of (the Dock, a
 // logout) still keeps the last change. The page's own save, after a pause or
 // on close, confirms the write and warns when it fails.
 
 const SAVE_DEBOUNCE_MS = 500
-/** The store writes itself to disk this long after a set, without the page. */
-const STORE_AUTOSAVE_MS = 100
 export const FILE = "desks.json"
 const KEY = "saved"
 /** One id for every notice about the file, so a newer one replaces the last. */
@@ -54,7 +51,7 @@ let sent: Saved | null = null
 let order = 0
 /**
  * The last snapshot a save confirmed on disk. Cleared when a set goes out,
- * since the store writes that set to disk itself once it lands.
+ * since Hark writes that set to disk itself once it lands.
  */
 let written: Saved | null = null
 /** Counts loads of desks restored while Hark was open, which drop what was on screen. */
@@ -89,7 +86,7 @@ async function getStore(): Promise<Store> {
       throw e
     }
     await closing
-    tauriStore = await load(FILE, { autoSave: STORE_AUTOSAVE_MS, defaults: {} })
+    tauriStore = await load(FILE, { autoSave: false, defaults: {} })
     // Hark keeps the last save number across reloads. Number past it, so a
     // set sent before any answer comes back, as one sent while this page
     // reloads, is not dropped when the clock was set back since that save.
@@ -230,7 +227,7 @@ export async function flushDesks(): Promise<FlushResult> {
 
 /**
  * On a reload, make sure the store has the latest desks, with no await, so
- * the calls leave before the page goes. The store saves itself to disk after
+ * the calls leave before the page goes. Hark writes the store to disk after
  * a set, so the write does not need the page to stay. What counts is what
  * was sent, not what a save wrote, so going back to the desks that a save in
  * flight is replacing still reaches the store.
@@ -249,26 +246,13 @@ function sendNow() {
   }
 }
 
-/** The longest a close waits on the save, so a stuck disk never holds the window open. */
-const CLOSE_WAIT_MS = 2000
-
 /**
- * Save the last change before the window goes. Closing the main window waits
- * for the save. A reload can not wait, so it hands the store the desks at once.
+ * Save the last change before a reload. A reload can not wait, so it hands the
+ * store the desks at once. A close waits for `flushDesks` (save-on-close.ts).
  */
 export function startDeskSaving(): () => void {
-  let live = true
   window.addEventListener("beforeunload", sendNow)
-  const off = getCurrentWindow().onCloseRequested(async () => {
-    if (!live) return
-    await Promise.race([flushDesks(), new Promise((r) => setTimeout(r, CLOSE_WAIT_MS))])
-  })
-  off.catch((e: unknown) => console.warn("[desks] could not watch the window close", e))
-  return () => {
-    live = false
-    window.removeEventListener("beforeunload", sendNow)
-    void off.then((unlisten) => unlisten()).catch(() => {})
-  }
+  return () => window.removeEventListener("beforeunload", sendNow)
 }
 
 /**

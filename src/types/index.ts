@@ -1,6 +1,6 @@
 export type { DeviceInfo, AudioLevel, AudioConfig } from "./audio"
 export type { Word, TranscriptSegment, TranscriptEventPayload } from "./transcript"
-export type { Translation, Book, Verse, CrossReference } from "./bible"
+export type { Translation, Book, Verse } from "./bible"
 export type {
   Song,
   SongSection,
@@ -13,6 +13,7 @@ export type {
 } from "./song"
 export type { MediaItem, MediaFrame, ImportedMediaFile } from "./media"
 export type {
+  PptxSource,
   Presentation,
   Slide,
   SlideMaster,
@@ -38,7 +39,6 @@ export type {
 } from "./schedule"
 export type {
   DetectionResult,
-  DetectionStatus,
   MeaningReply,
   ReadingAdvance,
   SemanticSearchResult,

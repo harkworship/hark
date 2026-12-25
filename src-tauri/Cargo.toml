@@ -20,7 +20,6 @@ serde_json = "1.0"
 log = "0.4"
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
-anyhow = "1"
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
@@ -29,6 +28,9 @@ module_name_repetitions = "allow"
 must_use_candidate = "allow"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
+# It wants `assert_eq!(found, [] as [String; 0])` in place of
+# `assert!(found.is_empty())`, which is harder to read.
+assert_is_empty = "allow"
 
 [profile.release]
 # Strip local symbol/string tables (~17 MB on Linux/macOS) and enable thin LTO
@@ -44,7 +46,8 @@ authors = ["hijackermills"]
 license = "MIT"
 repository = "https://github.com/harkworship/hark"
 edition = "2021"
-rust-version = "1.77.2"
+publish = false
+rust-version = "1.89"
 
 [lib]
 name = "hark_lib"
@@ -78,23 +81,31 @@ hark-pptx = { path = "crates/pptx" }
 crossbeam-channel = "0.5"
 dotenvy = "0.15"
 base64 = "0.22"
+percent-encoding = "2"
 sysinfo = { version = "0.33", default-features = false, features = ["system", "disk"] }
 tauri-plugin-dialog = "2"
+# The message that Hark is already open, shown before there is an app to ask. Both are
+# already in the tree: the dialog plugin turns on what rfd needs, and Tauri asks dirs for
+# the data folder.
+rfd = { version = "0.16", default-features = false }
+dirs = "6"
 tauri-plugin-fs = "2"
 open = "5"
 reqwest = { version = "0.12", features = ["json"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 fontdb = "0.16"
-zip = { version = "2", default-features = false, features = ["deflate"] }
-quick-xml = "0.36"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+quick-xml = { version = "0.43", features = ["encoding"] }
 uuid = { version = "1", features = ["v4"] }
 sha2 = "0.10"
 thiserror.workspace = true
 
 [dev-dependencies]
 hark-bible = { path = "crates/bible", features = ["testing"] }
-# A paused clock for the picture loop's tests.
+# A paused clock, for the picture loop's tests and the saved files'.
 tokio = { version = "1", features = ["test-util"] }
+# A window to ask from, with no screen, for the saved files' tests.
+tauri = { version = "2.10.3", features = ["test"] }
 
 [features]
 default = ["whisper"]
@@ -124,14 +135,13 @@ windows = { version = "0.61", features = [
 ] }
 
 [target.'cfg(unix)'.dependencies]
-# getifaddrs, for the remote address when there is no default route.
+# getifaddrs, for the remote address when there is no default route, and _exit.
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The loopback media server WebKitGTK plays video from (see media_http.rs).
-# All three are already in the tree through hark-api and reqwest.
+# Both are already in the tree through hark-api and reqwest.
 axum = "0.8"
-percent-encoding = "2"
 tokio-util = { version = "0.7", features = ["io"] }
 # The live picture for operator phones is a snapshot of the screen window's
 # webview. These are the crates Tauri's own webview already uses, at the
@@ -140,3 +150,5 @@ tokio-util = { version = "0.7", features = ["io"] }
 webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
 cairo-rs = "0.18.5"
 gdk-pixbuf = "0.18.5"
+# Puts a screen on its display on Wayland. Tauri's windows are made with it too.
+gtk = "0.18.2"

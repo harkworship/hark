@@ -10,6 +10,18 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
 }))
+// Each picture's row draws one of these, so it counts the rows drawn.
+const { pictureDrawn } = vi.hoisted(() => ({ pictureDrawn: vi.fn() }))
+vi.mock("lucide-react", async () => {
+  const actual = await vi.importActual<typeof import("lucide-react")>("lucide-react")
+  return {
+    ...actual,
+    ImageIcon: (props: React.ComponentProps<typeof actual.ImageIcon>) => {
+      pictureDrawn()
+      return <actual.ImageIcon {...props} />
+    },
+  }
+})
 
 import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
@@ -24,6 +36,8 @@ import { useMediaStore } from "@/stores/media-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSongStore } from "@/stores/song-store"
+import { pass } from "@/test/clock"
+import { doubleClick } from "@/test/keys"
 import type { MediaItem, Presentation, Song, Verse } from "@/types"
 import { BiblePicker } from "./bible-picker"
 import { Finder } from "./finder"
@@ -41,6 +55,7 @@ beforeAll(() => {
 })
 
 beforeEach(() => {
+  vi.useFakeTimers()
   search.reset()
   island.reset()
   invoke.mockReset()
@@ -60,16 +75,15 @@ afterEach(() => {
   act(() => root.unmount())
   host.remove()
   vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
 async function settle() {
   for (let i = 0; i < 3; i++) await act(async () => {})
 }
 
-/** Radix moves focus on close from a timer, so wait one task for it. */
-async function afterClose() {
-  await act(() => new Promise((done) => setTimeout(done, 0)))
-}
+/** Radix moves focus on close from a timer. */
+const afterClose = () => pass(0)
 
 async function open(query = "") {
   await act(async () => search.openFinder({ query }))
@@ -87,7 +101,7 @@ async function type(text: string) {
     set.call(input, text)
     input.dispatchEvent(new Event("input", { bubbles: true }))
   })
-  await act(() => new Promise((r) => setTimeout(r, TYPE_MS + 10)))
+  await pass(TYPE_MS)
   await settle()
 }
 
@@ -100,6 +114,43 @@ async function press(key: string, init: KeyboardEventInit = {}) {
   })
   await settle()
 }
+
+/** Type and press Enter before the pause that starts the lookup. */
+async function typeAndEnter(text: string) {
+  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+  await act(async () => {
+    set.call(field(), text)
+    field().dispatchEvent(new Event("input", { bubbles: true }))
+    field().dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    )
+  })
+}
+
+/** Holds each call `late` picks until the function this returns is called. */
+function hold(late: (cmd: string, args: Record<string, unknown>) => boolean, reply = answer) {
+  let release = () => {}
+  const gate = new Promise<void>((r) => (release = r))
+  invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+    if (late(cmd, args)) await gate
+    return reply(cmd, args)
+  })
+  return async () => {
+    await act(async () => release())
+    await settle()
+  }
+}
+
+/** The library's answers, with one more hymn in it that no other test has read. */
+const withHymn =
+  (id: number): typeof answer =>
+  async (cmd, args) => {
+    if (cmd === "find_songs" && args?.query === String(id))
+      return [{ ...GRACE_HIT, id, number: id, title: `Hymn ${id}` }]
+    if (cmd === "get_song" && args?.id === id)
+      return { ...GRACE, id, number: id, title: `Hymn ${id}` }
+    return answer(cmd, args)
+  }
 
 describe("Finder", () => {
   it("swaps between Songs and All on the key that opened it, and the hint says which", async () => {
@@ -149,6 +200,18 @@ describe("Finder", () => {
     expect(picked()?.textContent).toContain("Add again")
   })
 
+  it("counts no verses for a song that is only a chorus", async () => {
+    invoke.mockImplementation(async (cmd, args) =>
+      cmd === "find_songs"
+        ? [{ ...GRACE_HIT, id: 239, number: 239, title: "Gloria", verses: 0 }]
+        : answer(cmd, args),
+    )
+    await open()
+    await type("gloria")
+    expect(picked()?.textContent).toContain("No. 239 · SDA Hymnal")
+    expect(picked()?.textContent).not.toContain("verse")
+  })
+
   it("opens a hymn's verses with Tab and sends the ticked ones together", async () => {
     const cue = vi.spyOn(scheduleActions, "cueSong").mockImplementation(() => {})
     await open("amazing")
@@ -194,6 +257,74 @@ describe("Finder", () => {
     await press("ArrowDown")
     await press(" ")
     expect(document.body.textContent).toContain("2 of 4 ticked")
+  })
+
+  describe("ticking a hymn's verses", () => {
+    const all = () => document.querySelector<HTMLElement>('[role="checkbox"]')!
+    const ticked = () => options().map((o) => o.getAttribute("aria-selected") === "true")
+    /** The boxes with a tick drawn in them, Select all's first. */
+    const drawn = () => [all(), ...options()].map((o) => o.querySelector("svg") !== null)
+    const send = () =>
+      [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        /to Preview|Tick a verse/.test(b.textContent!),
+      )!
+
+    beforeEach(async () => {
+      await open("amazing")
+      await press("Tab")
+    })
+
+    it("ticks every verse from Select all, and none from it once all are", async () => {
+      expect(all().getAttribute("aria-checked")).toBe("mixed")
+      expect(drawn()).toEqual([false, ...ticked()])
+      await act(async () => all().click())
+      expect(ticked()).toEqual([true, true, true, true])
+      expect(drawn()).toEqual([true, true, true, true, true])
+      expect(all().getAttribute("aria-checked")).toBe("true")
+      expect(send().textContent).toContain("Send 4 verses to Preview")
+      await act(async () => all().click())
+      expect(ticked()).toEqual([false, false, false, false])
+      expect(drawn()).toEqual([false, false, false, false, false])
+      expect(all().getAttribute("aria-checked")).toBe("false")
+      await press("a")
+      expect(ticked()).toEqual([false, false, false, false])
+      await press("c", { ctrlKey: true })
+      expect(ticked()).toEqual([false, false, false, false])
+      await press("a", { ctrlKey: true })
+      expect(ticked()).toEqual([true, true, true, true])
+    })
+
+    it("sends nothing with no verse ticked, and says to tick one", async () => {
+      const cue = vi.spyOn(scheduleActions, "cueSong").mockImplementation(() => {})
+      await press(" ")
+      expect(ticked()).toEqual([false, false, false, false])
+      expect(send().textContent).toContain("Tick a verse to send")
+      expect(send().disabled).toBe(true)
+      await press("Enter")
+      expect(cue).not.toHaveBeenCalled()
+      expect(search.get().open).toBe("finder")
+    })
+
+    it("goes to the last verse on End and the first on Home, and names the one it sends", async () => {
+      const cue = vi.spyOn(scheduleActions, "cueSong").mockImplementation(() => {})
+      await press(" ")
+      await press("End")
+      await press("ArrowDown")
+      await press(" ")
+      expect(ticked()).toEqual([false, false, false, true])
+      expect(send().textContent).toContain("Send Verse 4 to Preview")
+      await press(" ")
+      await press("Home")
+      await press("ArrowUp")
+      await press(" ")
+      expect(ticked()).toEqual([true, false, false, false])
+      await press("Enter")
+      expect(cue).toHaveBeenCalledWith(
+        expect.objectContaining({ id: GRACE.id }),
+        0,
+        expect.objectContaining({ only: [0] }),
+      )
+    })
   })
 
   it("goes back from the verses to the results", async () => {
@@ -266,6 +397,63 @@ describe("Finder", () => {
       useMediaStore.setState({ items: [] })
     }
     expect(media).toHaveBeenCalledTimes(1)
+  })
+
+  it("draws only the row the cursor leaves and the one it lands on when an arrow moves it", async () => {
+    const media = vi.spyOn(scheduleActions, "cueMedia").mockImplementation(() => {})
+    useMediaStore.setState({
+      items: Array.from({ length: 60 }, (_, i) => ({
+        id: `m${i}`,
+        name: `Picture ${i}`,
+        kind: "image",
+      })) as MediaItem[],
+    })
+    try {
+      await act(async () => search.openFinder({ scope: "media" }))
+      await settle()
+      expect(options()).toHaveLength(60)
+      pictureDrawn.mockClear()
+      await press("ArrowDown")
+      expect(picked()?.textContent).toContain("Picture 1")
+      expect(pictureDrawn).toHaveBeenCalledTimes(2)
+
+      // A row that wasn't drawn again still picks and sends itself.
+      act(() => (options()[40] as HTMLElement).click())
+      expect(picked()?.textContent).toContain("Picture 40")
+      await act(async () => doubleClick(options()[50]!))
+      expect(media).toHaveBeenCalledWith(expect.objectContaining({ id: "m50" }))
+      expect(search.get().open).toBeNull()
+    } finally {
+      useMediaStore.setState({ items: [] })
+    }
+  })
+
+  it("keeps the rows still between the two presses of a double click", async () => {
+    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {})
+    await open()
+    await type("amazing love")
+    vi.useFakeTimers()
+    try {
+      const row = options()[1] as HTMLElement
+      act(() => void row.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })))
+      expect(picked()).toBe(row)
+      act(() => vi.advanceTimersByTime(490))
+      expect(scrolled).not.toHaveBeenCalled()
+      act(() => vi.advanceTimersByTime(20))
+      expect(scrolled.mock.contexts).toEqual([row])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("keeps the row the arrows move to in view", async () => {
+    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {})
+    await open()
+    await type("amazing love")
+    const before = picked()
+    await press("ArrowDown")
+    expect(picked()).not.toBe(before)
+    expect(scrolled.mock.contexts).toEqual([picked()])
   })
 
   it("shows the Add key only on a row it can add", async () => {
@@ -359,15 +547,7 @@ describe("Finder", () => {
     await open()
     await type("amazing")
     expect(picked()?.textContent).toContain("Amazing Grace")
-    // Type and press Enter before the pause that starts the lookup.
-    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
-    await act(async () => {
-      set.call(field(), "235")
-      field().dispatchEvent(new Event("input", { bubbles: true }))
-      field().dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
-      )
-    })
+    await typeAndEnter("235")
     await settle()
     expect(cue).not.toHaveBeenCalled()
     expect(picked()?.textContent ?? "").not.toContain("Amazing Grace")
@@ -449,14 +629,7 @@ describe("Finder", () => {
       return answer(cmd, args)
     })
     await open()
-    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
-    await act(async () => {
-      set.call(field(), "god so love")
-      field().dispatchEvent(new Event("input", { bubbles: true }))
-      field().dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
-      )
-    })
+    await typeAndEnter("god so love")
     // Esc, then Ctrl+K again with the same text, while the verses still load.
     await act(async () => search.close())
     await open("god so love")
@@ -465,6 +638,118 @@ describe("Finder", () => {
     expect(search.get().verses).toHaveLength(1)
     expect(cue).not.toHaveBeenCalled()
     expect(search.get().open).toBe("finder")
+  })
+
+  it("sends the deck with exactly the typed name on Enter, not a song that only holds the words", async () => {
+    const song = vi.spyOn(scheduleActions, "cueSong").mockImplementation(() => {})
+    const cue = vi.spyOn(scheduleActions, "cuePresentation").mockImplementation(() => {})
+    const deck = { id: "d", title: "Amaz", slides: [] } as unknown as Presentation
+    usePresentationStore.setState({ items: [deck] })
+    try {
+      await open()
+      await type("amaz")
+      expect(options()[0].textContent).toContain("Slides")
+      expect(options()[1].textContent).toContain("Amazing Grace")
+      await press("Enter")
+      expect(cue).toHaveBeenCalledTimes(1)
+      // The same when Enter comes before the answer.
+      await open("")
+      await typeAndEnter("amaz")
+      await settle()
+      expect(cue).toHaveBeenCalledTimes(2)
+      expect(song).not.toHaveBeenCalled()
+    } finally {
+      usePresentationStore.setState({ items: [] })
+    }
+  })
+
+  it.each([
+    ["a verse", "all", "god so love", "cueVerse"],
+    ["a quote", "bible", "he gave up his only son", "cueVerse"],
+    ["a hymn number", "all", "243", "cueSong"],
+    ["a song title", "all", "amazing", "cueSong"],
+    ["a deck", "all", "harvest", "cuePresentation"],
+    ["a picture", "all", "sunrise", "cueMedia"],
+  ] as const)(
+    "drops a waiting Enter for %s once the text changes, even if it changes back",
+    async (_, scope, text, cue) => {
+      const cues = ["cueVerse", "cueSong", "cuePresentation", "cueMedia"] as const
+      for (const c of cues) vi.spyOn(scheduleActions, c).mockImplementation(() => {})
+      const sent = () => cues.flatMap((c) => vi.mocked(scheduleActions[c]).mock.calls.map(() => c))
+      const deck = { id: "d", title: "Harvest", slides: [] } as unknown as Presentation
+      usePresentationStore.setState({ items: [deck] })
+      useMediaStore.setState({
+        items: [{ id: "m", name: "Sunrise", kind: "image" }] as MediaItem[],
+      })
+      const quote = { ...verse(43, 3, 16), verse_ref: "", verse_text: "gave", similarity: 0.9 }
+      const release = hold(
+        (cmd) => ["find_songs", "search_verses", "semantic_search"].includes(cmd),
+        async (cmd, args) =>
+          cmd === "semantic_search"
+            ? { hits: [quote], words_failed: false }
+            : withHymn(243)(cmd, args),
+      )
+      try {
+        await act(async () => search.openFinder({ scope }))
+        await settle()
+        await typeAndEnter(text)
+        await type("psalm")
+        await type(text)
+        await release()
+        expect(sent()).toEqual([])
+        expect(search.get().open).toBe("finder")
+        // The same row is there, and a new Enter sends it.
+        await press("Enter")
+        expect(sent()).toEqual([cue])
+      } finally {
+        usePresentationStore.setState({ items: [] })
+        useMediaStore.setState({ items: [] })
+      }
+    },
+  )
+
+  it.each([
+    ["a typed verse", "john 18:3", 0],
+    ["a hymn", "238", 238],
+  ])("adds nothing for %s that loads after the finder closed", async (_, text, id) => {
+    const release = hold(
+      (cmd, args) =>
+        (cmd === "get_chapter" && args.chapter === 18) || (cmd === "get_song" && args.id === id),
+      withHymn(id),
+    )
+    await open(text)
+    await press("Enter", { ctrlKey: true })
+    await act(async () => search.close())
+    await release()
+    expect(useScheduleStore.getState().items).toEqual([])
+    expect(useSongStore.getState().selectedSong).toBeNull()
+    expect(island.get().notice).toBeNull()
+  })
+
+  it.each([
+    ["Enter", "going back to the results", 239],
+    ["Enter", "closing", 240],
+    ["Ctrl+Enter", "going back to the results", 241],
+    ["Ctrl+Enter", "closing", 242],
+  ])("drops a slow %s in a hymn's verses after %s", async (key, leaving, id) => {
+    const cue = vi.spyOn(scheduleActions, "cueSong").mockImplementation(() => {})
+    let shown = false
+    const release = hold((cmd) => shown && cmd === "get_song", withHymn(id))
+    await open(String(id))
+    await press("Tab")
+    expect(document.body.textContent).toContain("1 of 4 ticked")
+    // The verses are in. Only the fresh copy the key asks for is slow.
+    shown = true
+    const asked = invoke.mock.calls.length
+    await press("Enter", { ctrlKey: key === "Ctrl+Enter" })
+    expect(invoke.mock.calls.slice(asked).map(([cmd]) => cmd)).toContain("get_song")
+    if (leaving === "closing") await act(async () => search.close())
+    else await press("Backspace")
+    await release()
+    expect(cue).not.toHaveBeenCalled()
+    expect(useScheduleStore.getState().items).toEqual([])
+    expect(island.get().notice).toBeNull()
+    expect(search.get().open).toBe(leaving === "closing" ? null : "finder")
   })
 
   it("drops a song send whose hymn loads after the finder closed", async () => {
@@ -489,6 +774,23 @@ describe("Finder", () => {
     expect(cue).not.toHaveBeenCalled()
     // The stale load leaves the Songs tab alone too.
     expect(useSongStore.getState().selectedSong).toBeNull()
+  })
+
+  it("drops a typed verse whose chapter loads after the text changed", async () => {
+    const cue = vi.spyOn(scheduleActions, "cueVerse").mockImplementation(() => {})
+    let release = () => {}
+    const gate = new Promise<void>((r) => (release = r))
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === "get_chapter" && args.chapter === 17) await gate
+      return answer(cmd, args)
+    })
+    await open("john 17:3")
+    await press("Enter")
+    await type("john 17:32")
+    await act(async () => release())
+    await settle()
+    expect(cue).not.toHaveBeenCalled()
+    expect(search.get().open).toBe("finder")
   })
 
   it("drops a slow hymn Enter once Tab opens its verses", async () => {
@@ -542,14 +844,7 @@ describe("Finder", () => {
       return answer(cmd, args)
     })
     await open()
-    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
-    await act(async () => {
-      set.call(field(), "god so love")
-      field().dispatchEvent(new Event("input", { bubbles: true }))
-      field().dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
-      )
-    })
+    await typeAndEnter("god so love")
     // Settings or a spoken command switches the Bible while Enter waits.
     await act(async () => useBibleStore.setState({ activeTranslationId: 2 }))
     await settle()
@@ -928,6 +1223,26 @@ describe("Finder", () => {
       useBibleStore.setState({ activeTranslationId: 1 })
     })
 
+    it("opens with the keys on no button of a notice, then in the field", async () => {
+      const pressedIt = vi.fn()
+      island.notify({
+        tone: "warn",
+        title: "Listening on this computer is slow",
+        action: { label: "Timer only", run: pressedIt },
+      })
+      slowBooks(21)
+      useBibleStore.setState({ activeTranslationId: 21 })
+      await act(async () => search.openFinder())
+      const dialog = document.querySelector('[role="dialog"]')!
+      expect(dialog.textContent).toContain("Timer only")
+      expect(field()).toBeNull()
+      expect(document.activeElement).toBe(dialog)
+      await act(async () => release())
+      await settle()
+      expect(document.activeElement).toBe(field())
+      expect(pressedIt).not.toHaveBeenCalled()
+    })
+
     it("opens a verse hit in the picker by its place, in the new Bible's names", async () => {
       slowBooks(11)
       await open()
@@ -960,6 +1275,30 @@ describe("Finder", () => {
         expect.any(String),
       )
       expect(search.get().open).toBeNull()
+    })
+
+    it("sends the row the operator moved to, not the top one, once the books land", async () => {
+      const cue = vi.spyOn(scheduleActions, "cueMedia").mockImplementation(() => {})
+      const pictures = ["one", "two"].map((id) => ({ id, name: `Easter 24 ${id}`, kind: "image" }))
+      useMediaStore.setState({ items: pictures as MediaItem[] })
+      try {
+        slowBooks(15)
+        await open()
+        await act(async () => useBibleStore.setState({ activeTranslationId: 15 }))
+        await type("easter 24")
+        await press("ArrowDown")
+        await press("ArrowDown")
+        expect(options()[0]).not.toBe(picked())
+        const moved = pictures.find((m) => picked()?.textContent?.includes(m.name))
+        await press("Enter")
+        expect(cue).not.toHaveBeenCalled()
+        await act(async () => release())
+        await settle()
+        expect(cue).toHaveBeenCalledTimes(1)
+        expect(cue).toHaveBeenCalledWith(moved)
+      } finally {
+        useMediaStore.setState({ items: [] })
+      }
     })
 
     it("drops the old Bible's marked row, so Enter sends a reference typed in the new names", async () => {
@@ -1341,6 +1680,36 @@ describe("sending a song stanza with a song theme", () => {
       await act(async () => again.click())
       await settle()
       expect(document.body.textContent).not.toContain("Hark couldn't read")
+    })
+
+    it("says it could not read a song, not that it has no verses, and Try again opens it", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {})
+      let down = true
+      invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === "find_songs" && args.query === "238")
+          return [{ ...GRACE_HIT, id: 238, number: 238, title: "Hymn 238" }]
+        if (cmd === "get_song" && args.id === 238) {
+          if (down) throw new Error("database is locked")
+          return { ...GRACE, id: 238, number: 238, title: "Hymn 238" }
+        }
+        return answer(cmd, args)
+      })
+      const again = () =>
+        [...document.querySelectorAll("button")].find((b) => b.textContent === "Try again")!
+      await open("238")
+      await press("Tab")
+      expect(document.body.textContent).toContain("Hark couldn't read Hymn 238. Try again.")
+      expect(document.body.textContent).not.toContain("no verses")
+
+      await act(async () => again().click())
+      await settle()
+      expect(document.body.textContent).toContain("Hark couldn't read Hymn 238. Try again.")
+
+      down = false
+      await act(async () => again().click())
+      await settle()
+      expect(document.body.textContent).toContain("1 of 4 ticked")
+      expect(document.body.textContent).not.toContain("couldn't read")
     })
 
     it("leaves an Enter that commits an IME composition alone", async () => {

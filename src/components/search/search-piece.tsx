@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils"
 import { library, useLibrary } from "@/search/library"
 import { search } from "@/search/store"
 import { LibraryView } from "./library-window"
+import { OPENS_FINDER } from "./search-box-press"
 
 /**
  * The Search piece on a desk (Figma "Search"): the title and More, then the
@@ -77,6 +78,7 @@ export function SearchPiece() {
       <button
         type="button"
         data-slot="search-field"
+        {...OPENS_FINDER}
         onClick={() => search.openFinder()}
         className="@container/field flex h-11 w-full shrink-0 items-center gap-2.5 rounded-full bg-control pr-1.5 pl-4 text-left text-sm tracking-[-0.005em] text-text-2 inset-ring-1 inset-ring-hairline outline-none hover:bg-control-hover focus-visible:shadow-focus piece-strip:w-auto piece-strip:min-w-0 piece-strip:flex-1 piece-band:flex! piece-band:w-full piece-band:flex-none piece-mini:piece-tiny:size-11 piece-mini:piece-tiny:flex-none piece-mini:piece-tiny:justify-center piece-mini:piece-tiny:p-0 piece-thin:h-10 piece-thin:piece-tiny:size-10 [@container_piece_(max-height:176px)_and_(min-width:160px)]:flex!"
       >

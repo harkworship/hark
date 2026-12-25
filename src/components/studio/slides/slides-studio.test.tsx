@@ -46,19 +46,23 @@ import {
   usePresentationStore,
 } from "@/stores/presentation-store"
 import { useMediaStore } from "@/stores/media-store"
+import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import type { Presentation, TextElement, TextParagraph } from "@/types/presentation"
 import { fontStack } from "@/lib/font-stack"
 import { FIXTURE_ELEMENTS } from "@/lib/__fixtures__/render-deck"
 import { effectiveParagraphs } from "@/lib/rich-text"
-import { saveOnClose } from "@/lib/save-on-close"
+import { saveOnClose } from "../save-on-close"
+import { intersects } from "../geometry"
 import { liveText } from "./actions"
+import { boxOf } from "./canvas-gestures"
 import { ELEMENTS } from "./templates"
-import { toggleLockEls } from "./ops"
+import { toggleHiddenEls, toggleLockEls } from "./ops"
 import { slideLayers } from "@/components/broadcast/slide-layers"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { DEFAULT_TRANSITION } from "@/types/transition"
+import { enter } from "@/test/keys"
 import { SlidesStudio } from "./slides-studio"
 import { studioUi } from "./studio-ui"
 import { TRANSITION_PRESETS, slideMenu } from "./menus"
@@ -71,19 +75,32 @@ const ps = () => usePresentationStore.getState()
 
 // The stage measures itself; give it a real size so the canvas renders.
 class SizedObserver {
+  /** Every element being watched, and how to tell its watcher it has a new size. */
+  static watched = new Map<Element, Set<() => void>>()
+  private stops: (() => void)[] = []
   private cb: ResizeObserverCallback
   constructor(cb: ResizeObserverCallback) {
     this.cb = cb
   }
   observe(target: Element) {
-    this.cb(
-      [{ target, contentRect: { width: 1280, height: 720 } } as unknown as ResizeObserverEntry],
-      this as unknown as ResizeObserver,
-    )
+    const tell = () =>
+      this.cb(
+        [{ target, contentRect: { width: 1280, height: 720 } } as unknown as ResizeObserverEntry],
+        this as unknown as ResizeObserver,
+      )
+    const told = SizedObserver.watched.get(target) ?? new Set()
+    SizedObserver.watched.set(target, told.add(tell))
+    this.stops.push(() => told.delete(tell))
+    tell()
   }
   unobserve() {}
-  disconnect() {}
+  disconnect() {
+    this.stops.forEach((stop) => stop())
+  }
 }
+/** Say these elements have a new size, as the browser does after it lays them out. */
+const resized = (...els: Element[]) =>
+  act(() => els.forEach((el) => SizedObserver.watched.get(el)?.forEach((tell) => tell())))
 
 beforeAll(async () => {
   await hydratePresentations()
@@ -141,7 +158,10 @@ beforeEach(() => {
   vi.spyOn(performance, "now").mockImplementation(() => clock)
   Object.assign(disk, { hold: null, fail: false })
   askMock.mockReset()
+  // The Studio shows the island's notice, and some notices have an Undo button.
+  island.reset()
   studioUi.reset()
+  usePresentationStore.setState({ items: [] })
   openDeck()
   host = document.createElement("div")
   document.body.appendChild(host)
@@ -219,6 +239,13 @@ async function frames(n = 2) {
     await act(() => new Promise<void>((r) => requestAnimationFrame(() => r())))
 }
 
+function rightClick(el: Element) {
+  act(() => {
+    const at = { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 }
+    el.dispatchEvent(new MouseEvent("contextmenu", at))
+  })
+}
+
 const studio = () => get("dialog", "Slides studio")
 const canvas = () => get("application", /^Slide canvas/)
 
@@ -226,6 +253,40 @@ function focusCanvas() {
   const c = canvas()
   act(() => c.focus())
   return c
+}
+
+/**
+ * Drag a tile or row to one side of another and let go. jsdom has no sizes, so 0
+ * is the middle. As in WebKitGTK, a drag that carries nothing is offered to nothing.
+ * `between` is a place it passes on the way and is let go on, such as the landing line.
+ */
+function dragSlide(
+  from: Element,
+  to: Element,
+  side: "before" | "after",
+  letGo = "drop",
+  between?: Element,
+) {
+  const carried = new Map<string, string>()
+  const dataTransfer = {
+    setData: (type: string, data: string) => void carried.set(type, data),
+    getData: (type: string) => carried.get(type) ?? "",
+  }
+  const send = (el: Element, type: string) => {
+    const e = new Event(type, { bubbles: true, cancelable: true })
+    const at = side === "before" ? -1 : 1
+    Object.assign(e, { dataTransfer, clientX: at, clientY: at })
+    act(() => void el.dispatchEvent(e))
+    return e.defaultPrevented
+  }
+  send(from, "dragstart")
+  if (carried.size > 0) {
+    const last = between ?? to
+    let taken = send(to, "dragover")
+    if (between) taken = send(between, "dragover")
+    // A page drops nothing on a spot that didn't take the last move over it.
+    send(last, letGo === "drop" && !taken ? "dragend" : letGo)
+  }
 }
 
 describe("SlidesStudio", () => {
@@ -237,6 +298,15 @@ describe("SlidesStudio", () => {
   // jsdom has no layout, so these check the classes that keep the 1024 wide
   // window readable: the stage label and the hint row.
   describe("narrow stage", () => {
+    it("gives the slide strip the room of the zoom steps and Grid view's words", () => {
+      const step = "@max-[640px]/stage:hidden"
+      expect(get("button", "Zoom in").className).toContain(step)
+      expect(get("button", "Zoom out").className).toContain(step)
+      expect(get("button", /^Zoom .*Pick a size/).className).not.toContain(step)
+      const grid = get("button", "Grid view")
+      expect(grid.querySelector("span")!.className).toContain("@max-[640px]/stage:sr-only")
+    })
+
     it("keeps the slide label whole and gives it a short form", () => {
       const stage = get("main", "Slide")
       expect(stage.className).toContain("@container/stage")
@@ -423,6 +493,370 @@ describe("SlidesStudio", () => {
       expect(shape().rotation).toBe(15)
     })
 
+    it.each([
+      ["Alt and an arrow (back a page)", "ArrowLeft", { altKey: true }],
+      ["Alt, Shift and an arrow", "ArrowRight", { altKey: true, shiftKey: true }],
+      ["an arrow (scroll)", "ArrowDown", {}],
+      ["Ctrl D (bookmark)", "d", { ctrlKey: true }],
+      ["Ctrl A (select the whole window)", "a", { ctrlKey: true }],
+    ])("stops the browser acting on %s as well", (_, k, mods) => {
+      const c = focusCanvas()
+      act(() => ps().setSelection([shape().id]))
+      const ev = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...mods })
+      act(() => void c.dispatchEvent(ev))
+      expect(ev.defaultPrevented).toBe(true)
+    })
+
+    describe("with several items picked, one of them locked and one hidden", () => {
+      /** The text and square of the deck, with a locked square and a hidden circle over them. */
+      function openMixed() {
+        const last = () => els().at(-1)!.id
+        const [text, rect] = els().map((e) => e.id)
+        let locked = ""
+        let hidden = ""
+        act(() => {
+          addShape("square")
+          locked = last()
+          ps().commitElements((list) => toggleLockEls(list, [locked]))
+          addShape("circle")
+          hidden = last()
+          ps().commitElements((list) => toggleHiddenEls(list, [hidden]))
+          usePresentationStore.setState({
+            selectedIds: [text!, rect!, locked],
+            past: [],
+            future: [],
+          })
+        })
+        return { c: focusCanvas(), text: text!, rect: rect!, locked, hidden }
+      }
+      const at = (id: string) => {
+        const e = els().find((x) => x.id === id)!
+        return [e.x, e.y]
+      }
+      const ids = () => els().map((e) => e.id)
+
+      it("Delete leaves the locked one, focus stays on the canvas, and undo brings the rest back", async () => {
+        const { c, text, rect, locked, hidden } = openMixed()
+        key(c, "Delete")
+        await frames()
+        expect(ids()).toEqual([locked, hidden])
+        expect(ps().selectedIds).toEqual([])
+        expect(document.activeElement).toBe(c)
+        key(c, "z", { ctrlKey: true })
+        expect(ids()).toEqual([text, rect, locked, hidden])
+        expect(ps().past).toHaveLength(0)
+      })
+
+      it("an arrow moves all but the locked one", () => {
+        const { c, text, rect, locked } = openMixed()
+        const was = [at(text), at(rect), at(locked)]
+        key(c, "ArrowRight", { shiftKey: true })
+        expect([at(text), at(rect), at(locked)]).toEqual([
+          [was[0]![0]! + 10, was[0]![1]],
+          [was[1]![0]! + 10, was[1]![1]],
+          was[2],
+        ])
+      })
+
+      it("Select all takes the locked one and passes the hidden one", () => {
+        const { c, text, rect, locked } = openMixed()
+        key(c, "a", { ctrlKey: true })
+        expect(ps().selectedIds).toEqual([text, rect, locked])
+      })
+
+      it("Duplicate picks the copies, which can be moved, in one undo step", () => {
+        const { c, text, locked } = openMixed()
+        const before = ids()
+        key(c, "d", { ctrlKey: true })
+        const copies = els().slice(before.length)
+        expect(copies).toHaveLength(3)
+        expect(ps().selectedIds).toEqual(copies.map((e) => e.id))
+        expect(copies.some((e) => e.locked)).toBe(false)
+        expect([copies[0]!.x, copies[0]!.y]).toEqual(at(text).map((n) => n! + 24))
+        expect(els().find((e) => e.id === locked)?.locked).toBe(true)
+        key(c, "z", { ctrlKey: true })
+        expect(ids()).toEqual(before)
+      })
+
+      it("copies keep the order the items are stacked in, not the order they were added", () => {
+        const { c, text, rect } = openMixed()
+        // The text was added first. Bring it over the square, then copy the two.
+        act(() => ps().setSelection([text]))
+        key(c, "]", { ctrlKey: true })
+        const z = (id: string) => els().find((e) => e.id === id)!.zIndex
+        expect(z(text)).toBeGreaterThan(z(rect))
+        act(() => ps().setSelection([text, rect]))
+        key(c, "d", { ctrlKey: true })
+        const copy = (type: string) =>
+          els().find((e) => e.type === type && ps().selectedIds.includes(e.id))!
+        expect(copy("text").zIndex).toBeGreaterThan(copy("shape").zIndex)
+      })
+
+      it("each Paste lands a step further on, on whichever slide is open", () => {
+        const { c, text } = openMixed()
+        const [x] = at(text)
+        const count = els().length
+        key(c, "c", { ctrlKey: true })
+        key(c, "v", { ctrlKey: true })
+        key(c, "v", { ctrlKey: true })
+        const texts = els().filter((e) => e.type === "text")
+        expect(texts.map((e) => e.x)).toEqual([x, x! + 24, x! + 48])
+        expect(els()).toHaveLength(count + 6)
+        act(() => ps().setActiveSlide(order()[1]!))
+        key(canvas(), "v", { ctrlKey: true })
+        expect(els()).toHaveLength(3)
+      })
+
+      describe("dragged with the mouse", () => {
+        const pointer = (
+          to: EventTarget,
+          type: string,
+          x = 0,
+          y = 0,
+          held: MouseEventInit = {},
+        ) => {
+          const at = { button: 0, clientX: x, clientY: y, ...held }
+          const ev = new MouseEvent(type, { bubbles: true, cancelable: true, ...at })
+          Object.defineProperty(ev, "pointerId", { value: 1 })
+          act(() => void to.dispatchEvent(ev))
+        }
+        /** Lets go of the snapping, so a move is the pointer's own. */
+        const ALT = { altKey: true }
+        const page = () => document.querySelector<HTMLElement>("[data-studio-canvas]")!
+        const item = (id: string) => document.querySelector(`[data-eid="${id}"]`)!
+        /** Slide pixels for so many on the screen, by how large the page is drawn. */
+        const slide = (px: number) => (px * ps().draft!.size.w) / parseFloat(page().style.width)
+
+        it("moves all but the locked one, in one undo step", () => {
+          const { c, text, rect, locked } = openMixed()
+          const was = [at(text), at(rect), at(locked)]
+          pointer(item(rect), "pointerdown")
+          pointer(window, "pointermove", 20, 10, ALT)
+          pointer(window, "pointermove", 60, 30, ALT)
+          expect(at(rect)).toEqual(was[1])
+          pointer(window, "pointerup", 60, 30, ALT)
+          const moved = ([x, y]: number[]) => [
+            Math.round(x! + slide(60)),
+            Math.round(y! + slide(30)),
+          ]
+          expect([at(text), at(rect), at(locked)]).toEqual([moved(was[0]!), moved(was[1]!), was[2]])
+          expect(ps().past).toHaveLength(1)
+          key(c, "z", { ctrlKey: true })
+          expect([at(text), at(rect), at(locked)]).toEqual(was)
+        })
+
+        it("goes back on Esc, with no undo step and the same items picked", () => {
+          const { c, text, rect, locked } = openMixed()
+          const was = [at(text), at(rect)]
+          pointer(item(rect), "pointerdown")
+          pointer(window, "pointermove", 60, 30)
+          key(c, "Escape")
+          pointer(window, "pointerup", 60, 30)
+          expect([at(text), at(rect)]).toEqual(was)
+          expect(ps().past).toHaveLength(0)
+          expect(ps().selectedIds).toEqual([text, rect, locked])
+        })
+
+        it("picks just the one clicked when the mouse doesn't move", () => {
+          const { rect } = openMixed()
+          pointer(item(rect), "pointerdown")
+          pointer(window, "pointerup")
+          expect(ps().selectedIds).toEqual([rect])
+          expect(ps().past).toHaveLength(0)
+        })
+
+        it("resizes from a corner, keeping the shape and the far corner, in one undo step", () => {
+          const { c, rect } = openMixed()
+          act(() => ps().setSelection([rect]))
+          const was = shape()
+          const corner = [...document.querySelectorAll<HTMLElement>("[data-studio-handle]")].find(
+            (h) => h.style.cursor === "se-resize",
+          )!
+          pointer(corner, "pointerdown")
+          pointer(window, "pointermove", 60, 10)
+          expect(shape()).toEqual(was)
+          pointer(window, "pointerup", 60, 10)
+          // The corner runs along the diagonal: 60 across and 10 down is 35 of each.
+          const w = Math.round(was.w + slide(35))
+          expect(shape()).toMatchObject({ x: was.x, y: was.y, w, h: w })
+          expect(ps().past).toHaveLength(1)
+          key(c, "z", { ctrlKey: true })
+          expect(shape()).toEqual(was)
+        })
+
+        it("turns an item by its handle, in one undo step", () => {
+          const { c, rect } = openMixed()
+          act(() => ps().setSelection([rect]))
+          const { x, y, w, h } = shape()
+          const [cx, cy] = [(x + w / 2) / slide(1), (y + h / 2) / slide(1)]
+          // From under the middle round to its left is a quarter turn.
+          pointer(
+            document.querySelector("[data-studio-handle][title=Rotate]")!,
+            "pointerdown",
+            cx,
+            cy + 100,
+          )
+          pointer(window, "pointermove", cx - 100, cy, { shiftKey: true })
+          // The frame turns with the item while it is still held.
+          const handle = document.querySelector("[data-studio-handle][title=Rotate]")!
+          expect(handle.closest<HTMLElement>("[style*=rotate]")!.style.transform).toBe(
+            "rotate(90deg)",
+          )
+          pointer(window, "pointerup", cx - 100, cy, { shiftKey: true })
+          expect(shape().rotation).toBe(90)
+          expect(ps().past).toHaveLength(1)
+          key(c, "z", { ctrlKey: true })
+          expect(shape().rotation).toBe(0)
+        })
+
+        /** What part of the slide lies under the handle that turns the picked item. */
+        const underTurn = () => {
+          const { left, top } = document.querySelector<HTMLElement>(
+            "[data-studio-handle][title=Rotate]",
+          )!.style
+          const b = els().find((e) => ps().selectedIds.includes(e.id))!
+          const from = (css: string, start: number, size: number) => {
+            const [, share, sign, px] = /([\d.]+)% ([+-]) (-?[\d.]+)px/.exec(css)!
+            return start + (Number(share) / 100) * size + slide(Number(sign + "1") * Number(px))
+          }
+          return { x: from(left, b.x, b.w), y: from(top, b.y, b.h), w: slide(28), h: slide(28) }
+        }
+
+        it("keeps the handle that turns a box off the words of the others", () => {
+          click(get("button", "Try Title on this slide"), { shiftKey: true })
+          const [title, line] = els()
+          const pick = (el = title) => act(() => ps().setSelection([el!.id]))
+          pick(title)
+          expect(intersects(underTurn(), line!)).toBe(false)
+          expect(underTurn().y).toBeLessThan(title!.y)
+          pick(line)
+          expect(underTurn().y).toBeGreaterThan(line!.y + line!.h)
+
+          // With words above and below the box, it goes beside it.
+          act(() => ps().addText())
+          act(() => ps().updateElement(els()[2]!.id, { ...boxOf(title!), y: line!.y + line!.h }))
+          pick(line)
+          expect(underTurn().x).toBeGreaterThan(line!.x + line!.w)
+        })
+
+        it("keeps the handle that turns a box in reach when its foot is off the slide", () => {
+          const { rect } = openMixed()
+          act(() => ps().updateElement(rect, { x: 800, y: 900, w: 300, h: 400 }))
+          act(() => ps().setSelection([rect]))
+          expect(underTurn().y).toBeLessThan(900)
+        })
+
+        /** What the label under a held item says, or null while it is hidden. */
+        const label = () => {
+          const shown = [...page().querySelectorAll<HTMLElement>("div")].find(
+            (n) => !n.firstElementChild && n.style.display === "block" && n.textContent,
+          )
+          return shown?.textContent ?? null
+        }
+
+        it("says the size or the turn under an item only while its handle is held", () => {
+          const { rect } = openMixed()
+          act(() => ps().setSelection([rect]))
+          const handle = (find: (h: HTMLElement) => boolean) =>
+            [...document.querySelectorAll<HTMLElement>("[data-studio-handle]")].find(find)!
+          expect(label()).toBeNull()
+          pointer(
+            handle((h) => h.style.cursor === "se-resize"),
+            "pointerdown",
+          )
+          pointer(window, "pointermove", 40, 40)
+          const side = Math.round(shape().w + slide(40))
+          expect(label()).toBe(`${side} × ${side}`)
+          pointer(window, "pointerup", 40, 40)
+          expect(label()).toBeNull()
+
+          const { x, y, w, h } = shape()
+          const [cx, cy] = [(x + w / 2) / slide(1), (y + h / 2) / slide(1)]
+          pointer(
+            handle((n) => n.title === "Rotate"),
+            "pointerdown",
+            cx,
+            cy + 100,
+          )
+          pointer(window, "pointermove", cx - 100, cy, { shiftKey: true })
+          expect(label()).toBe("90°")
+          pointer(window, "pointerup", cx - 100, cy, { shiftKey: true })
+          expect(label()).toBeNull()
+        })
+
+        it("snaps to the middle of the slide, with a line there until it is let go", () => {
+          const { rect } = openMixed()
+          const middle = (ps().draft!.size.w - shape().w) / 2
+          act(() => {
+            ps().updateElement(rect, { x: Math.round(middle + slide(40)), y: 40 }, false)
+            ps().setSelection([rect])
+          })
+          const lines = () => page().querySelectorAll('[style*="--color-action"]').length
+          // 3 px short of the middle on the screen is near enough to snap.
+          pointer(item(rect), "pointerdown")
+          pointer(window, "pointermove", -37, 0)
+          expect(lines()).toBeGreaterThan(0)
+          pointer(window, "pointerup", -37, 0)
+          expect(shape().x).toBe(middle)
+          expect(lines()).toBe(0)
+          // Alt lets it rest where the pointer leaves it.
+          pointer(item(rect), "pointerdown")
+          pointer(window, "pointermove", 4, 0, ALT)
+          expect(lines()).toBe(0)
+          pointer(window, "pointerup", 4, 0, ALT)
+          expect(shape().x).toBe(Math.round(middle + slide(4)))
+        })
+
+        it("keeps a drag with Shift held on the one line it follows most", () => {
+          const { rect } = openMixed()
+          act(() => ps().setSelection([rect]))
+          const { x, y } = shape()
+          pointer(item(rect), "pointerdown")
+          const held = { shiftKey: true, altKey: true }
+          pointer(window, "pointermove", 60, 20, held)
+          pointer(window, "pointerup", 60, 20, held)
+          expect([shape().x, shape().y]).toEqual([Math.round(x + slide(60)), y])
+        })
+
+        it("picks what a box drawn from the empty slide touches, but nothing hidden", () => {
+          const { text, rect, locked } = openMixed()
+          pointer(page(), "pointerdown", 1, 1)
+          expect(ps().selectedIds).toEqual([])
+          pointer(window, "pointermove", 1200, 700)
+          const drawn = () =>
+            [...page().querySelectorAll<HTMLElement>("div")].filter(
+              (n) => n.style.display === "block",
+            )
+          expect(drawn()).toHaveLength(1)
+          pointer(window, "pointerup", 1200, 700)
+          expect(drawn()).toHaveLength(0)
+          expect(ps().selectedIds).toEqual([text, rect, locked])
+          expect(ps().past).toHaveLength(0)
+        })
+
+        it("adds what a box drawn with Shift touches to what is picked", () => {
+          const { text, rect } = openMixed()
+          act(() => {
+            ps().updateElement(rect, { x: 0, y: 0, w: 100, h: 100 }, false)
+            ps().setSelection([text])
+          })
+          const shift = { shiftKey: true }
+          pointer(page(), "pointerdown", 1, 1, shift)
+          pointer(window, "pointermove", 30, 30, shift)
+          pointer(window, "pointerup", 30, 30, shift)
+          expect(ps().selectedIds).toEqual([text, rect])
+        })
+      })
+
+      it("Cut takes away and pastes back the same items, so the locked one isn't doubled", () => {
+        const { c, locked, hidden } = openMixed()
+        key(c, "x", { ctrlKey: true })
+        expect(ids()).toEqual([locked, hidden])
+        key(c, "v", { ctrlKey: true })
+        expect(els().slice(2)).toHaveLength(2)
+      })
+    })
+
     it("stops once on each group and leaves after the last one", () => {
       // Two groups whose members interleave in the stack: A, B, A, B.
       addShape("square")
@@ -447,6 +881,29 @@ describe("SlidesStudio", () => {
       act(() => void c.dispatchEvent(ev))
       expect(ps().selectedIds).toEqual([])
       expect(ev.defaultPrevented).toBe(false)
+    })
+
+    it("goes on past the whole group after editing the text in it", () => {
+      act(() => {
+        ps().addText()
+        addShape("circle")
+      })
+      const [, square, words, circle] = els().map((e) => e.id)
+      act(() => {
+        ps().commitElements((list) =>
+          list.map((e) => (e.id === square || e.id === words ? { ...e, groupId: "A" } : e)),
+        )
+        ps().setSelection([])
+      })
+      act(() => {
+        document
+          .querySelector(`[data-eid="${words}"]`)!
+          .dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }))
+      })
+      key(get("textbox", "Text box. Esc to finish."), "Escape")
+      expect(document.activeElement).toBe(canvas())
+      key(canvas(), "Tab")
+      expect(ps().selectedIds).toEqual([circle])
     })
 
     it("lets Tab leave the canvas past the last item", () => {
@@ -657,6 +1114,17 @@ describe("SlidesStudio", () => {
         expect(disk.writes).toBe(writes + 1)
       })
 
+      it("keeps saying Saving when a slow write lands after a newer change", async () => {
+        nudge()
+        const release = hold()
+        await wait(700)
+        key(canvas(), "ArrowRight")
+        await release()
+        expect(saveLabel()).toBe("Saving")
+        await wait(700)
+        expect(saveLabel()).toBe("All changes saved")
+      })
+
       it("saves a new deck as it opens, and says Saving until it is on disk", async () => {
         act(() => usePresentationStore.setState({ isEditorOpen: false, draft: null }))
         const release = hold()
@@ -681,11 +1149,52 @@ describe("SlidesStudio", () => {
         expect(disk.sent).toEqual([[ps().draft!.id]])
       })
 
-      it("says not saved when the write fails", async () => {
+      it("says not saved when the write fails, with a warning sign until it is", async () => {
+        const warned = () =>
+          !!get("status", /saved|Saving/).querySelector("svg.lucide-triangle-alert")
+        expect(warned()).toBe(false)
         disk.fail = true
         nudge()
         await wait(700)
         expect(saveLabel()).toBe("Not saved")
+        expect(warned()).toBe(true)
+        disk.fail = false
+        key(canvas(), "ArrowRight")
+        await wait(700)
+        expect(saveLabel()).toBe("All changes saved")
+        expect(warned()).toBe(false)
+      })
+
+      it("a failed write says so only while it is the newest, and a later change is saved", async () => {
+        nudge()
+        const release = hold()
+        disk.fail = true
+        await wait(700)
+        key(canvas(), "ArrowRight")
+        await release()
+        // The write that failed is old news: a newer change is on its way.
+        expect(saveLabel()).toBe("Saving")
+        await wait(700)
+        expect(saveLabel()).toBe("Not saved")
+        disk.fail = false
+        key(canvas(), "ArrowRight")
+        expect(saveLabel()).toBe("Saving")
+        await wait(700)
+        expect(saveLabel()).toBe("All changes saved")
+        expect(onDisk()!.slides[0].elements.find((e) => e.type === "shape")?.x).toBe(shape().x)
+      })
+
+      it("saves an undo made after a save, like any other change", async () => {
+        const was = shape().x
+        nudge()
+        await wait(700)
+        expect(saveLabel()).toBe("All changes saved")
+        key(canvas(), "z", { ctrlKey: true })
+        expect(shape().x).toBe(was)
+        expect(saveLabel()).toBe("Saving")
+        await wait(700)
+        expect(saveLabel()).toBe("All changes saved")
+        expect(onDisk()!.slides[0].elements.find((e) => e.type === "shape")?.x).toBe(was)
       })
 
       it("never saves a template on trial and saves once it is used", async () => {
@@ -852,6 +1361,26 @@ describe("SlidesStudio", () => {
       expect(studio().contains(document.activeElement)).toBe(true)
     })
 
+    it("goes back to the picked box when a drawer tab is pressed with the mouse", () => {
+      act(() => ps().setSelection([shape().id]))
+      const before = els().length
+      const tab = get("button", "Layers")
+      act(() => tab.focus())
+      click(tab, { detail: 1 })
+      expect(studioUi.get().tab).toBe("layers")
+      key(document.activeElement!, "Delete")
+      expect(els()).toHaveLength(before - 1)
+      expect(els().some((e) => e.type === "shape")).toBe(false)
+    })
+
+    it("stays on a drawer tab pressed from the keyboard, so Tab goes on from there", () => {
+      const tab = get("button", "Layers")
+      act(() => tab.focus())
+      click(tab)
+      expect(studioUi.get().tab).toBe("layers")
+      expect(document.activeElement).toBe(tab)
+    })
+
     it("lands on the canvas when a side panel closes from its button", async () => {
       const c = focusCanvas()
       key(c, "Tab")
@@ -861,6 +1390,29 @@ describe("SlidesStudio", () => {
       click(close)
       await frames()
       expect(document.activeElement).toBe(canvas())
+    })
+
+    it("keeps an item's shape when its W or H is typed in Position", () => {
+      focusCanvas()
+      act(() => ps().updateElement(shape().id, { w: 400, h: 200 }, false))
+      act(() => ps().setSelection([shape().id]))
+      click(get("button", "Position"))
+      const size = (label: "W" | "H", value: string) => {
+        const box = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
+        act(() => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+            box,
+            value,
+          )
+          box.dispatchEvent(new Event("input", { bubbles: true }))
+        })
+        key(box, "Enter")
+        return [shape().w, shape().h]
+      }
+      expect(size("W", "600")).toEqual([600, 300])
+      expect(size("H", "100")).toEqual([200, 100])
+      click(get("button", "Keep shape: on"))
+      expect(size("W", "500")).toEqual([500, 100])
     })
 
     it("Esc in a Position box drops what was typed and closes the panel", async () => {
@@ -884,6 +1436,146 @@ describe("SlidesStudio", () => {
       expect(ps().past).toHaveLength(steps)
       key(canvas(), "ArrowRight")
       expect(shape().x).toBe(x + 1)
+    })
+  })
+
+  describe("adding to the slide from the library", () => {
+    const { Image: RealImage } = globalThis
+    /** Lets the photo that was picked finish loading. */
+    let loaded: () => void = () => {}
+    beforeEach(() => {
+      globalThis.Image = class {
+        naturalWidth = 1600
+        naturalHeight = 900
+        onload = () => {}
+        set src(_: string) {
+          loaded = () => this.onload()
+        }
+      } as unknown as typeof Image
+      const file = { path: "/clip", fit: "cover", loop: false, mute: false } as const
+      useMediaStore.setState({
+        items: [
+          { ...file, id: "photo", name: "Photo", kind: "image", src: "photo.png" },
+          { ...file, id: "clip", name: "Clip", kind: "video", src: "clip.mp4" },
+        ],
+      })
+    })
+    afterEach(() => {
+      globalThis.Image = RealImage
+      useMediaStore.setState({ items: [] })
+    })
+
+    /** Open a tab and press one of its tiles, which takes focus as a mouse press does. */
+    async function add(tab: "text" | "elements" | "uploads", tile: string) {
+      act(() => studioUi.set({ tab, drawerOpen: true, panel: null }))
+      const button = get("button", tile)
+      act(() => button.focus())
+      click(button)
+      await act(async () => loaded())
+    }
+
+    it.each([
+      ["a text box", "text", "Add a heading"],
+      ["a shape", "elements", "Add square"],
+      ["a photo", "uploads", "Add Photo to the slide"],
+      ["a video", "uploads", "Add Clip to the slide"],
+    ] as const)("hands the keys to %s just added", async (_what, tab, tile) => {
+      const before = els().length
+      await add(tab, tile)
+      expect(els()).toHaveLength(before + 1)
+      const added = els().at(-1)!
+      key(document.activeElement!, "ArrowRight")
+      expect(els().at(-1)!.x).toBe(added.x + 1)
+      key(document.activeElement!, "d", { ctrlKey: true })
+      expect(els()).toHaveLength(before + 2)
+      key(document.activeElement!, "Delete")
+      expect(els()).toHaveLength(before + 1)
+    })
+
+    it("puts each new text box clear of the words already there, while there is room", async () => {
+      act(() => ps().setActiveSlide(order()[1]!))
+      const box = () => els().map(({ x, y, w, h }) => ({ x, y, w, h }))
+      await add("text", "Add a heading")
+      const [heading] = box()
+      await add("text", "Add body text")
+      expect(box()[0]).toEqual(heading)
+      const body = box()[1]!
+      expect(body.y).toBeGreaterThanOrEqual(heading!.y + heading!.h)
+      expect(body.y + body.h).toBeLessThanOrEqual(1080)
+      await add("text", "Add a subheading")
+      expect(box()[2]!.y).toBeGreaterThanOrEqual(body.y + body.h)
+
+      // No room is left, so the next two step aside and hide nothing whole.
+      await add("text", "Add a heading")
+      await add("text", "Add a heading")
+      const taken = box().map((b) => `${b.x},${b.y}`)
+      expect(new Set(taken).size).toBe(5)
+      expect(box()[3]).toEqual({ ...heading, x: heading!.x + 24, y: heading!.y + 24 })
+      expect(box().slice(0, 2)).toEqual([heading, body])
+    })
+
+    it.each([
+      ["shape", "elements", "Add square"],
+      ["photo", "uploads", "Add Photo to the slide"],
+      ["video", "uploads", "Add Clip to the slide"],
+    ] as const)("puts a %s added again a step aside of the first", async (_what, tab, tile) => {
+      act(() => ps().setActiveSlide(order()[1]!))
+      for (let i = 0; i < 3; i++) await add(tab, tile)
+      const { x, y } = els()[0]!
+      expect(els().map((e) => [e.x - x, e.y - y])).toEqual([
+        [0, 0],
+        [24, 24],
+        [48, 48],
+      ])
+    })
+
+    it("adds no video whose file can't be read, and says so", async () => {
+      act(() => studioUi.set({ tab: "uploads", drawerOpen: true, panel: null }))
+      const before = ps().draft
+      const tile = get("button", "Add Clip to the slide")
+      act(() => void tile.querySelector("video")!.dispatchEvent(new Event("error")))
+      click(tile)
+      expect(ps().draft).toBe(before)
+      expect(island.get().errors.at(-1)).toMatchObject({
+        title: "Couldn't use Clip",
+        detail:
+          "The file may be damaged or gone. Open it on this computer to check it, or add another copy.",
+      })
+    })
+
+    it("draws every shape on its tile, filled or as an outline", () => {
+      act(() => studioUi.set({ tab: "elements", drawerOpen: true, panel: null }))
+      for (const e of ELEMENTS) {
+        const icon = get("button", `Add ${e.label.toLowerCase()}`).querySelector<HTMLElement>(
+          "span[aria-hidden]",
+        )!
+        const filled = e.make(ps().draft!.master.shapeDefaults).fill !== "transparent"
+        const { background, border } = icon.style
+        expect([background !== "transparent", border.includes("solid")], e.label).toEqual([
+          filled,
+          !filled,
+        ])
+      }
+    })
+
+    it("leaves the keys in a field the operator went to while a photo loaded", async () => {
+      act(() => studioUi.set({ tab: "uploads", drawerOpen: true, panel: null }))
+      click(get("button", "Add Photo to the slide"))
+      click(get("button", /^Name: .*Rename$/))
+      const name = document.activeElement
+      expect(name?.tagName).toBe("INPUT")
+      await act(async () => loaded())
+      expect(els().some((e) => e.type === "image")).toBe(true)
+      expect(document.activeElement).toBe(name)
+    })
+
+    it("hands the keys to the canvas when a template is added as a new slide", () => {
+      act(() => studioUi.set({ tab: "templates", drawerOpen: true, panel: null }))
+      const add = all("button", /^Add .* as a new slide$/)[0]!
+      act(() => add.focus())
+      click(add)
+      expect(order()).toHaveLength(4)
+      expect(document.activeElement).toBe(canvas())
     })
   })
 
@@ -1061,7 +1753,9 @@ describe("SlidesStudio", () => {
       expect(ps().draft!.master.transition).toBeUndefined()
       act(() => studioUi.openPanel("transition"))
       // The Studio has no Flip chip, so the note names it and no chip claims to be on.
-      expect(studio().textContent).toContain("Flip (3D), the default in Screens.")
+      expect(studio().textContent).toContain(
+        "Flip (3D), the default in Screens. Pick one to give this slide its own.",
+      )
       const chips = TRANSITION_PRESETS.map((t) => get("button", t.label))
       expect(chips.filter((b) => b.getAttribute("aria-pressed") === "true")).toEqual([])
       expect(slideMenu(ps().activeSlideId!)).toContainEqual(
@@ -1073,6 +1767,258 @@ describe("SlidesStudio", () => {
       expect(active.transition?.type).toBe("fade")
       expect(get("button", "Fade").getAttribute("aria-pressed")).toBe("true")
       expect(studio().textContent).not.toContain("the default in Screens")
+    })
+  })
+
+  describe("a slide's own transition", () => {
+    const active = () => ps().draft!.slides.find((x) => x.id === ps().activeSlideId)!
+    const directions = () => all("button", /^Moves /)
+
+    beforeEach(() => act(() => studioUi.openPanel("transition")))
+
+    it("asks which way only for one that moves, and keeps the way picked", () => {
+      click(get("button", "Fade"))
+      expect(directions()).toHaveLength(0)
+      click(get("button", "Push"))
+      click(get("button", "Moves up"))
+      expect(active().transition).toMatchObject({ type: "slide", direction: "up" })
+      expect(directions().map((b) => b.getAttribute("aria-pressed"))).toEqual([
+        "false",
+        "false",
+        "true",
+        "false",
+      ])
+      click(get("button", "Slide"))
+      expect(active().transition).toMatchObject({ type: "cover", direction: "up" })
+    })
+
+    it("has no speed to set and nothing to play for None", () => {
+      const play = () => get("button", "Play") as HTMLButtonElement
+      click(get("button", "Fade"))
+      expect(all("slider", "Speed")).toHaveLength(1)
+      expect(play().disabled).toBe(false)
+      click(get("button", "None"))
+      expect(all("slider", "Speed")).toHaveLength(0)
+      expect(play().disabled).toBe(true)
+    })
+
+    it("goes on every slide from Use on all slides, in one undo step", () => {
+      click(get("button", "Zoom"))
+      const steps = ps().past.length
+      click(get("button", "Use on all slides"))
+      expect(ps().draft!.slides.map((x) => x.transition?.type)).toEqual(["zoom", "zoom", "zoom"])
+      expect(ps().past).toHaveLength(steps + 1)
+    })
+  })
+
+  describe("animate panel", () => {
+    // Picking an entrance plays it, which keeps the mouse off the slide for two seconds.
+    afterEach(() => usePresentationStore.setState({ buildPreviewing: false }))
+
+    const text = () => els().find((e) => e.type === "text")!
+    const NAMES = ["None", "Fade", "Pop", "Zoom", "Wipe", "Rise", "Slide in"]
+    const marked = () =>
+      NAMES.filter((n) => get("button", n).getAttribute("aria-pressed") === "true")
+    const open = (...ids: string[]) =>
+      act(() => {
+        ps().setSelection(ids)
+        studioUi.set({ panel: "animate" })
+      })
+
+    it("marks the entrance an item has, and None takes it away", () => {
+      open(text().id)
+      expect(marked()).toEqual(["None"])
+      expect((get("button", "Play") as HTMLButtonElement).disabled).toBe(true)
+      click(get("button", "Rise"))
+      expect(text().animation).toMatchObject({ type: "fly", direction: "up", trigger: "auto" })
+      expect(marked()).toEqual(["Rise"])
+      expect((get("button", "Play") as HTMLButtonElement).disabled).toBe(false)
+      click(get("button", "Slide in"))
+      expect(text().animation).toMatchObject({ type: "fly", direction: "left" })
+      expect(marked()).toEqual(["Slide in"])
+      click(get("button", "Zoom"))
+      expect(marked()).toEqual(["Zoom"])
+      click(get("button", "None"))
+      expect(text().animation).toBeUndefined()
+      expect(marked()).toEqual(["None"])
+    })
+
+    it("keeps its start, speed and delay when another entrance is picked", () => {
+      open(text().id)
+      click(get("button", "Fade"))
+      expect(get("button", "With the slide").getAttribute("aria-pressed")).toBe("true")
+      click(get("button", "On click"))
+      key(get("slider", "Speed"), "ArrowRight")
+      key(get("slider", "Delay"), "ArrowRight")
+      const set = { trigger: "click", durationMs: 600, delayMs: 100 }
+      expect(text().animation).toMatchObject({ type: "fade", ...set })
+      click(get("button", "Pop"))
+      expect(text().animation).toMatchObject({ type: "pop", ...set })
+      expect(get("button", "On click").getAttribute("aria-pressed")).toBe("true")
+    })
+
+    it("offers a line at a time for words alone, and an order for one item", () => {
+      const byLine = () =>
+        [...document.querySelectorAll("label")].some((l) => /One line/.test(l.textContent!))
+      open(text().id)
+      click(get("button", "Fade"))
+      expect([byLine(), all("group", "Animation order").length]).toEqual([true, 1])
+      open(shape().id)
+      click(get("button", "Fade"))
+      expect([byLine(), all("group", "Animation order").length]).toEqual([false, 1])
+      open(text().id, shape().id)
+      expect([byLine(), all("group", "Animation order").length]).toEqual([false, 0])
+    })
+
+    it("puts an item later in the order, and no later than last", () => {
+      open(text().id, shape().id)
+      click(get("button", "Fade"))
+      open(text().id)
+      click(get("button", "Bigger animation order"))
+      expect(text().animation?.order).toBe(1)
+      expect((get("button", "Bigger animation order") as HTMLButtonElement).disabled).toBe(true)
+    })
+  })
+
+  describe("effects panel", () => {
+    const text = () => els().find((e) => e.type === "text") as TextElement
+    const tile = (name: string) => get("button", `Ag${name}`)
+
+    beforeEach(() =>
+      act(() => {
+        ps().setSelection([text().id])
+        studioUi.openPanel("effects")
+      }),
+    )
+
+    it("shows on each tile the effect it gives, and plain words on None", () => {
+      const look = (name: string) => {
+        const { textShadow, webkitTextStroke } = tile(name).querySelector<HTMLElement>(
+          "span[style], [aria-hidden]",
+        )!.style
+        return `${textShadow}${webkitTextStroke}`
+      }
+      expect(look("None")).toBe("")
+      const drawn = ["Shadow", "Lift", "Glow", "Outline", "Hollow", "Echo", "Neon"].map(look)
+      expect(drawn).not.toContain("")
+      expect(new Set(drawn).size).toBe(7)
+    })
+
+    it("offers a strength and a colour only for an effect that uses them", () => {
+      const offers = () => [
+        all("slider", "Intensity").length === 1,
+        studio().textContent!.includes("Effect colour"),
+      ]
+      expect(offers()).toEqual([false, false])
+      click(tile("Glow"))
+      expect(offers()).toEqual([true, true])
+      // Lift is a soft shadow in black, whatever colour is picked.
+      click(tile("Lift"))
+      expect(offers()).toEqual([true, false])
+      click(tile("None"))
+      expect(text().effect).toBeNull()
+      expect(offers()).toEqual([false, false])
+    })
+
+    it("keeps the colour picked through another effect, until Auto lets it go", () => {
+      const auto = () => get("button", "Auto").getAttribute("aria-pressed")
+      click(tile("Glow"))
+      expect(auto()).toBe("true")
+      click(get("button", /ffb020/i))
+      expect(auto()).toBe("false")
+      click(tile("Neon"))
+      expect(text().effect).toMatchObject({ type: "neon", color: "#ffb020" })
+      click(get("button", "Auto"))
+      expect(text().effect?.color).toBeUndefined()
+      expect(auto()).toBe("true")
+    })
+  })
+
+  describe("the bar over the slide", () => {
+    const bars = () => all("toolbar", /tools$|^Locked item$/).map(nameOf)
+    const add = (type: string) => {
+      const el = Object.values(FIXTURE_ELEMENTS)
+        .flat()
+        .find((e) => e.type === type)!
+      act(() => ps().addElements([{ ...el }]))
+      return () => els().find((e) => e.type === type)!
+    }
+
+    it("has a video's own switches, and none of them for a table", () => {
+      add("table")
+      expect(bars()).toEqual(["Slide tools"])
+      add("video")
+      expect(bars()).toEqual(["Video tools"])
+    })
+
+    it("turns a video's repeat and sound on and off", () => {
+      const video = add("video") as () => { loop?: boolean; mute?: boolean }
+      const pressed = (name: string) => get("button", name).getAttribute("aria-pressed") === "true"
+      act(() => ps().updateElement(ps().selectedIds[0]!, { loop: false, mute: true }, false))
+      expect([pressed("Loop"), pressed("Sound")]).toEqual([false, false])
+      click(get("button", "Loop"))
+      click(get("button", "Sound"))
+      expect(video()).toMatchObject({ loop: true, mute: false })
+      expect([pressed("Loop"), pressed("Sound")]).toEqual([true, true])
+      click(get("button", "Sound"))
+      expect(video()).toMatchObject({ loop: true, mute: true })
+    })
+
+    it("widens a shape's border from its slider", () => {
+      act(() => ps().setSelection([shape().id]))
+      const width = () => (shape() as { strokeWidth?: number }).strokeWidth
+      const was = width()!
+      click(get("button", "Border and corners"))
+      key(get("slider", "Border width"), "ArrowRight")
+      expect(width()).toBe(was + 1)
+    })
+
+    it("offers only Unlock on a locked item, which brings its tools back", () => {
+      act(() => {
+        ps().commitElements((list) => toggleLockEls(list, [shape().id]))
+        ps().setSelection([shape().id])
+      })
+      expect(bars()).toEqual(["Locked item"])
+      click(get("button", "Unlock"))
+      expect(shape().locked).toBeFalsy()
+      expect(bars()).toEqual(["Shape tools"])
+    })
+
+    it("spaces three items evenly, and says when two are too few", () => {
+      act(() => {
+        addShape("circle")
+        ps().commitElements((list) => list.map((e, i) => ({ ...e, x: [0, 150, 900][i]!, w: 100 })))
+      })
+      const ids = els().map((e) => e.id)
+      const across = () => {
+        key(get("button", "Distribute"), "Enter")
+        return get("menuitem", "Space evenly across")
+      }
+      act(() => ps().setSelection(ids.slice(0, 2)))
+      expect(across().getAttribute("aria-disabled")).toBe("true")
+      expect(document.body.textContent).toContain("Pick three or more items")
+      key(get("menuitem", "Space evenly across"), "Escape")
+
+      act(() => ps().setSelection(ids))
+      click(across())
+      expect(els().map((e) => e.x)).toEqual([0, 450, 900])
+    })
+
+    it("changes the deck's shape from the menu, which ticks the one in use", () => {
+      const open = () => key(get("button", /^Slide shape: /), "Enter")
+      const ticked = () =>
+        all("menuitem", / · /)
+          .filter((m) => m.querySelector('[aria-label="On"]'))
+          .map((m) => nameOf(m).split(" · ")[0])
+      open()
+      expect(ticked()).toEqual(["16:9"])
+      click(get("menuitem", /^4:3 · Standard/))
+      expect(ps().draft!.size).toEqual({ w: 1440, h: 1080 })
+      expect(ps().past).toHaveLength(1)
+      expect(all("button", "Slide shape: 4:3")).toHaveLength(1)
+      open()
+      expect(ticked()).toEqual(["4:3"])
+      key(get("menuitem", /^4:3 · Standard/), "Escape")
     })
   })
 
@@ -1118,6 +2064,9 @@ describe("SlidesStudio", () => {
       expect(get("dialog", /^Preview, slide 2 of 2$/)).toBe(preview)
       expect(counter().textContent).toBe("2 of 2")
       expect(get("button", "Next slide").hasAttribute("disabled")).toBe(true)
+      // Back lands on the slide as it was left, then takes its builds off.
+      key(preview, "ArrowLeft")
+      expect(counter().textContent).toBe("1 of 2 · Build 1 of 1")
       key(preview, "ArrowLeft")
       expect(counter().textContent).toBe("1 of 2 · Build 0 of 1")
     })
@@ -1217,11 +2166,19 @@ describe("SlidesStudio", () => {
         expect(li.getAttribute("role")).toBe("presentation")
         const option = li.querySelector('[role="option"]')!
         expect(option.parentElement).toBe(li)
-        // The menu button sits beside the option, not inside it, and Tab reaches it.
-        const menu = [...li.querySelectorAll("button")].find((b) => nameOf(b) === "Slide options")!
+        // The menu button sits beside the option, not inside it.
+        const menu = [...li.querySelectorAll("button")].find((b) => nameOf(b).endsWith(" options"))!
         expect(option.contains(menu)).toBe(false)
-        expect(menu.tabIndex).toBe(0)
       }
+    })
+
+    it("has Tab go from the slide with focus to its own menu button, and skip the others", async () => {
+      const stops = () => all("button", /^Slide \d options$/).filter((b) => b.tabIndex === 0)
+      const first = openGrid()
+      expect(stops().map(nameOf)).toEqual(["Slide 1 options"])
+      key(first, "ArrowRight")
+      await frames()
+      expect(stops().map(nameOf)).toEqual(["Slide 2 options"])
     })
 
     it("marks the active slide when the grid opens, as the strip does", () => {
@@ -1236,6 +2193,70 @@ describe("SlidesStudio", () => {
       expect(first.className).not.toContain("ring-chalk")
     })
 
+    it("opens on a slide just added, so Delete can't take the one picked before it", async () => {
+      const [, second] = order()
+      click(get("button", /^Slide 2,/))
+      click(get("button", "Add slide"))
+      const added = ps().activeSlideId!
+      click(get("button", "Grid view"))
+      const tile = get("option", /^Slide 3,/)
+      expect(tile.getAttribute("aria-selected")).toBe("true")
+      expect(get("option", /^Slide 2,/).getAttribute("aria-selected")).toBe("false")
+      act(() => tile.focus())
+      key(tile, "Delete")
+      await frames()
+      expect(order()).toContain(second)
+      expect(order()).not.toContain(added)
+    })
+
+    it("picks a slide added from the grid, so Back to slide opens it", () => {
+      openGrid()
+      click(get("option", /^Slide 1,/))
+      click(get("button", "Add slide"))
+      const added = order()[3]
+      expect(get("option", /^Slide 4,/).getAttribute("aria-selected")).toBe("true")
+      expect(get("option", /^Slide 1,/).getAttribute("aria-selected")).toBe("false")
+      click(get("button", "Back to slide"))
+      expect(ps().activeSlideId).toBe(added)
+    })
+
+    it("hands the keys to a slide added from the grid, so Delete takes it off again", async () => {
+      openGrid()
+      const before = order()
+      const add = get("button", "Add slide")
+      act(() => add.focus())
+      click(add)
+      await frames()
+      expect(order()).toHaveLength(4)
+      key(document.activeElement!, "Delete")
+      expect(order()).toEqual(before)
+    })
+
+    it("opens a slide's menu on a right-click on its tile, for every slide picked with it", async () => {
+      const ids = order()
+      openGrid()
+      click(get("option", /^Slide 1,/))
+      click(get("option", /^Slide 2,/), { ctrlKey: true })
+      rightClick(get("option", /^Slide 3,/))
+      expect(get("menuitem", /^Delete/).textContent).toBe("DeleteDel")
+      key(get("menuitem", /^Delete/), "Escape")
+      rightClick(get("option", /^Slide 1,/))
+      click(get("menuitem", /^Delete 2 slides/))
+      await frames(3)
+      expect(order()).toEqual([ids[2]])
+    })
+
+    it("goes back to the picked slide when a drawer tab is pressed with the mouse", () => {
+      const ids = order()
+      openGrid()
+      click(get("option", /^Slide 2,/))
+      const tab = get("button", "Layers")
+      act(() => tab.focus())
+      click(tab, { detail: 1 })
+      key(document.activeElement!, "Delete")
+      expect(order()).toEqual([ids[0], ids[2]])
+    })
+
     it("keeps the active slide marked when another tile is selected", () => {
       ps().setActiveSlide(order()[1])
       click(get("button", "Grid view"))
@@ -1248,6 +2269,23 @@ describe("SlidesStudio", () => {
       expect(second.querySelector("[data-current-mark]")?.textContent).toBe("On canvas")
       expect(first.querySelector("[data-current-mark]")).toBeNull()
       expect(third.querySelector("[data-current-mark]")).toBeNull()
+    })
+
+    it("redraws only the tiles whose marks change when one is picked", () => {
+      openGrid()
+      click(get("option", /^Slide 1,/))
+      // Each tile reads its slide's items for its title every time it draws.
+      const drawn: number[] = []
+      ps().draft!.slides.forEach((s, i) => {
+        const { elements } = s
+        Object.defineProperty(s, "elements", {
+          get: () => (drawn.push(i + 1), elements),
+          configurable: true,
+          enumerable: true,
+        })
+      })
+      click(get("option", /^Slide 3,/))
+      expect([...new Set(drawn)]).toEqual([1, 3])
     })
 
     it("Esc goes back to the slide being edited, not the selected tile", async () => {
@@ -1288,7 +2326,7 @@ describe("SlidesStudio", () => {
       // The stage reports its size late, so the page is not there when Esc lands.
       const late: (() => void)[] = []
       globalThis.ResizeObserver = class extends SizedObserver {
-        observe(target: Element) {
+        override observe(target: Element) {
           late.push(() => super.observe(target))
         }
       } as unknown as typeof ResizeObserver
@@ -1323,6 +2361,60 @@ describe("SlidesStudio", () => {
       ])
     })
 
+    it.each([
+      ["Shift and an arrow", (el: Element) => key(el, "ArrowRight", { shiftKey: true })],
+      ["Shift and a click", () => click(get("option", /^Slide 2,/), { shiftKey: true })],
+    ])(
+      "picks from the slide with focus on %s, after a delete took the first one",
+      async (_, extend) => {
+        const first = openGrid()
+        key(first, "Enter", { shiftKey: false })
+        openGrid()
+        click(get("option", /^Slide 1,/))
+        key(get("option", /^Slide 1,/), "Delete")
+        await frames()
+        const [now, next] = order()
+        extend(document.activeElement!)
+        expect(studioUi.get().slideSel).toEqual([now, next])
+      },
+    )
+
+    it("picks from the slide already picked when the first click has Shift", () => {
+      const ids = order()
+      ps().setActiveSlide(ids[2]!)
+      openGrid()
+      click(get("option", /^Slide 2,/), { shiftKey: true })
+      expect(studioUi.get().slideSel).toEqual([ids[1], ids[2]])
+    })
+
+    it("picks from the slide Esc left picked", () => {
+      const ids = order()
+      const first = openGrid()
+      click(first)
+      key(first, "ArrowRight", { shiftKey: true })
+      const second = get("option", /^Slide 2,/)
+      key(second, "Escape")
+      expect(studioUi.get().slideSel).toEqual([ids[1]])
+      key(second, "ArrowRight", { shiftKey: true })
+      expect(studioUi.get().slideSel).toEqual([ids[1], ids[2]])
+    })
+
+    it("closes the side panel, which has nothing to set in the grid", () => {
+      act(() => studioUi.set({ panel: "adjust" }))
+      openGrid()
+      expect(studioUi.get().panel).toBeNull()
+    })
+
+    it("says a deck keeps one slide when Del would take them all", () => {
+      act(() => island.reset())
+      const ids = order()
+      const first = openGrid()
+      key(first, "a", { ctrlKey: true })
+      key(first, "Delete")
+      expect(order()).toEqual(ids)
+      expect(island.get().notice?.title).toBe("A deck keeps at least one slide")
+    })
+
     it("reorders with Ctrl and the arrows and says where the slide went", async () => {
       const ids = order()
       const first = openGrid()
@@ -1331,6 +2423,102 @@ describe("SlidesStudio", () => {
       expect(order()).toEqual([ids[1], ids[0], ids[2]])
       expect(get("status", "Moved to position 2")).toBeTruthy()
       expect(nameOf(document.activeElement!)).toMatch(/^Slide 2,/)
+    })
+
+    it("drags every slide picked, or just the one held when it isn't picked", () => {
+      const ids = order()
+      const tile = (n: number) => get("option", new RegExp(`^Slide ${n},`))
+      key(openGrid(), "ArrowRight", { shiftKey: true })
+      dragSlide(tile(1), tile(3), "after")
+      expect(order()).toEqual([ids[2], ids[0], ids[1]])
+      expect(get("status", "Moved 2 slides to position 2")).toBeTruthy()
+      dragSlide(tile(1), tile(2), "after")
+      expect(order()).toEqual([ids[0], ids[2], ids[1]])
+    })
+
+    it("takes a slide let go on the landing line between two tiles", () => {
+      const ids = order()
+      const tile = (n: number) => get("option", new RegExp(`^Slide ${n},`))
+      openGrid()
+      dragSlide(tile(1), tile(2), "after", "drop", tile(1).closest("ul")!)
+      expect(order()).toEqual([ids[1], ids[0], ids[2]])
+    })
+
+    it("shows one landing line, before the next tile or after the last one", () => {
+      const tile = (n: number) => get("option", new RegExp(`^Slide ${n},`))
+      openGrid()
+      const lines = () =>
+        [1, 2, 3].map((n) => {
+          const line = tile(n).closest("li")!.querySelector("span.bg-action")
+          if (!line) return null
+          return line.className.includes("-left-") ? "before" : "after"
+        })
+      dragSlide(tile(3), tile(1), "after", "dragover")
+      expect(lines()).toEqual([null, "before", null])
+      dragSlide(tile(1), tile(3), "after", "dragover")
+      expect(lines()).toEqual([null, null, "after"])
+      dragSlide(tile(1), tile(3), "after", "dragend")
+      expect(lines()).toEqual([null, null, null])
+    })
+
+    it("moves and deletes only the slide with focus when it isn't one of those picked", () => {
+      const ids = order()
+      const first = openGrid()
+      key(first, "a", { ctrlKey: true })
+      key(first, " ")
+      key(first, "ArrowRight", { ctrlKey: true })
+      expect(order()).toEqual([ids[1], ids[0], ids[2]])
+      key(first, "Delete")
+      expect(order()).toEqual([ids[1], ids[2]])
+    })
+
+    it("puts the keys on the slide after the gap when several go", async () => {
+      act(() => ps().duplicateSlides(order()))
+      const ids = order()
+      openGrid()
+      click(get("option", /^Slide 2,/))
+      click(get("option", /^Slide 4,/), { shiftKey: true })
+      act(() => get("option", /^Slide 4,/).focus())
+      key(get("option", /^Slide 4,/), "Delete")
+      await frames()
+      expect(order()).toEqual([ids[0], ids[4], ids[5]])
+      expect(document.activeElement?.getAttribute("data-grid-button")).toBe(ids[4])
+    })
+
+    it("duplicates and deletes every slide picked", () => {
+      const ids = order()
+      const first = openGrid()
+      key(first, "ArrowRight", { shiftKey: true })
+      key(first, "d", { ctrlKey: true })
+      expect(order()).toHaveLength(5)
+      key(first, "Delete")
+      const left = order()
+      expect(left).toHaveLength(3)
+      expect(left).not.toContain(ids[0])
+      expect(left).not.toContain(ids[1])
+    })
+
+    it("keeps the keys on a slide after a delete from a slide's menu or the bar", async () => {
+      const ids = order()
+      openGrid()
+      const dots = document.querySelector<HTMLElement>(
+        `[data-grid-slide="${ids[0]}"] [aria-label$=" options"]`,
+      )!
+      act(() => dots.focus())
+      key(dots, "Enter")
+      click(get("menuitem", /^Delete/))
+      await frames(3)
+      expect(order()).toEqual([ids[1], ids[2]])
+      expect(nameOf(document.activeElement!)).toMatch(/^Slide 1,/)
+
+      act(() => ps().duplicateSlides(order()))
+      key(document.activeElement!, "ArrowRight", { shiftKey: true })
+      const bar = get("button", "Delete")
+      act(() => bar.focus())
+      click(bar)
+      await frames(3)
+      expect(order()).toHaveLength(2)
+      expect(nameOf(document.activeElement!)).toMatch(/^Slide \d,/)
     })
   })
 
@@ -1347,12 +2535,306 @@ describe("SlidesStudio", () => {
       expect(get("status", "Moved to position 1")).toBeTruthy()
     })
 
+    it("has one menu button that Tab stops at, the slide being edited's", () => {
+      const stops = () => all("button", /^Slide \d options$/).filter((b) => b.tabIndex === 0)
+      expect(stops().map(nameOf)).toEqual(["Slide 1 options"])
+      key(get("button", /^Slide 1,/), "ArrowRight")
+      expect(stops().map(nameOf)).toEqual(["Slide 2 options"])
+    })
+
     it("steps between slides with the arrows", () => {
       const ids = order()
       const strip = get("button", /^Slide 1,/)
       act(() => strip.focus())
       key(strip, "ArrowRight")
       expect(ps().activeSlideId).toBe(ids[1])
+    })
+
+    it("puts a dragged slide where it is dropped, in one undo step", () => {
+      const ids = order()
+      const strip = (n: number) => get("button", new RegExp(`^Slide ${n},`))
+      const steps = ps().past.length
+      dragSlide(strip(1), strip(2), "after")
+      expect(order()).toEqual([ids[1], ids[0], ids[2]])
+      expect(ps().past).toHaveLength(steps + 1)
+      dragSlide(strip(3), strip(1), "before")
+      expect(order()).toEqual([ids[2], ids[1], ids[0]])
+      dragSlide(strip(1), strip(3), "after", "dragend")
+      expect(order()).toEqual([ids[2], ids[1], ids[0]])
+    })
+
+    it("takes a slide let go on the landing line in the strip", () => {
+      const ids = order()
+      const strip = (n: number) => get("button", new RegExp(`^Slide ${n},`))
+      dragSlide(strip(1), strip(2), "after", "drop", get("group", /^Slides\. Arrows/))
+      expect(order()).toEqual([ids[1], ids[0], ids[2]])
+    })
+
+    /** The slide whose thumb has focus in the strip. */
+    const onThumb = () => document.activeElement?.getAttribute("data-strip-button")
+    /** Press an entry in the "…" menu of a slide in the strip. */
+    function fromMenu(id: string, entry: RegExp) {
+      const dots = document.querySelector<HTMLElement>(
+        `[data-strip-slide="${id}"] [aria-label$=" options"]`,
+      )!
+      act(() => dots.focus())
+      key(dots, "Enter")
+      click(get("menuitem", entry))
+    }
+
+    it("says the menu closed when the slide goes and takes the menu with it", async () => {
+      const [first] = order()
+      fromMenu(first!, /^Delete/)
+      await frames(3)
+      expect(order()).not.toContain(first)
+      expect(studioUi.get().menuOpen).toBe(false)
+    })
+
+    it("names no keys in a slide's menu that only work in the grid", async () => {
+      const ids = order()
+      const dots = document.querySelector<HTMLElement>(
+        `[data-strip-slide="${ids[0]}"] [aria-label$=" options"]`,
+      )!
+      act(() => dots.focus())
+      key(dots, "Enter")
+      expect(get("menuitem", /^Duplicate/).textContent).toBe("Duplicate")
+      expect(get("menuitem", /^Delete/).textContent).toBe("Delete")
+    })
+
+    it("hands the keys to the slide being edited when Grid view opens", async () => {
+      const button = get("button", "Grid view")
+      act(() => button.focus())
+      click(button)
+      await frames(3)
+      expect(document.activeElement?.getAttribute("data-grid-button")).toBe(ps().activeSlideId)
+    })
+
+    it("hands the keys to the canvas when the library folds away", async () => {
+      const button = get("button", "Fold the library away")
+      act(() => button.focus())
+      click(button)
+      await frames(3)
+      expect(studioUi.get().drawerOpen).toBe(false)
+      expect(document.activeElement).toBe(canvas())
+    })
+
+    it("keeps focus on the slide it steps to or moves", async () => {
+      const ids = order()
+      const strip = get("button", /^Slide 1,/)
+      act(() => strip.focus())
+      key(strip, "ArrowRight")
+      await frames()
+      expect(onThumb()).toBe(ids[1])
+      key(document.activeElement!, "ArrowRight", { altKey: true })
+      await frames()
+      expect(order()).toEqual([ids[0], ids[2], ids[1]])
+      expect(onThumb()).toBe(ids[1])
+      // Past the end it stays where it is and takes no undo step.
+      const steps = ps().past.length
+      key(document.activeElement!, "ArrowRight", { altKey: true })
+      await frames()
+      expect(order()).toEqual([ids[0], ids[2], ids[1]])
+      expect(ps().past).toHaveLength(steps)
+      key(document.activeElement!, "z", { ctrlKey: true })
+      await frames()
+      expect(order()).toEqual(ids)
+      expect(onThumb()).toBe(ids[1])
+    })
+
+    it("takes the keys along to the slide Undo brings back", async () => {
+      const ids = order()
+      click(get("button", /^Slide 2,/))
+      act(() => get("button", /^Slide 2,/).focus())
+      key(document.activeElement!, "Delete")
+      await frames()
+      expect(onThumb()).toBe(ids[2])
+      key(document.activeElement!, "z", { ctrlKey: true })
+      await frames()
+      expect(ps().activeSlideId).toBe(ids[1])
+      expect(onThumb()).toBe(ids[1])
+      // So Delete takes the slide on the canvas again, not the one after it.
+      key(document.activeElement!, "Delete")
+      expect(order()).toEqual([ids[0], ids[2]])
+    })
+
+    it("deletes the slide with the keys on Delete, and goes to the one in its place", async () => {
+      const ids = order()
+      click(get("button", /^Slide 2,/))
+      act(() => get("button", /^Slide 2,/).focus())
+      key(document.activeElement!, "Delete")
+      await frames()
+      expect(order()).toEqual([ids[0], ids[2]])
+      expect(ps().activeSlideId).toBe(ids[2])
+      expect(onThumb()).toBe(ids[2])
+      expect(get("status", "Slide deleted")).toBeTruthy()
+      key(document.activeElement!, "Backspace")
+      await frames()
+      expect(order()).toEqual([ids[0]])
+      expect(onThumb()).toBe(ids[0])
+      // The last slide stays, and Hark says why.
+      key(document.activeElement!, "Delete")
+      expect(order()).toEqual([ids[0]])
+      expect(island.get().notice?.title).toBe("A deck keeps at least one slide")
+      key(document.activeElement!, "z", { ctrlKey: true })
+      key(document.activeElement!, "z", { ctrlKey: true })
+      expect(order()).toEqual(ids)
+    })
+
+    it("gives the keys to a slide that Add slide makes, so Delete takes it away again", async () => {
+      const ids = order()
+      const add = get("button", "Add slide")
+      act(() => add.focus())
+      click(add)
+      await frames()
+      expect(order()).toHaveLength(4)
+      expect(onThumb()).toBe(ps().activeSlideId)
+      key(document.activeElement!, "Delete")
+      expect(order()).toEqual(ids)
+    })
+
+    it("opens a slide's menu on a right-click on its picture", async () => {
+      const ids = order()
+      rightClick(get("button", /^Slide 2,/))
+      expect(document.body.textContent).toContain("Slide 2 · ")
+      click(get("menuitem", /^Delete/))
+      await frames(3)
+      expect(order()).toEqual([ids[0], ids[2]])
+      expect(studioUi.get().menuOpen).toBe(false)
+    })
+
+    it("has no menu on a right-click between slides", () => {
+      rightClick(get("group", /^Slides\. Arrows/))
+      expect(all("menuitem", /^Delete/)).toHaveLength(0)
+    })
+
+    it("deletes the slide its menu is on, opens the one in its place, and undo brings it back", async () => {
+      const ids = order()
+      fromMenu(ids[0]!, /^Delete/)
+      await frames(3)
+      expect(order()).toEqual([ids[1], ids[2]])
+      expect(ps().activeSlideId).toBe(ids[1])
+      // The menu went with its slide, so the keys go back to the canvas.
+      expect(document.activeElement).toBe(canvas())
+      key(canvas(), "z", { ctrlKey: true })
+      expect(order()).toEqual(ids)
+      expect(ps().activeSlideId).toBe(ids[0])
+    })
+
+    it("duplicates the slide its menu is on and opens the copy", async () => {
+      const ids = order()
+      fromMenu(ids[0]!, /^Duplicate/)
+      await frames(3)
+      expect(order()).toHaveLength(4)
+      expect([order()[0], ...order().slice(2)]).toEqual(ids)
+      expect(ps().activeSlideId).toBe(order()[1])
+    })
+
+    it("acts on every slide picked in the grid, and only on one that isn't picked", async () => {
+      const ids = order()
+      act(() => studioUi.set({ slideSel: [ids[0]!, ids[1]!] }))
+      fromMenu(ids[2]!, /^Hide slide$/)
+      await frames(3)
+      expect(ps().draft!.slides.map((x) => !!x.hidden)).toEqual([false, false, true])
+      fromMenu(ids[0]!, /^Delete 2 slides/)
+      await frames(3)
+      expect(order()).toEqual([ids[2]])
+    })
+
+    describe("with more slides than fit", () => {
+      const list = () => get("group", /^Slides\./)
+      const arrow = (way: "left" | "right") => {
+        const b = document.querySelector<HTMLElement>(`[aria-label="Scroll slides ${way}"]`)
+        return !!b && !b.hidden
+      }
+      /** jsdom lays nothing out: 132 px slides, 14 apart, in 600 px less 40 for each arrow. */
+      const PAD = 8
+      let width = 600
+      const room = () => width - (arrow("left") ? 40 : 0) - (arrow("right") ? 40 : 0)
+      const edgesOf = (i: number) => ({ left: PAD + i * 146, right: PAD + i * 146 + 132 })
+      const inView = (i: number) =>
+        edgesOf(i).left >= list().scrollLeft && edgesOf(i).right <= list().scrollLeft + room()
+
+      let layout: { mockRestore: () => void }[]
+      beforeEach(() => {
+        width = 600
+        const scrolls = vi.spyOn(Element.prototype, "scrollIntoView")
+        layout = [
+          scrolls,
+          vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(room),
+          vi
+            .spyOn(Element.prototype, "scrollWidth", "get")
+            .mockImplementation(() => edgesOf(order().length - 1).right + PAD),
+        ]
+        scrolls.mockImplementation(function (this: Element) {
+          const id = this.closest<HTMLElement>("[data-strip-slide]")?.dataset.stripSlide
+          if (!id) return
+          const { left, right } = edgesOf(order().indexOf(id))
+          const pad = list().classList.contains("scroll-px-2") ? PAD : 0
+          const was = list().scrollLeft
+          if (left - pad < was) list().scrollLeft = left - pad
+          else if (right + pad > was + room()) list().scrollLeft = right + pad - room()
+          if (list().scrollLeft !== was) list().dispatchEvent(new Event("scroll"))
+        })
+      })
+      afterEach(() => layout.forEach((spy) => spy.mockRestore()))
+
+      it("brings an added slide into view and shows the way back", () => {
+        expect(arrow("left") || arrow("right")).toBe(false)
+        act(() => ps().setActiveSlide(order()[2]!))
+        for (let i = 3; i < 8; i++) {
+          click(get("button", "Add slide"))
+          expect(ps().activeSlideId).toBe(order()[i])
+          expect(inView(i)).toBe(true)
+        }
+        expect(arrow("left")).toBe(true)
+        expect(arrow("right")).toBe(false)
+      })
+
+      it("keeps the slide on the canvas in view when a drawer takes room from the strip", () => {
+        act(() => ps().duplicateSlides(order()))
+        act(() => ps().setActiveSlide(order()[5]!))
+        expect(inView(5)).toBe(true)
+        width = 380
+        resized(list().parentElement!, list())
+        expect(inView(5)).toBe(true)
+        expect(arrow("left")).toBe(true)
+        expect(arrow("right")).toBe(false)
+      })
+
+      it("leaves the strip where it was scrolled to by hand", () => {
+        act(() => ps().duplicateSlides(order()))
+        act(() => ps().setActiveSlide(order()[0]!))
+        list().scrollLeft = 200
+        act(() => void list().dispatchEvent(new Event("scroll")))
+        expect(arrow("left")).toBe(true)
+        // The arrow that came takes some of the strip's own width.
+        resized(list())
+        expect(list().scrollLeft).toBe(200)
+        expect(inView(0)).toBe(false)
+      })
+
+      it("shows the arrow for slides added out of view", () => {
+        act(() => ps().duplicateSlides(order()))
+        act(() => ps().setActiveSlide(order()[0]!))
+        expect(inView(0)).toBe(true)
+        expect(arrow("left")).toBe(false)
+        expect(arrow("right")).toBe(true)
+      })
+
+      it("shows the whole last slide on End, and the first on Home", async () => {
+        act(() => ps().duplicateSlides(order()))
+        act(() => ps().setActiveSlide(order()[0]!))
+        const first = get("button", /^Slide 1,/)
+        act(() => first.focus())
+        key(first, "End")
+        await frames()
+        expect(inView(5)).toBe(true)
+        expect(arrow("right")).toBe(false)
+        key(get("button", /^Slide 6,/), "Home")
+        await frames()
+        expect(inView(0)).toBe(true)
+        expect(arrow("left")).toBe(false)
+      })
     })
   })
 
@@ -2077,6 +3559,61 @@ describe("SlidesStudio", () => {
       expect(hex.value).toBe("#FFFFFF")
     })
 
+    it("drops a typed hex on Esc, and closing the field sends nothing", () => {
+      act(() => ps().updateElement(text().id, { color: "#ffffff" }, false))
+      act(() => ps().setSelection([text().id]))
+      click(get("button", "Text colour"))
+      const hex = () => document.querySelector<HTMLInputElement>('input[aria-label="Hex colour"]')!
+      act(() => {
+        hex().focus()
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+          hex(),
+          "#00ff00",
+        )
+        hex().dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      const field = hex()
+      act(() => {
+        field.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+        )
+        // The blur can come before the field has drawn itself again.
+        field.dispatchEvent(new FocusEvent("focusout", { bubbles: true }))
+      })
+      expect(text().color).toBe("#ffffff")
+      if (field.isConnected) expect(field.value).toBe("#FFFFFF")
+    })
+
+    it("moves through the fonts with the arrows from one Tab stop, and Enter picks", () => {
+      act(() => ps().updateElement(text().id, { fontFamily: "Inter" }, false))
+      act(() => ps().setSelection([text().id]))
+      click(get("button", /^Font: /))
+      const options = () => all("option", /./)
+      const stops = () => options().filter((o) => o.tabIndex === 0)
+      expect(stops()).toHaveLength(1)
+      expect(stops()[0].getAttribute("aria-selected")).toBe("true")
+      const [first, second] = options()
+      act(() => first.focus())
+      key(first, "ArrowDown")
+      expect(document.activeElement).toBe(second)
+      expect(stops()).toEqual([second])
+      key(second, "End")
+      expect(document.activeElement).toBe(options().at(-1))
+      expect(text().fontFamily).toBe("Inter")
+    })
+
+    it("goes from the font search to the list with Down, where Tab would land", () => {
+      act(() => ps().updateElement(text().id, { fontFamily: "Inter" }, false))
+      act(() => ps().setSelection([text().id]))
+      click(get("button", /^Font: /))
+      const search = document.querySelector<HTMLElement>('input[aria-label="Search fonts"]')!
+      act(() => search.focus())
+      key(search, "ArrowDown")
+      expect(document.activeElement?.getAttribute("role")).toBe("option")
+      expect(document.activeElement?.getAttribute("aria-selected")).toBe("true")
+      expect(text().fontFamily).toBe("Inter")
+    })
+
     it("sends a hex typed again after a swatch changed the colour Enter sent", () => {
       act(() => ps().updateElement(text().id, { color: "#ffffff" }, false))
       act(() => ps().setSelection([text().id]))
@@ -2528,6 +4065,40 @@ describe("SlidesStudio", () => {
         expect(runs()).toEqual([[{ text: "x" }]])
       })
 
+      it("drops the typing it took back once something else is typed", () => {
+        const box = openBox([{ runs: [{ text: "x" }] }])
+        selectFrom([textNodes(box)[0], 0])
+        typeIn(box, "Gra")
+        key(box, "z", { ctrlKey: true })
+        expect(runs()).toEqual([[{ text: "x" }]])
+        typeIn(box, "Ho")
+        key(box, "z", { ctrlKey: true, shiftKey: true })
+        expect(runs()).toEqual([[{ text: "Hox" }]])
+      })
+
+      it("puts a word moved inside the box back in one step", () => {
+        const box = openBox([
+          { runs: [{ text: "Grace to you" }] },
+          { runs: [{ text: "and peace" }] },
+        ])
+        const was = runs()
+        const browser = (inputType: string, edit: () => void) =>
+          act(() => {
+            box.dispatchEvent(new InputEvent("beforeinput", { inputType, bubbles: true }))
+            edit()
+            box.dispatchEvent(new InputEvent("input", { inputType, bubbles: true }))
+          })
+        // The browser takes the word out, moves the caret to the drop, then puts it in.
+        selectWord(box, "to ")
+        browser("deleteByDrag", () => window.getSelection()!.getRangeAt(0).deleteContents())
+        const second = textNodes(box).at(-1)!
+        selectFrom([second, 4])
+        browser("insertFromDrop", () => second.insertData(4, "to "))
+        expect(runs()).toEqual([[{ text: "Grace you" }], [{ text: "and to peace" }]])
+        key(box, "z", { ctrlKey: true })
+        expect(runs()).toEqual(was)
+      })
+
       it("answers the browser's own undo and redo, as from the Edit menu", () => {
         const box = openBox([{ runs: [{ text: "Grace" }] }])
         selectWord(box, "Grace")
@@ -2609,6 +4180,14 @@ describe("SlidesStudio", () => {
         expect(saved()).toBe(typed)
       })
 
+      it("keeps the box open when there is nothing to undo or redo", () => {
+        openBox([{ runs: [{ text: "Grace" }] }])
+        press()
+        expect(studioUi.get().editingTextId).toBe(text().id)
+        press(true)
+        expect(studioUi.get().editingTextId).toBe(text().id)
+      })
+
       it("restores the typing in the open box, the deck and the closed slide", () => {
         act(() => ps().updateElement(shape().id, { x: shape().x + 40 }))
         const box = openBox([{ runs: [{ text: "Grace" }] }])
@@ -2626,6 +4205,92 @@ describe("SlidesStudio", () => {
         expect(saved()).toBe("Grace!")
         const shown = document.querySelector(`[data-eid="${text().id}"]`)!
         expect(shown.textContent).toBe("Grace!")
+      })
+    })
+
+    describe("the keys for bold, italic and underline", () => {
+      const pressed = (name: string) => get("button", name).getAttribute("aria-pressed")
+
+      it.each([
+        ["Bold", "b"],
+        ["Italic", "i"],
+        ["Underline", "u"],
+      ])("%s follows its key while typing", (name, letter) => {
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        // As WebKit has it: Ctrl+B and Ctrl+I restyle the words and Ctrl+U does nothing.
+        const on = new Set<string>()
+        const toggle = (cmd: string) => on.delete(cmd) || !!on.add(cmd)
+        const exec = vi.spyOn(document, "execCommand").mockImplementation(toggle)
+        const state = vi
+          .spyOn(document, "queryCommandState")
+          .mockImplementation((cmd) => on.has(cmd) || !!box.querySelector(`[style*=${cmd}]`))
+        const press = () => {
+          const ev = new KeyboardEvent("keydown", {
+            key: letter,
+            ctrlKey: true,
+            bubbles: true,
+            cancelable: true,
+          })
+          act(() => void box.dispatchEvent(ev))
+          if (ev.defaultPrevented || letter === "u") return
+          toggle(name.toLowerCase())
+          act(() => void box.dispatchEvent(new Event("input", { bubbles: true })))
+        }
+        try {
+          selectFrom([textNodes(box)[0], 0], [textNodes(box)[0], 5])
+          expect(pressed(name)).toBe("false")
+          press()
+          expect(pressed(name)).toBe("true")
+          press()
+          expect(pressed(name)).toBe("false")
+        } finally {
+          exec.mockRestore()
+          state.mockRestore()
+        }
+      })
+
+      it("Bold follows the caret between plain and bold words", () => {
+        const box = openBox([
+          { runs: [{ text: "Grace " }, { text: "to", fontWeight: 700 }, { text: " you" }] },
+        ])
+        // jsdom answers no queryCommandState, so this reads the word at the caret.
+        const state = vi.spyOn(document, "queryCommandState").mockImplementation((cmd) => {
+          const at = window.getSelection()!.anchorNode?.parentElement?.closest("span")
+          return cmd === "bold" && at?.style.fontWeight === "700"
+        })
+        try {
+          for (const [word, on] of [
+            ["Grace ", "false"],
+            ["to", "true"],
+            [" you", "false"],
+          ]) {
+            selectFrom([textNodes(box).find((n) => n.data === word)!, 1])
+            expect(pressed("Bold")).toBe(on)
+          }
+        } finally {
+          state.mockRestore()
+        }
+      })
+
+      it("do for a picked box what the buttons say they do", () => {
+        const c = focusCanvas()
+        act(() => ps().updateElement(text().id, { fontWeight: 400 }, false))
+        act(() => ps().setSelection([text().id]))
+        const keys = { Bold: "b", Italic: "i", Underline: "u" }
+        for (const [name, letter] of Object.entries(keys)) {
+          key(c, letter, { ctrlKey: true })
+          expect(pressed(name)).toBe("true")
+        }
+        expect(text()).toMatchObject({ fontWeight: 700, italic: true, underline: true })
+        expect(ps().past).toHaveLength(3)
+        for (const [name, letter] of Object.entries(keys)) {
+          key(c, letter, { ctrlKey: true })
+          expect(pressed(name)).toBe("false")
+        }
+        expect(text()).toMatchObject({ fontWeight: 400, italic: false, underline: false })
+        act(() => ps().commitElements((list) => toggleLockEls(list, [text().id])))
+        key(c, "b", { ctrlKey: true })
+        expect(text().fontWeight).toBe(400)
       })
     })
 
@@ -2674,6 +4339,16 @@ describe("SlidesStudio", () => {
         typeIn(box, "z")
         expect(runs()).toEqual([[{ text: "Grzace" }]])
         expect(text().underline).toBe(false)
+      })
+
+      it("leaves the words plain after an undo in a box that never set an underline", () => {
+        act(() => ps().updateElement(text().id, { underline: undefined }, false))
+        const box = openBox([{ runs: [{ text: "Grace" }] }])
+        selectFrom([textNodes(box)[0], 5])
+        typeIn(box, " abc")
+        key(box, "z", { ctrlKey: true })
+        expect(runs()).toEqual([[{ text: "Grace" }]])
+        expect(text().underline).toBeFalsy()
       })
 
       it("undoes a caret's underline change as its own step and keeps the typing", () => {
@@ -2836,6 +4511,15 @@ describe("SlidesStudio", () => {
         key(box, "z", { ctrlKey: true, shiftKey: true })
         key(box, "Escape")
         expect([drawn("Grace "), drawn("to"), drawn(" you")]).toEqual([true, false, true])
+      })
+
+      it("leaves a word its colour when its underline goes", () => {
+        const box = openBox([
+          { runs: [{ text: "Grace " }, { text: "to", underline: true, color: "#ff0000" }] },
+        ])
+        selectWord(box, "to")
+        click(get("button", "Underline"))
+        expect(runs()).toEqual([[{ text: "Grace " }, { text: "to", color: "#ff0000" }]])
       })
 
       it("opens a box with a run that has it off without drawing it there", () => {
@@ -3080,6 +4764,17 @@ describe("SlidesStudio", () => {
     })
   })
 
+  it("saves the name on Enter and leaves the field closed", () => {
+    click(get("button", /^Name: .*Rename$/))
+    studio().querySelector<HTMLInputElement>('input[aria-label="Name"]')!.value = "Harvest Sunday"
+    enter(act)
+    expect(studio().querySelector('input[aria-label="Name"]')).toBeNull()
+    expect(document.activeElement).toBe(get("button", "Name: Harvest Sunday. Rename"))
+    // The name has the keys again, so the next Enter does rename.
+    enter(act)
+    expect(document.activeElement).toBe(studio().querySelector('input[aria-label="Name"]'))
+  })
+
   it("quitting while the name field has focus saves the name typed in it", async () => {
     const id = ps().draft!.id
     click(get("button", /^Name: .*Rename$/))
@@ -3102,36 +4797,76 @@ describe("SlidesStudio", () => {
     expect(saved?.title).toBe("Harvest Sunday")
   })
 
+  describe("closing", () => {
+    /** Close the Studio, then open it again from `opener` as its own button would. */
+    async function openFrom(opener: HTMLElement) {
+      act(() => ps().closeEditor())
+      opener.focus()
+      act(() => openDeck())
+      await vi.waitFor(() => expect(document.activeElement).toBe(pageOf()))
+    }
+    const pageOf = () => document.querySelector("[data-studio-canvas]")
+    let opener: HTMLButtonElement
+    beforeEach(() => {
+      opener = document.body.appendChild(document.createElement("button"))
+    })
+    afterEach(() => opener.remove())
+
+    it("gives the keys back to what opened it", async () => {
+      await openFrom(opener)
+      act(() => ps().closeEditor())
+      await vi.waitFor(() => expect(document.activeElement).toBe(opener))
+    })
+
+    it("gives the keys to the dialog it was opened from when its button has gone", async () => {
+      const library = document.body.appendChild(document.createElement("div"))
+      library.dataset.slot = "dialog-content"
+      library.dataset.state = "open"
+      library.tabIndex = -1
+      library.append(opener)
+      await openFrom(opener)
+      opener.remove()
+      act(() => ps().closeEditor())
+      await vi.waitFor(() => expect(document.activeElement).toBe(library))
+      library.remove()
+    })
+  })
+
   describe("adding a photo from Uploads", () => {
     // Photos load their size before they are added. Each load waits here
     // until the test finishes it.
     const loads: (() => void)[] = []
+    /** Photos in the library, named as given. */
+    const photos = (...names: string[]) =>
+      names.map(
+        (name) =>
+          ({
+            id: name,
+            kind: "image",
+            src: `${name.toLowerCase()}.png`,
+            path: `/media/${name.toLowerCase()}.png`,
+            name,
+            fit: "cover",
+            loop: false,
+            mute: false,
+          }) as never,
+      )
+    /** The photo's file is damaged, so its loads fail. */
+    let damaged = false
     const RealImage = globalThis.Image
     beforeEach(() => {
       loads.length = 0
+      damaged = false
       globalThis.Image = class {
         naturalWidth = 1600
         naturalHeight = 900
         onload: (() => void) | null = null
         onerror: (() => void) | null = null
         set src(_: string) {
-          loads.push(() => this.onload?.())
+          loads.push(() => (damaged ? this.onerror : this.onload)?.())
         }
       } as unknown as typeof Image
-      useMediaStore.setState({
-        items: [
-          {
-            id: "m1",
-            kind: "image",
-            src: "photo.png",
-            path: "/media/photo.png",
-            name: "Photo",
-            fit: "cover",
-            loop: false,
-            mute: false,
-          } as never,
-        ],
-      })
+      useMediaStore.setState({ items: photos("Photo", "Other") })
       act(() => studioUi.openTab("uploads"))
     })
     afterEach(() => {
@@ -3162,6 +4897,91 @@ describe("SlidesStudio", () => {
 
       expect(ps().draft!.id).toBe(other)
       expect(ps().draft!.slides.flatMap((x) => x.elements)).toEqual([])
+    })
+
+    it.each([
+      ["on the slide", "uploads", "Add Photo to the slide"],
+      ["behind the words", "background", "Use Photo as the background"],
+    ] as const)("puts no damaged photo %s, and says so", async (_where, tab, tile) => {
+      damaged = true
+      const before = ps().draft
+      act(() => studioUi.set({ tab, drawerOpen: true, panel: null }))
+      click(get("button", tile))
+      await act(async () => loads.forEach((done) => done()))
+
+      expect(ps().draft).toBe(before)
+      expect(island.get().errors.at(-1)).toMatchObject({
+        title: "Couldn't use Photo",
+        detail:
+          "The file may be damaged or gone. Open it on this computer to check it, or add another copy.",
+      })
+    })
+
+    it("takes the last photo's notice away once another goes in", async () => {
+      damaged = true
+      click(get("button", "Add Photo to the slide"))
+      await act(async () => loads.splice(0).forEach((done) => done()))
+      expect(island.get().errors).toHaveLength(1)
+      damaged = false
+      click(get("button", "Add Other to the slide"))
+      await act(async () => loads.splice(0).forEach((done) => done()))
+      expect(island.get().errors).toEqual([])
+    })
+
+    describe("as the background", () => {
+      const background = (id: string) => ps().draft!.slides.find((x) => x.id === id)!.background
+      beforeEach(() => act(() => studioUi.openTab("background")))
+
+      it("lands on the slide it was picked for, though the operator moved on while it loaded", async () => {
+        const [first, second] = order()
+        const plain = background(second)
+        click(get("button", "Use Photo as the background"))
+        act(() => ps().setActiveSlide(second))
+        await act(async () => loads.forEach((done) => done()))
+
+        expect(background(first)).toMatchObject({ type: "image", image: { src: "photo.png" } })
+        expect(background(second)).toBe(plain)
+        expect(ps().past).toHaveLength(1)
+      })
+
+      it.each([
+        ["in the order they were picked", [0, 1]],
+        ["the other way round", [1, 0]],
+      ])("keeps the last of two quick picks when they load %s", async (_how, turns) => {
+        const [first] = order()
+        click(get("button", "Use Photo as the background"))
+        click(get("button", "Use Other as the background"))
+        for (const at of turns) await act(async () => loads[at]!())
+        expect(background(first)).toMatchObject({ type: "image", image: { src: "other.png" } })
+      })
+
+      it("keeps the first of two quick picks when the second can't be read", async () => {
+        const [first] = order()
+        click(get("button", "Use Photo as the background"))
+        click(get("button", "Use Other as the background"))
+        await act(async () => loads[0]!())
+        damaged = true
+        await act(async () => loads[1]!())
+        expect(background(first)).toMatchObject({ type: "image", image: { src: "photo.png" } })
+      })
+
+      it("gives way to a colour picked after an older photo came up", async () => {
+        const [first] = order()
+        click(get("button", "Use Photo as the background"))
+        click(get("button", "Use Other as the background"))
+        await act(async () => loads[0]!())
+        click(get("button", "Gradient 1"))
+        await act(async () => loads[1]!())
+        expect(background(first).type).toBe("gradient")
+      })
+
+      it("gives way to a colour picked while it loaded", async () => {
+        const [first] = order()
+        click(get("button", "Use Photo as the background"))
+        click(get("button", "Gradient 1"))
+        await act(async () => loads.forEach((done) => done()))
+        expect(background(first).type).toBe("gradient")
+      })
     })
   })
 
@@ -3230,6 +5050,42 @@ describe("SlidesStudio", () => {
         expect(photo().x).toBe(x + 1)
       })
     }
+
+    it("sizes and moves the crop with the arrows, until Enter keeps it or Esc drops it", () => {
+      act(() => ps().addImage("photo.png", 1600, 900))
+      const was = photo()
+      const c = focusCanvas()
+      const cut = () => {
+        key(c, "Enter")
+        key(c, "ArrowLeft", { altKey: true })
+        for (let i = 0; i < 9; i++) key(c, "ArrowUp", { altKey: true })
+        key(c, "ArrowRight")
+        for (let i = 0; i < 4; i++) key(c, "ArrowDown")
+      }
+      cut()
+      expect(studioUi.get().crop!.rect).toEqual({ x: 1, y: 4, w: was.w - 1, h: was.h - 9 })
+      key(c, "Escape")
+      expect(studioUi.get().crop).toBeNull()
+      expect(photo()).toEqual(was)
+
+      cut()
+      key(c, "Enter")
+      expect(photo()).toMatchObject({ x: was.x + 1, y: was.y + 4, w: was.w - 1, h: was.h - 9 })
+    })
+
+    it("lays each side's handle along its side, and squares the corners", () => {
+      act(() => ps().addImage("photo.png", 1600, 900))
+      click(get("button", "Crop"))
+      const lies = (at: string) => {
+        const { width, height } = [...studio().querySelectorAll<HTMLElement>("[style]")].find(
+          (e) => e.style.cursor === `${at}-resize`,
+        )!.style
+        return Math.sign(parseFloat(width) - parseFloat(height))
+      }
+      expect(["n", "s"].map(lies)).toEqual([1, 1])
+      expect(["e", "w"].map(lies)).toEqual([-1, -1])
+      expect(["nw", "ne", "sw", "se"].map(lies)).toEqual([0, 0, 0, 0])
+    })
 
     it("moving to another slide ends the crop and leaves no crop bar", () => {
       const ids = order()
@@ -3331,6 +5187,104 @@ describe("SlidesStudio", () => {
       act(() => ps().undo())
       expect(has()).toBe(true)
     })
+
+    const row = (id: string) => document.querySelector<HTMLElement>(`[data-layer="${id}"]`)!
+
+    it("acts on the row's own item, whatever else is picked", () => {
+      act(() => addShape("circle"))
+      const [text, rect, circle] = els().map((e) => e.id)
+      act(() => ps().setSelection([text!, rect!]))
+      click(get("button", "Layers"))
+
+      const other = (verb: string) =>
+        [...row(circle!).closest("li")!.querySelectorAll<HTMLElement>("button")].find((b) =>
+          nameOf(b).startsWith(verb),
+        )!
+      click(other("Hide "))
+      click(other("Lock "))
+      expect(els().map((e) => [!!e.hidden, !!e.locked])).toEqual([
+        [false, false],
+        [false, false],
+        [true, true],
+      ])
+
+      // The square is one of two picked, but only its row was asked to go.
+      act(() => row(rect!).focus())
+      key(row(rect!), "Delete")
+      expect(els().map((e) => e.id)).toEqual([text, circle])
+    })
+
+    it("picks more rows with Shift, and lets go of one the same way", () => {
+      const [text, rect] = els().map((e) => e.id)
+      click(get("button", "Layers"))
+      click(row(text!))
+      click(row(rect!), { shiftKey: true })
+      expect(ps().selectedIds).toEqual([text, rect])
+      click(row(text!), { shiftKey: true })
+      expect(ps().selectedIds).toEqual([rect])
+    })
+
+    it("drags a row to its landing line, above the next row or under the last", () => {
+      act(() => addShape("circle"))
+      const ids = els().map((e) => e.id)
+      const [text, rect, circle] = ids as [string, string, string]
+      click(get("button", "Layers"))
+      // Top first: circle, rect, text.
+      const li = (id: string) => row(id).closest("li")!
+      const lines = () =>
+        [circle, rect, text].map((id) => {
+          const line = li(id).querySelector("span.bg-action")
+          if (!line) return null
+          return line.className.includes("-top-") ? "above" : "under"
+        })
+      dragSlide(li(text), li(circle), "after", "dragover")
+      expect(lines()).toEqual([null, "above", null])
+      dragSlide(li(circle), li(text), "after", "dragover")
+      expect(lines()).toEqual([null, null, "under"])
+      dragSlide(li(circle), li(text), "after")
+      expect(lines()).toEqual([null, null, null])
+      expect([...els()].sort((a, b) => b.zIndex - a.zIndex).map((e) => e.id)).toEqual([
+        rect,
+        text,
+        circle,
+      ])
+    })
+
+    it("puts a row let go in the middle of the list where its landing line was", () => {
+      act(() => addShape("circle"))
+      const [text, rect, circle] = els().map((e) => e.id) as [string, string, string]
+      click(get("button", "Layers"))
+      const li = (id: string) => row(id).closest("li")!
+      // Top first: circle, rect, text. The line shows between the last two.
+      dragSlide(li(circle), li(rect), "after")
+      expect([...els()].sort((a, b) => b.zIndex - a.zIndex).map((e) => e.id)).toEqual([
+        rect,
+        circle,
+        text,
+      ])
+    })
+
+    it("takes a row let go on the landing line between two rows", () => {
+      const [text, rect] = els().map((e) => e.id) as [string, string]
+      click(get("button", "Layers"))
+      const li = (id: string) => row(id).closest("li")!
+      dragSlide(li(rect), li(text), "after", "drop", li(text).parentElement!)
+      expect([...els()].sort((a, b) => b.zIndex - a.zIndex).map((e) => e.id)).toEqual([text, rect])
+    })
+
+    it("moves between rows with the arrows, and goes back to the canvas once the last is gone", async () => {
+      const [text, rect] = els().map((e) => e.id)
+      click(get("button", "Layers"))
+      act(() => row(rect!).focus())
+      key(row(rect!), "ArrowDown")
+      expect(document.activeElement).toBe(row(text!))
+      key(row(text!), "Delete")
+      expect(document.activeElement).toBe(row(rect!))
+      key(row(rect!), "Delete")
+      await frames()
+      expect(els()).toHaveLength(0)
+      expect(document.activeElement).toBe(canvas())
+    })
   })
 
   it("shows a notice inside the Studio, which covers the island, and Dismiss works there", () => {
@@ -3350,6 +5304,7 @@ describe("the on air sign", () => {
   const sign = () => document.querySelector("[data-testid=deck-on-air]")
   const airFirstSlide = (deck: Presentation) => {
     act(() => {
+      useOutputStore.setState({ outputOpen: true })
       scheduleActions.cuePresentation(deck, 0)
       scheduleActions.commitLive()
     })
@@ -3409,6 +5364,14 @@ describe("colour panel", () => {
     )
     click(get("button", "Line colour"))
     expect(panelTitle()).toBe("Line colour")
+  })
+
+  it("makes a gradient from the slide's colour, and opens it to edit", () => {
+    act(() => studioUi.set({ tab: "background", drawerOpen: true, panel: null }))
+    expect(slideBackground().type).toBe("solid")
+    click(get("button", "Make your own"))
+    expect(slideBackground().type).toBe("gradient")
+    expect(panelTitle()).toBe("Background")
   })
 
   it("turns a shape's fill into a gradient in one undo step, and back", () => {
@@ -3535,6 +5498,61 @@ describe("colour panel", () => {
     expect(slideBackground().gradient?.stops[0].position).toBe(0)
     act(() => ps().redo())
     expect(slideBackground().gradient?.stops[0].position).toBe(30)
+  })
+
+  describe("Update theme", () => {
+    const mine = () => ps().themes.find((t) => t.name === "Mine")!
+    /** Save the deck's look as a theme, change the look, then press Update theme. */
+    function update() {
+      island.reset()
+      act(() => {
+        ps().saveMasterAsTheme("Mine")
+        ps().setMasterMode(true)
+        ps().setSlideBackground({ type: "solid", color: "#123456", gradient: null, image: null })
+        ps().setMasterMode(false)
+        studioUi.openTab("background")
+      })
+      const before = mine()
+      click(get("button", "Update theme"))
+      expect(mine().master.background.color).toBe("#123456")
+      const { notice } = island.get()
+      expect(notice).toMatchObject({ title: "Updated Mine", action: { label: "Undo" } })
+      return { before, undo: () => act(() => notice!.action!.run()) }
+    }
+    afterEach(() => {
+      act(() => ps().deleteTheme(mine().id))
+    })
+
+    it("can be undone, which puts the old theme back", () => {
+      const { before, undo } = update()
+      undo()
+      expect(mine()).toEqual(before)
+      // The deck keeps its look, only the saved theme goes back.
+      expect(ps().draft!.master.background.color).toBe("#123456")
+    })
+
+    it("can still be undone once saving has moved the theme's pictures to files", () => {
+      const { before, undo } = update()
+      act(() => usePresentationStore.setState({ themes: ps().themes.map((t) => ({ ...t })) }))
+      undo()
+      expect(mine()).toEqual(before)
+    })
+
+    it("is not undone over a later change to the theme", () => {
+      const { undo } = update()
+      const later = { ...mine(), updatedAt: mine().updatedAt + 5000 }
+      act(() =>
+        usePresentationStore.setState({
+          themes: ps().themes.map((t) => (t.id === later.id ? later : t)),
+        }),
+      )
+      undo()
+      expect(mine()).toBe(later)
+      expect(island.get().notice).toMatchObject({
+        title: "Couldn't undo",
+        detail: "The theme has changed since.",
+      })
+    })
   })
 
   it("opens Background on a saved gradient that leaves its stops out", () => {
@@ -3755,6 +5773,24 @@ describe("colour panel", () => {
     act(() => ps().setSelection([shape().id]))
     expect(get("button", "Stop 2, 100%").getAttribute("aria-pressed")).toBe("true")
     expect(all("button", "#13579b")).toHaveLength(1)
+  })
+
+  it("keeps a colour added to the document colours until another deck opens", async () => {
+    act(() => {
+      ps().setSelection([shape().id])
+      ps().updateElement(shape().id, { fill: "#13579b" })
+      studioUi.openColour("fill")
+    })
+    click(get("button", "Add this colour to document colours"))
+    act(() => ps().updateElement(shape().id, { fill: "#224466" }))
+    act(() => studioUi.openPanel(null))
+    expect(all("button", "#13579b")).toHaveLength(0)
+    act(() => studioUi.openColour("background"))
+    expect(all("button", "#13579b")).toHaveLength(1)
+
+    act(() => studioUi.reset())
+    act(() => studioUi.openColour("background"))
+    expect(all("button", "#13579b")).toHaveLength(0)
   })
 
   it("keeps an undo made mid-drag when the angle is let go", () => {

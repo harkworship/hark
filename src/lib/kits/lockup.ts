@@ -114,7 +114,7 @@ export function readLockup(frame: Frame): LockupDesign | null {
   const connector = all.find((l) => isConnector(l.text)) ?? null
   const mains = all.filter((l) => l !== connector).sort((a, b) => a.box.y - b.box.y)
   if (!mains.length) return null
-  const first = mains[0]
+  const first = mains[0]!
   const rules = frame.layers.filter(
     (l): l is ShapeLayer => l.type === "shape" && /^rule (left|right)$/.test(l.name),
   )
@@ -138,12 +138,12 @@ export function readLockup(frame: Frame): LockupDesign | null {
       left && right ? mains.reduce((s, m) => s + m.box.x + m.box.w / 2, 0) / mains.length : x0,
     fill,
     maxSize: Math.max(...mains.map((m) => m.style.size)),
-    pitch: mains.length > 1 ? (mains[1].box.y - first.box.y) / size : first.style.lineHeight,
+    pitch: mains.length > 1 ? (mains[1]!.box.y - first.box.y) / size : first.style.lineHeight,
     connectorTop: connector ? (connector.box.y - first.box.y) / size : 0.85,
     indent: connector ? (connector.box.x - x0) / fill : 0.2,
     gap: connector ? (connector.box.x - (first.box.x + first.box.w)) / size : 0.07,
     after:
-      connector && mains.length > 1 ? (mains[1].box.y - connector.box.y) / connector.box.h : 0.625,
+      connector && mains.length > 1 ? (mains[1]!.box.y - connector.box.y) / connector.box.h : 0.625,
     rules: left && right ? { left, right } : null,
     box: union(all.map((l) => l.box)),
     profile: mains.map((m) => ({
@@ -156,14 +156,14 @@ export function readLockup(frame: Frame): LockupDesign | null {
 /** The widest a line may be when its middle sits at `y`. */
 export function limitAt(design: LockupDesign, y: number): number {
   const p = design.profile
-  if (y <= p[0].y) return p[0].w
+  if (y <= p[0]!.y) return p[0]!.w
   for (let i = 1; i < p.length; i++) {
-    if (y <= p[i].y) {
-      const t = (y - p[i - 1].y) / (p[i].y - p[i - 1].y)
-      return p[i - 1].w + (p[i].w - p[i - 1].w) * t
+    if (y <= p[i]!.y) {
+      const t = (y - p[i - 1]!.y) / (p[i]!.y - p[i - 1]!.y)
+      return p[i - 1]!.w + (p[i]!.w - p[i - 1]!.w) * t
     }
   }
-  return p[p.length - 1].w
+  return p[p.length - 1]!.w
 }
 
 // ─── Setting a title ────────────────────────────────────────────────────────
@@ -232,7 +232,7 @@ function arrangements(words: { before: string | null }[]): number[][] {
   const forced = new Set<number>()
   const free: number[] = []
   for (let i = 1; i < n; i++) {
-    if (words[i].before) forced.add(i)
+    if (words[i]!.before) forced.add(i)
     else free.push(i)
   }
   const out: number[][] = []
@@ -267,7 +267,7 @@ export function buildLockup(
   void kit
   const meter = options.meter ?? defaultMeter
   const maxHeight = options.maxHeight ?? design.box.h
-  const main = design.mains[0]
+  const main = design.mains[0]!
   const connLayer = design.connector
   const upper = main.style.upper
   const { words, trailing } = parseTitle(title)
@@ -296,7 +296,7 @@ export function buildLockup(
     const cs = connLayer ? connScaleOf(sizes) : 1
     const cSize = connLayer ? Math.round(connLayer.style.size * cs) : 0
     const cH = connLayer ? cSize * connLayer.style.lineHeight : 0
-    const lineW = lines.map((l, j) => widthAt(text(l.text), sizes[j]))
+    const lineW = lines.map((l, j) => widthAt(text(l.text), sizes[j]!))
     const lhM = main.style.lineHeight
     const xOf = (w: number) => (design.align === "center" ? design.anchor - w / 2 : design.anchor)
     let top = 0
@@ -353,21 +353,21 @@ export function buildLockup(
           () => fontOf(connLayer ?? main, cSize),
           meter,
         ).widest
-        const y = j === 0 ? 0 : top - sizes[j - 1] * pitch + sizes[j - 1] * design.connectorTop
+        const y = j === 0 ? 0 : top - sizes[j - 1]! * pitch + sizes[j - 1]! * design.connectorTop
         addConn(l.before, connX(cw), y, cw)
         if (j === 0) top = cH * design.after
         else top = Math.max(top, y + cH * design.after)
       }
-      const h = sizes[j] * lhM
-      const x = xOf(lineW[j])
+      const h = sizes[j]! * lhM
+      const x = xOf(lineW[j]!)
       pieces.push({
         kind: "main",
         text: text(l.text),
         layer: main,
-        size: sizes[j],
+        size: sizes[j]!,
         x,
         y: top,
-        w: lineW[j],
+        w: lineW[j]!,
         h,
       })
       const lineTop = top
@@ -381,17 +381,17 @@ export function buildLockup(
         ).widest
         addConn(
           next.before,
-          x + lineW[j] + Math.max(design.gap, 0.14) * sizes[j],
-          lineTop + design.connectorTop * sizes[j],
+          x + lineW[j]! + Math.max(design.gap, 0.14) * sizes[j]!,
+          lineTop + design.connectorTop * sizes[j]!,
           cw,
         )
       }
       if (next) {
         // Where the next line starts: a pitch below this one.
-        const base = design.mode === "beside" || next.before ? sizes[j] * pitch : h
+        const base = design.mode === "beside" || next.before ? sizes[j]! * pitch : h
         // Clear of the line above: its descenders and the next line's capitals.
-        const ns = sizes[j + 1]
-        const clear = Math.max(h, sizes[j] * (lhM / 2 + 0.6) - ns * (lhM / 2 - 0.37))
+        const ns = sizes[j + 1]!
+        const clear = Math.max(h, sizes[j]! * (lhM / 2 + 0.6) - ns * (lhM / 2 - 0.37))
         top =
           lineTop +
           Math.max(
@@ -439,9 +439,9 @@ export function buildLockup(
       const layout = place(lines, sizes, trail)
       const mains = layout.pieces.filter((p) => p.kind === "main")
       const next = sizes.map((s, j) => {
-        const m = mains[j]
+        const m = mains[j]!
         const lim = limitAt(design, design.box.y + m.y + m.h / 2)
-        return Math.min(s, fitSize(text(lines[j].text), lim))
+        return Math.min(s, fitSize(text(lines[j]!.text), lim))
       })
       if (next.every((s, j) => s === sizes[j])) break
       sizes = next
@@ -461,7 +461,7 @@ export function buildLockup(
       const lines: Line[] = []
       for (let i = 0; i < bounds.length - 1; i++) {
         const group = ws.slice(bounds[i], bounds[i + 1])
-        lines.push({ text: group.map((w) => w.text).join(" "), before: group[0].before })
+        lines.push({ text: group.map((w) => w.text).join(" "), before: group[0]!.before })
       }
       const sizes = sizesFor(lines, trail)
       const layout = place(lines, sizes, trail)

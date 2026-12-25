@@ -166,12 +166,15 @@ mod tests {
     use super::*;
 
     /// deepgram.rs builds its keyterm list from 5 core terms plus this list,
-    /// capped at 100. Song detection depends on the worship terms, so check
-    /// that they fall inside the cap.
+    /// capped at 100. Verse and song detection depend on the books and the
+    /// worship terms, so check that they fall inside the cap.
     #[test]
-    fn worship_terms_survive_the_100_term_cap() {
+    fn every_book_and_worship_term_survives_the_100_term_cap() {
         let terms = bible_keyterms();
-        for needed in ["hymn", "hymnal", "hymn number", "Twi hymnal", "Nkekaho"] {
+        let worship = [
+            "hymn", "hymnal", "hymn number", "sing hymn", "chorus", "stanza", "Twi hymnal", "Nkekaho",
+        ];
+        for needed in BIBLE_BOOKS.into_iter().chain(worship) {
             let pos = terms
                 .iter()
                 .position(|t| t == needed)

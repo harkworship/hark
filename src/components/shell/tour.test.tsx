@@ -15,7 +15,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
 import { startOutputEvents } from "@/engine/outputs"
-import { ARROW_HOLD_MS, placeCard, ringBox, tour, TOUR_STEPS, useTour } from "@/lib/tour"
+import { ARROW_HOLD_MS, placeCard, ringBox, tour, TOUR_STEPS, useTour } from "@/engine/tour"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { scheduleActions } from "@/stores/schedule-store"
 import { useOutputStore } from "@/stores/output-store"
@@ -219,6 +219,9 @@ describe("the tour", () => {
     expect(document.activeElement?.textContent).toBe("Skip tour")
     key("Tab", { shiftKey: true })
     expect(document.activeElement?.textContent).toBe("Next")
+    // WebKitGTK does not name the key of Shift+Tab.
+    key("Unidentified", { code: "Tab", shiftKey: true })
+    expect(document.activeElement?.textContent).toBe("Back")
     // Focus wandering out is brought back.
     act(() => desk.querySelector<HTMLElement>('[data-tour="settings"]')!.focus())
     expect(card()!.contains(document.activeElement)).toBe(true)
@@ -584,6 +587,8 @@ describe("placeCard", () => {
     expect(p.side).toBe("below")
     expect(p.top).toBe(768 - 16 - 345)
     expect(p.top + card.height).toBeLessThanOrEqual(768 - 16)
+    // Under the middle of the part it points at.
+    expect(p.left + card.width / 2).toBe(296 + 774 / 2)
   })
 
   it("keeps Preview and On screen's headings clear on a maximized 1366x768 window", () => {

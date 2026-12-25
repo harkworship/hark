@@ -21,11 +21,15 @@ function read(): Mode {
 }
 
 let mode: Mode = read()
+/** Whether the operator has picked a mode since Hark started. */
+let picked = false
 
 function paint() {
   document.documentElement.dataset.mode = mode
-  // Rust can't read this page's storage, so it keeps a copy to colour the
-  // window before it first paints on the next start. It writes only on change.
+}
+
+/** Rust colours the window from its copy before the page first paints. */
+function leaveCopy() {
   invoke("remember_window_mode", { booth: mode === "booth" }).catch((e: unknown) => {
     console.warn("[mode] the window colour for the next start was not saved", e)
   })
@@ -34,6 +38,16 @@ function paint() {
 /** Call once at startup, in case the boot script could not run. */
 export function applyMode() {
   paint()
+  // A power cut can lose what the page kept a moment ago, or leave an older
+  // mode there. Rust writes its copy at once, so that one has the last word.
+  invoke<boolean | null>("was_booth").then(
+    (booth) => {
+      if (picked) return
+      if (booth === null) leaveCopy()
+      else setMode(booth ? "booth" : "light")
+    },
+    (e: unknown) => console.warn("[mode] the mode Hark was left in could not be read", e),
+  )
 }
 
 export function getMode(): Mode {
@@ -43,12 +57,14 @@ export function getMode(): Mode {
 export function setMode(next: Mode) {
   if (next === mode) return
   mode = next
+  picked = true
   try {
     localStorage.setItem(KEY, next)
   } catch {
     // Storage can be unavailable; the mode still applies for this session.
   }
   paint()
+  leaveCopy()
   for (const fn of listeners) fn()
 }
 

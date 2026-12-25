@@ -30,7 +30,8 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   ),
 }))
 // The output window follows the payload the store sent last.
-vi.mock("@/lib/screens", () => ({
+vi.mock("@/lib/screens", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/screens")>()),
   followState: (_e: string, _c: string, apply: (v: unknown) => void) => {
     apply(live.payload)
     return () => {}
@@ -305,6 +306,8 @@ describe("hymns on the live output", () => {
       builtin: false,
       overlays: [],
       label: null,
+      // The words come up over black, rather than after it has left.
+      transition: { type: "crossfade", durationMs: 300, easing: "linear", direction: "up" },
       layout: {
         ...BUILTIN_THEMES[0].layout,
         anchor: "top-left",

@@ -16,7 +16,7 @@ use crate::container::{
     VIDEO_EXTS,
 };
 use crate::error::{DeckError, Result};
-use crate::fsx::{hex16, sync_dir, tmp_path};
+use crate::fsx::{hex16, rename_over, sync_dir, sync_file, tmp_path};
 use crate::media::{clean_ext, hash_bytes, parse_data_url, percent_decode, MEDIA_FOLDER};
 use crate::refs::is_media_ref;
 
@@ -512,9 +512,9 @@ pub fn export_deck(
         let out = BufWriter::with_capacity(256 * 1024, file);
         let out = write_zip(out, &deck, &packer.entries, &picks, app_version)?;
         let file = out.into_inner().map_err(|e| write_error(e.into_error()))?;
-        file.sync_all().map_err(write_error)?;
+        sync_file(&file).map_err(write_error)?;
         drop(file);
-        fs::rename(&tmp, dest).map_err(|e| DeckError::io(format!("save {}", dest.display()), e))?;
+        rename_over(&tmp, dest).map_err(|e| DeckError::io(format!("save {}", dest.display()), e))?;
         sync_dir(dest.parent());
         Ok(())
     })();
@@ -527,7 +527,19 @@ pub fn export_deck(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_skipped_family, Packer};
+    use super::{candidate_path, is_skipped_family, Packer};
+    use std::path::Path;
+
+    #[test]
+    fn a_file_named_in_a_slides_words_is_not_taken_for_one_of_its_pictures() {
+        let named = std::env::temp_dir().join("accounts.txt");
+        let named = named.to_str().unwrap();
+        let root = Path::new("deck");
+        assert_eq!(candidate_path(root, named, Some("text")), None);
+        assert_eq!(candidate_path(root, named, None), None);
+        assert_eq!(candidate_path(root, named, Some("path")).as_deref(), Some(Path::new(named)));
+        assert_eq!(candidate_path(root, "clip.mp4", Some("path")), None);
+    }
 
     #[test]
     fn every_font_a_deck_uses_is_collected() {

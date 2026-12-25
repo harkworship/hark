@@ -1,15 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { RESUME_WITHIN_MS } from "@/lib/sermon-timer"
-import {
-  elapsed,
-  HEARD_MS,
-  island,
-  MAX_HEARD,
-  NOT_NOW_MS,
-  SETTLE_MS,
-  STALE_MS,
-  type Heard,
-} from "./island"
+import { HEARD_MS, island, MAX_HEARD, NOT_NOW_MS, SETTLE_MS, STALE_MS, type Heard } from "./island"
 
 function heard(key: string, seq: number, extra?: Partial<Heard>): Heard {
   return {
@@ -31,7 +22,10 @@ beforeEach(() => {
   island.reset()
 })
 
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
 
 describe("heard queue", () => {
   it("keeps the newest batch first, even when an older one arrives late", () => {
@@ -102,6 +96,17 @@ describe("heard queue", () => {
     island.hear(heard("Mark 1:1", 3))
     expect(island.showHeard()).toBe(true)
     expect(b.show).toHaveBeenCalledOnce()
+  })
+
+  it("goes by when Show was pressed, however late a busy computer handles it", () => {
+    const a = heard("John 3:16", 1)
+    island.hear(a)
+    vi.advanceTimersByTime(SETTLE_MS + 300)
+    vi.stubGlobal("event", { timeStamp: performance.now() - 500 })
+    expect(island.showHeard()).toBe(false)
+    vi.unstubAllGlobals()
+    expect(island.showHeard()).toBe(true)
+    expect(a.show).toHaveBeenCalledOnce()
   })
 
   it("waits again when a newer lookup swaps the verse on screen for another translation", () => {
@@ -455,6 +460,23 @@ describe("notices", () => {
     expect(island.get().notice?.title).toBe("Later")
   })
 
+  it("lets the caller take down a notice it gave no id, a quiet one and one still in line too", () => {
+    const running = island.notify({ tone: "busy", title: "Making Easter", quiet: true })
+    const saved = island.notify({ tone: "success", title: "Saved", quiet: true, ms: 0 })
+    expect(island.get().notice?.title).toBe("Saved")
+    island.clearNotice(saved)
+    expect(island.get().notice?.title).toBe("Making Easter")
+    island.clearNotice(running)
+    expect(island.get().notice).toBeNull()
+
+    const action = { label: "Save", run: () => {} }
+    const offer = island.notify({ tone: "info", title: "Summary is ready", action })
+    const inLine = island.notify({ tone: "info", title: "Update ready", wait: true })
+    island.clearNotice(inLine)
+    island.clearNotice(offer)
+    expect(island.get().notice).toBeNull()
+  })
+
   it("shows a waiting notice beside an error, which has its own row", () => {
     const error = island.notify({ tone: "error", title: "Mic lost" })
     island.notify({
@@ -500,6 +522,26 @@ describe("notices", () => {
     expect(island.get().notice).toBeNull()
   })
 
+  it("brings back a warning that good news covered, for the time it had left", () => {
+    island.notify({ tone: "warn", title: "The laptop is running on battery" })
+    vi.advanceTimersByTime(1000)
+    island.notify({ tone: "success", title: "Saved" })
+    expect(island.get().notice?.title).toBe("Saved")
+    vi.advanceTimersByTime(4000)
+    expect(island.get().notice?.title).toBe("The laptop is running on battery")
+    vi.advanceTimersByTime(6999)
+    expect(island.get().notice).not.toBeNull()
+    vi.advanceTimersByTime(1)
+    expect(island.get().notice).toBeNull()
+  })
+
+  it("lets a newer warning take the place of an older one for good", () => {
+    island.notify({ tone: "warn", title: "Slow disk" })
+    island.notify({ tone: "warn", title: "Disk full" })
+    vi.advanceTimersByTime(8000)
+    expect(island.get().notice).toBeNull()
+  })
+
   it("does not bring back a notice that a newer one with its id replaced, or a busy one", () => {
     const run = () => {}
     island.notify({ id: "drop", tone: "info", title: "Dropped", action: { label: "Undo", run } })
@@ -521,6 +563,29 @@ describe("notices", () => {
     // The busy one is still running, so it shows again. It is not a second copy.
     expect(island.get().notice).toMatchObject({ tone: "busy", title: "Importing" })
   })
+
+  it.each(["error", "busy"] as const)(
+    "brings a waiting Undo back when the short notice over it turns into: %s",
+    (tone) => {
+      const undo = { label: "Undo", run: () => {} }
+      island.notify({ tone: "info", title: "Removed Easter", ms: 20_000, action: undo })
+      vi.advanceTimersByTime(1000)
+      island.notify({ id: "photo", tone: "info", title: "Adding the photo" })
+      vi.advanceTimersByTime(1000)
+      island.notify({ id: "photo", tone, title: "The photo" })
+      expect(island.get().notice).toMatchObject({ title: "Removed Easter", action: undo })
+      expect(island.get()[tone === "error" ? "alarm" : "said"]).toBe("The photo")
+
+      // It has the time it had left, and doesn't come back again after that.
+      vi.advanceTimersByTime(18_999)
+      expect(island.get().notice?.title).toBe("Removed Easter")
+      vi.advanceTimersByTime(1)
+      expect(island.get().notice?.title).toBe(tone === "busy" ? "The photo" : undefined)
+      island.notify({ tone: "success", title: "Saved" })
+      vi.advanceTimersByTime(4000)
+      expect(island.get().notice?.title).toBe(tone === "busy" ? "The photo" : undefined)
+    },
+  )
 
   it("does not bring back a notice that asked not to requeue, but does bring back an Undo", () => {
     const run = () => {}
@@ -723,14 +788,11 @@ describe("service clock", () => {
     expect(island.get().serviceStart).toBe(1000 + RESUME_WITHIN_MS + 1)
   })
 
-  it("starts once and reads as minutes, then hours", () => {
+  it("starts once", () => {
     vi.setSystemTime(1000)
     island.startService()
     vi.setSystemTime(5000)
     island.startService()
     expect(island.get().serviceStart).toBe(1000)
-    expect(elapsed(42 * 60_000 + 17_000)).toBe("42:17")
-    expect(elapsed(3600_000 + 5 * 60_000 + 3000)).toBe("1:05:03")
-    expect(elapsed(-5)).toBe("0:00")
   })
 })

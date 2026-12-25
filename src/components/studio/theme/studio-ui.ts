@@ -3,6 +3,8 @@ import type { BroadcastTheme, VerseRenderData } from "@/types/broadcast"
 import type { Song } from "@/types"
 import type { Readability } from "@/lib/readability"
 import { isChorusSlide, type SongFit } from "@/lib/song-style"
+import { forgetAddedColours } from "../added-colours"
+import { refocusIfLost } from "./focus"
 import { SAMPLES, type Sample } from "./samples"
 import { SAMPLE_HYMN, firstSlide, hymnSlides } from "./hymn"
 import { isNonWide, stageResolution, type ScreenSize } from "@/lib/screen-geometry"
@@ -178,7 +180,7 @@ export const themeUi = {
   /**
    * A clean view for a new session. Recent fonts and uploads stay, and so
    * does the fit, which the stage may have measured already. A Song session
-   * keeps the hymn it already has, and a new one starts on the sample hymn.
+   * shows the hymn it had, or the sample, until `loadHymn` has read one.
    */
   reset: (savedDraft: BroadcastTheme | null, mode: ThemeMode = "scripture") => {
     const s = useThemeUi.getState()
@@ -212,17 +214,25 @@ export const themeUi = {
       fitScale: s.fitScale,
       savedDraft,
     })
+    forgetAddedColours()
   },
   openTab: (tab: ThemeTab) => {
     const s = useThemeUi.getState()
     // Clicking the open tab folds the drawer away.
     if (s.tab === tab && s.drawerOpen && !s.panel) useThemeUi.setState({ drawerOpen: false })
     else useThemeUi.setState({ tab, drawerOpen: true, panel: null })
+    // "Edit" beside the brand fonts goes away with the drawer it is in.
+    refocusIfLost()
   },
   /** Open a side panel, or close it when it is already open. */
   togglePanel: (panel: ThemePanel) => {
     const s = useThemeUi.getState()
-    useThemeUi.setState({ panel: s.panel === panel ? null : panel })
+    if (s.panel === panel) themeUi.closePanel()
+    else useThemeUi.setState({ panel })
+  },
+  closePanel: () => {
+    useThemeUi.setState({ panel: null })
+    refocusIfLost()
   },
 }
 

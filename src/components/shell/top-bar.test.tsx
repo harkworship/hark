@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
 vi.mock("@tauri-apps/api/event", () => ({
@@ -11,7 +11,11 @@ vi.mock("@tauri-apps/api/event", () => ({
 vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
-vi.mock("@tauri-apps/api/window", () => ({ availableMonitors: vi.fn(() => Promise.resolve([])) }))
+vi.mock("@tauri-apps/api/window", () => ({
+  availableMonitors: vi.fn(() => Promise.resolve([])),
+  primaryMonitor: vi.fn(() => Promise.resolve(null)),
+  currentMonitor: vi.fn(() => Promise.resolve(null)),
+}))
 
 import { invoke } from "@tauri-apps/api/core"
 
@@ -26,8 +30,13 @@ import { useSettingsStore } from "@/stores/settings-store"
 import { SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
 import { useOutputStore } from "@/stores/output-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { openSettings } from "@/lib/settings-dialog"
 import { useUiStore } from "@/stores/ui-store"
+import { until } from "@/test/clock"
 import { TooltipProvider } from "@/components/ui/tooltip"
+// Loaded up front, where there is no time limit. On a busy machine the designer's
+// code takes ten seconds, and these tests are about focus, not about that.
+import "@/components/broadcast/theme-designer"
 import { TopBar } from "./top-bar"
 
 declare global {
@@ -50,6 +59,8 @@ beforeEach(() => {
   desks.reset()
   island.reset()
   useUiStore.setState({ screens: null, screensMenu: false })
+  useBroadcastStore.setState(useBroadcastStore.getInitialState(), true)
+  useOutputStore.setState(useOutputStore.getInitialState(), true)
   vi.useFakeTimers()
   vi.setSystemTime(new Date(2026, 10, 18, 23, 59, 30))
   host = document.body.appendChild(document.createElement("div"))
@@ -283,7 +294,6 @@ describe("TopBar", () => {
               new MouseEvent("pointerdown", { bubbles: true, cancelable: true }),
             )
           })
-          await act(() => new Promise<void>((r) => setTimeout(r, 0)))
         } else {
           await act(async () => {
             document.activeElement!.dispatchEvent(
@@ -291,6 +301,8 @@ describe("TopBar", () => {
             )
           })
         }
+        // Radix gives focus back a tick after the menu closes.
+        await act(() => new Promise<void>((r) => setTimeout(r, 0)))
         expect(document.querySelector('[role="dialog"]')).toBeNull()
         expect(document.activeElement).toBe(screens)
         // After Esc, Enter opens Screens again rather than taking Preview. A click
@@ -342,10 +354,8 @@ describe("TopBar", () => {
         // The menu item has focus when the dialog opens, and is gone when it closes.
         pick.focus()
         await act(async () => pick.click())
-        await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull(), {
-          timeout: 10_000,
-        })
-        await vi.waitFor(() => expect(pick.isConnected).toBe(false))
+        await until(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull())
+        await until(() => expect(pick.isConnected).toBe(false))
         if (item === "Theme designer")
           expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
             tab === "presentation" ? "Presentation theme studio" : "Scripture theme studio",
@@ -357,9 +367,9 @@ describe("TopBar", () => {
           document.querySelector<HTMLElement>('[aria-label="Back"]')!.focus()
           await press(document.querySelector('[aria-label="Back"]')!)
         } else await act(async () => key("Escape"))
-        await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
+        await until(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
         // Radix hands focus on a tick after the dialog goes.
-        await vi.waitFor(() => expect(document.activeElement).toBe(more))
+        await until(() => expect(document.activeElement).toBe(more))
         // Enter opens the menu again rather than taking Preview.
         await act(async () => key("Enter"))
         expect(document.querySelector('[role="menu"]')).not.toBeNull()
@@ -372,8 +382,6 @@ describe("TopBar", () => {
         vi.unstubAllGlobals()
       }
     },
-    // The designer is a lazy chunk, which can take a while to load on a busy machine.
-    15_000,
   )
 
   it.each(["scripture", "presentation"] as const)(
@@ -409,14 +417,12 @@ describe("TopBar", () => {
           )!
           pick.focus()
           await act(async () => pick.click())
-          await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull(), {
-            timeout: 10_000,
-          })
-          await vi.waitFor(() => expect(pick.isConnected).toBe(false))
+          await until(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull())
+          await until(() => expect(pick.isConnected).toBe(false))
           document.querySelector<HTMLElement>('[aria-label="Back"]')!.focus()
           await press(document.querySelector('[aria-label="Back"]')!)
-          await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
-          await vi.waitFor(() => expect(document.activeElement).toBe(more))
+          await until(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
+          await until(() => expect(document.activeElement).toBe(more))
         }
         // The first open loads the chunk. The second mounts the Studio the moment the menu closes.
         await round()
@@ -432,7 +438,6 @@ describe("TopBar", () => {
         vi.unstubAllGlobals()
       }
     },
-    20_000,
   )
 
   /** A mouse press as the webview sends it, from pointerdown to click. */
@@ -479,22 +484,16 @@ describe("TopBar", () => {
       try {
         const more = host.querySelector<HTMLButtonElement>('[aria-label="More"]')!
         await press(more)
-        await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull())
+        await until(() => expect(document.querySelector('[role="menu"]')).not.toBeNull())
         await press(menuItem(item))
-        const dialog = await vi.waitFor(
-          () => {
-            const d = document.querySelector('[role="dialog"]')
-            expect(d).not.toBeNull()
-            return d!
-          },
-          { timeout: 10_000 },
-        )
+        await until(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull())
+        const dialog = document.querySelector('[role="dialog"]')!
         // The Theme Studio has a Back button where the dialog has Close.
         const close =
           dialog.querySelector<HTMLButtonElement>('[aria-label="Back"]') ??
           [...dialog.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Close")!
         await press(close)
-        await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
+        await until(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
         await act(() => new Promise<void>((r) => setTimeout(r, 0)))
         // More was clicked, so it does not get focus and its menu stays shut.
         expect(document.activeElement).not.toBe(more)
@@ -508,7 +507,6 @@ describe("TopBar", () => {
         vi.unstubAllGlobals()
       }
     },
-    15_000,
   )
 
   it("gives Enter back to More after a menu item picked from the keyboard", async () => {
@@ -530,11 +528,11 @@ describe("TopBar", () => {
       )!
       item.focus()
       await act(async () => key("Enter"))
-      await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull())
+      await until(() => expect(document.querySelector('[role="menu"]')).toBeNull())
     }
     try {
       await pick()
-      await vi.waitFor(() => expect(document.activeElement).toBe(more))
+      await until(() => expect(document.activeElement).toBe(more))
       // Enter opens the menu again rather than taking Preview.
       await act(async () => key("Enter"))
       expect(document.querySelector('[role="menu"]')).not.toBeNull()
@@ -559,9 +557,9 @@ describe("TopBar", () => {
     try {
       const more = host.querySelector<HTMLButtonElement>('[aria-label="More"]')!
       await press(more)
-      await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull())
+      await until(() => expect(document.querySelector('[role="menu"]')).not.toBeNull())
       await press(item())
-      await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull())
+      await until(() => expect(document.querySelector('[role="menu"]')).toBeNull())
       await act(() => new Promise<void>((r) => setTimeout(r, 0)))
       expect(document.activeElement).not.toBe(more)
       await act(async () => space())
@@ -572,7 +570,7 @@ describe("TopBar", () => {
       stop()
       // Put the mode back for the tests after.
       await press(host.querySelector('[aria-label="More"]')!)
-      await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull())
+      await until(() => expect(document.querySelector('[role="menu"]')).not.toBeNull())
       await press(item())
     }
   })
@@ -610,6 +608,59 @@ describe("the Screens button", () => {
     act(() => screens().click())
     expect(useUiStore.getState().screensMenu).toBe(true)
     expect(useUiStore.getState().screens).toBeNull()
+  })
+
+  it.each([
+    ["Screens menu", () => useUiStore.getState().openScreensMenu()],
+    ["Set up screens window", () => useUiStore.getState().openScreens()],
+    ["Settings window", () => openSettings()],
+  ])("leaves the keys with a field pressed while the %s closes", async (_, open) => {
+    vi.useRealTimers()
+    vi.mocked(invoke).mockImplementation((command) =>
+      Promise.resolve(command === "get_audio_devices" ? [] : null),
+    )
+    onTestFinished(() => void vi.mocked(invoke).mockImplementation(() => Promise.resolve(null)))
+    const tick = () => act(() => new Promise<void>((r) => setTimeout(r, 0)))
+    const field = document.body.appendChild(document.createElement("input"))
+    try {
+      host.querySelector<HTMLElement>("[data-settings-gear]")!.focus()
+      await act(async () => open())
+      await tick()
+      const front = document.querySelector('[role="dialog"]')!
+      expect(front.contains(document.activeElement)).toBe(true)
+      await act(async () => {
+        field.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true }))
+        field.focus()
+      })
+      await tick()
+      expect(document.querySelector('[role="dialog"]')).toBeNull()
+      expect(document.activeElement).toBe(field)
+    } finally {
+      field.remove()
+    }
+  })
+
+  it("gets focus back when Set up screens closes, so the next Space is not Take", async () => {
+    vi.useRealTimers()
+    const button = (label: string) =>
+      [...document.querySelectorAll("button")].find((b) => b.textContent === label)!
+    /** Radix moves focus from a timer once a window has gone. */
+    const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 0)))
+    act(() => screens().click())
+    act(() => button("Set up screens").click())
+    await settle()
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain("Main screen")
+    expect(dialog.contains(document.activeElement)).toBe(true)
+
+    act(() => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      )
+    })
+    await settle()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.activeElement).toBe(screens())
   })
 
   it("marks a lost screen with an amber dot until it is back", () => {

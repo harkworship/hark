@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
 const handlers = vi.hoisted(() => new Map<string, (e: { payload: unknown }) => void>())
@@ -11,14 +11,18 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: vi.fn(() => Promise.resolve()),
 }))
 
+import { invoke } from "@tauri-apps/api/core"
 import { currentMediaRev, currentMediaTake, useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
-import { MEDIA_ENDED, MEDIA_STARTED } from "@/lib/screens"
+import { MEDIA_ENDED, MEDIA_STARTED, ROOM_ANSWERED } from "@/lib/screens"
 import { scheduleActions } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { mountProgramVideo, startProgramVideo } from "./program-video"
 import { getProgress, programEnded } from "./program-progress"
-import { setMediaState } from "@/test/media-element"
+import { island } from "./island"
+import { restartRoom, watchRoomPage } from "./room-page"
+import { startUnhandledWatch } from "./unhandled"
+import { clipsLoaded, setMediaState } from "@/test/media-element"
 import type { MediaItem } from "@/types"
 import type { TransitionSpec } from "@/types/transition"
 
@@ -54,6 +58,15 @@ function outputEnded(id = "v1", take = currentMediaTake(), r = rev()) {
   handlers.get(MEDIA_ENDED)?.({ payload: { id, take, rev: r } })
 }
 
+/** The room's page starts again, and answers with the newest frame. */
+async function roomStartsAgain() {
+  onTestFinished(watchRoomPage())
+  const back = restartRoom()
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("restart_live_output"))
+  handlers.get(ROOM_ANSWERED)?.({ payload: Infinity })
+  await expect(back).resolves.toBe(true)
+}
+
 function playTo(seconds: number, duration = 10) {
   const v = el()
   Object.defineProperty(v, "currentTime", { value: seconds, writable: true, configurable: true })
@@ -68,6 +81,7 @@ describe("program video", () => {
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue()
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {})
     vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {})
+    clipsLoaded()
     useBroadcastStore.setState({ programMedia: null })
     stop = startProgramVideo()
   })
@@ -83,6 +97,23 @@ describe("program video", () => {
     playTo(3)
     expect(getProgress()).toEqual({ currentTime: 3, duration: 10 })
     useBroadcastStore.setState({ programMedia: null })
+    expect(getProgress()).toEqual({ currentTime: 0, duration: 0 })
+  })
+
+  it("takes a late tick from a clip that just left the screen without a word", () => {
+    island.reset()
+    const stopWatch = startUnhandledWatch()
+    onTestFinished(() => {
+      stopWatch()
+      island.reset()
+    })
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    useBroadcastStore.setState({ programMedia: clip({ outPoint: 8 }) })
+    playTo(4)
+    useBroadcastStore.setState({ programMedia: null })
+    // The browser queued this one before the clip was taken down.
+    playTo(4.2)
+    expect(island.get().notice).toBeNull()
     expect(getProgress()).toEqual({ currentTime: 0, duration: 0 })
   })
 
@@ -110,6 +141,222 @@ describe("program video", () => {
     playTo(5.2)
     expect(advance).toHaveBeenCalledTimes(1)
     expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled()
+  })
+
+  it("holds a blanked clip's place, and the same place when Blank is pressed again at once", () => {
+    const { setProgram, toggleBlack } = useBroadcastStore.getState()
+    const place = () => useBroadcastStore.getState().programMedia?.seekTime
+    setProgram(null, clip({ inPoint: 2 }))
+    // Its length isn't known yet, so nor is its place.
+    toggleBlack()
+    toggleBlack()
+    expect(place()).toBeUndefined()
+    playTo(7)
+    toggleBlack()
+    toggleBlack()
+    expect(place()).toBe(7)
+
+    // The clip loads again, so it has no length and stands at 0.
+    setMediaState(el(), { duration: NaN })
+    el().currentTime = 0
+    toggleBlack()
+    toggleBlack()
+    expect(place()).toBe(7)
+  })
+
+  it("brings a clip that stopped at its out-point back there, not past it", () => {
+    const { setProgram, toggleBlack } = useBroadcastStore.getState()
+    setProgram(null, clip({ outPoint: 5 }))
+    playTo(5.2)
+    toggleBlack()
+    toggleBlack()
+    expect(useBroadcastStore.getState().programMedia?.seekTime).toBe(5)
+  })
+
+  it("has a room page that starts again go on from where the clip is", async () => {
+    vi.mocked(invoke).mockClear()
+    useBroadcastStore.getState().setProgram(null, clip({ inPoint: 2 }))
+    playTo(7)
+    await roomStartsAgain()
+    const [frame, restart] = vi.mocked(invoke).mock.calls.slice(-2)
+    expect(frame).toMatchObject([
+      "set_live_output",
+      { payload: { media: { seekTime: 7, seekToken: expect.any(Number) as number } } },
+    ])
+    expect(restart).toEqual(["restart_live_output"])
+    expect(useBroadcastStore.getState().programMedia?.paused).toBeFalsy()
+  })
+
+  it("has a room page that starts again keep a clip that had ended on its last picture", async () => {
+    vi.mocked(invoke).mockClear()
+    useBroadcastStore.getState().setProgram(null, clip())
+    playTo(10)
+    el().dispatchEvent(new Event("ended"))
+    await roomStartsAgain()
+    expect(useBroadcastStore.getState().programMedia).toMatchObject({
+      paused: true,
+      ended: true,
+      seekTime: 10,
+    })
+    expect(programEnded()).toBe(true)
+  })
+
+  it("starts a clip put on screen after Blank from its start", () => {
+    const { setProgram, toggleBlack } = useBroadcastStore.getState()
+    setProgram(null, clip({ inPoint: 2 }))
+    playTo(7)
+    toggleBlack()
+    setProgram(null, clip({ inPoint: 2 }))
+    el().currentTime = 0
+    el().dispatchEvent(new Event("loadedmetadata"))
+    expect(el().currentTime).toBe(2)
+  })
+
+  it.each(["next", "black"] as const)(
+    "brings a clip that had ended back on its last frame, without running its end (%s) again",
+    (onEnd) => {
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
+      const { setProgram, toggleBlack } = useBroadcastStore.getState()
+      setProgram(null, clip({ onEnd: "next" }))
+      playTo(10)
+      el().dispatchEvent(new Event("ended"))
+      expect(advance).toHaveBeenCalledTimes(1)
+      useBroadcastStore.getState().setProgramMedia({ onEnd })
+
+      // Twice, since the second Blank holds a clip that came back ended.
+      for (let press = 0; press < 2; press++) {
+        toggleBlack()
+        toggleBlack()
+        expect(programEnded()).toBe(true)
+        // It loads, goes back to where it was and ends there.
+        el().dispatchEvent(new Event("loadedmetadata"))
+        // A seek to the end itself draws no picture, so it stops just before.
+        expect(el().currentTime).toBeCloseTo(9.95)
+        el().dispatchEvent(new Event("seeking"))
+        el().dispatchEvent(new Event("ended"))
+        expect(advance).toHaveBeenCalledTimes(1)
+        expect(useBroadcastStore.getState().programMedia).not.toBeNull()
+        expect(programEnded()).toBe(true)
+      }
+
+      // Play again runs the clip, so its end counts again.
+      useBroadcastStore.getState().setProgramMedia({ restartToken: 1, paused: false })
+      el().dispatchEvent(new Event("seeking"))
+      expect(programEnded()).toBe(false)
+      playTo(10)
+      el().dispatchEvent(new Event("ended"))
+      expect(advance).toHaveBeenCalledTimes(onEnd === "next" ? 2 : 1)
+      expect(useBroadcastStore.getState().programMedia === null).toBe(onEnd === "black")
+    },
+  )
+
+  it.each(["Play again", "Show"])(
+    "runs the end again after %s sets a clip going that Blank brought back ended, before it has loaded",
+    async (press) => {
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
+      const { setProgram, toggleBlack } = useBroadcastStore.getState()
+      setProgram(null, clip())
+      playTo(10)
+      el().dispatchEvent(new Event("ended"))
+      useBroadcastStore.getState().setProgramMedia({ onEnd: "next" })
+      toggleBlack()
+      toggleBlack()
+      // Not loaded yet, so going back to the start is no seek.
+      if (press === "Show") {
+        setProgram(null, clip({ onEnd: "next" }))
+        await Promise.resolve()
+      } else useBroadcastStore.getState().setProgramMedia({ restartToken: 1, paused: false })
+      expect(programEnded()).toBe(false)
+      playTo(10)
+      el().dispatchEvent(new Event("ended"))
+      expect(advance).toHaveBeenCalledTimes(1)
+      expect(programEnded()).toBe(true)
+    },
+  )
+
+  it("offers Pause once Loop sets a clip going that came back from Blank ended", () => {
+    useBroadcastStore.getState().setProgram(null, clip({ outPoint: 5 }))
+    playTo(5)
+    useBroadcastStore.getState().toggleBlack()
+    useBroadcastStore.getState().toggleBlack()
+    useBroadcastStore.getState().setProgramMedia({ outPoint: 8 })
+    expect(programEnded()).toBe(true)
+    useBroadcastStore.getState().setProgramMedia({ loop: true })
+    expect(programEnded()).toBe(false)
+  })
+
+  describe("Show of the clip that is already on screen", () => {
+    const showAgain = () => {
+      useBroadcastStore.getState().setPreview(null, clip({ inPoint: 2 }))
+      useBroadcastStore.getState().take()
+      return Promise.resolve()
+    }
+
+    it("plays it again from the start once it has ended", async () => {
+      useBroadcastStore.getState().setProgram(null, clip({ inPoint: 2 }))
+      playTo(10)
+      el().dispatchEvent(new Event("ended"))
+      await showAgain()
+      expect(useBroadcastStore.getState().programMedia?.restartToken).toBeGreaterThan(0)
+      expect(el().currentTime).toBe(2)
+      expect(programEnded()).toBe(false)
+    })
+
+    it("plays the very same item again too", async () => {
+      const same = clip({ inPoint: 2 })
+      useBroadcastStore.getState().setProgram(null, same)
+      playTo(10)
+      el().dispatchEvent(new Event("ended"))
+      useBroadcastStore.getState().setProgram(null, same)
+      await Promise.resolve()
+      expect(el().currentTime).toBe(2)
+    })
+
+    it("leaves one that is still playing where it is", async () => {
+      useBroadcastStore.getState().setProgram(null, clip({ inPoint: 2 }))
+      playTo(7)
+      await showAgain()
+      expect(el().currentTime).toBe(7)
+    })
+
+    it("does not bring it back when something else was shown right after", async () => {
+      useBroadcastStore.getState().setProgram(null, clip())
+      playTo(10)
+      el().dispatchEvent(new Event("ended"))
+      const shown = showAgain()
+      useBroadcastStore.getState().clearProgram()
+      await shown
+      expect(useBroadcastStore.getState().programMedia).toBeNull()
+    })
+  })
+
+  it("comes back from Blank ended when its out-point had moved later, so nothing runs on", () => {
+    const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
+    useBroadcastStore.getState().setProgram(null, clip({ outPoint: 5 }))
+    playTo(5)
+    useBroadcastStore.getState().setProgramMedia({ outPoint: 8, onEnd: "next" })
+    useBroadcastStore.getState().toggleBlack()
+    useBroadcastStore.getState().toggleBlack()
+    expect(programEnded()).toBe(true)
+    el().dispatchEvent(new Event("ended"))
+    expect(advance).not.toHaveBeenCalled()
+  })
+
+  it("frees the clip when it stands still while it says it plays", () => {
+    vi.stubGlobal("__HARK_MEDIA__", "http://127.0.0.1:1/t")
+    vi.useFakeTimers()
+    try {
+      useBroadcastStore.getState().setProgram(null, clip())
+      setMediaState(el(), { paused: false })
+      el().dispatchEvent(new Event("playing"))
+      const pause = vi.mocked(HTMLMediaElement.prototype.pause)
+      pause.mockClear()
+      vi.advanceTimersByTime(1000)
+      expect(pause).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
   })
 
   it("marks a held clip ended at its end, and clears it on a seek back", () => {
@@ -803,6 +1050,19 @@ describe("program video", () => {
       vi.advanceTimersByTime(13_999)
       expect(play()).not.toHaveBeenCalled()
       vi.advanceTimersByTime(1)
+      expect(play()).toHaveBeenCalledTimes(1)
+    })
+
+    it("gives the next clip its own wait, not what was left of the one before", () => {
+      useBroadcastStore.getState().setProgram(null, clip())
+      vi.advanceTimersByTime(12_000)
+      useBroadcastStore.getState().setProgram(null, clip({ id: "v2" }))
+      play().mockClear()
+      // The first clip would have given up by now. The output is still
+      // fading to the second, so this copy must not run ahead of the room.
+      vi.advanceTimersByTime(3_000)
+      expect(play()).not.toHaveBeenCalled()
+      outputStarted("v2")
       expect(play()).toHaveBeenCalledTimes(1)
     })
 

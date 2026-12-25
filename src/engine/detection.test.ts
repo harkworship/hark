@@ -10,7 +10,7 @@ import type {
   Verse,
 } from "@/types"
 import type { Slide } from "@/types/presentation"
-import { bibleActions } from "@/hooks/use-bible"
+import { bibleActions } from "@/search/bible"
 import { useBibleStore } from "@/stores/bible-store"
 import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
@@ -25,11 +25,17 @@ import {
   startDetectionEvents,
 } from "./detection"
 import { forgetChapters } from "@/lib/chapters"
+import { startHeardShown } from "./heard-shown"
+import { showTopHeard } from "./heard-today"
 import { island, SETTLE_MS } from "./island"
 import { startKeymap } from "./keymap"
 import { transcription } from "./transcription"
 
 const pending = new Map<number, (v: Verse | null) => void>()
+/** The reason get_verse can't read any verse, when a test sets it. */
+let versesFail: string | null = null
+/** What get_song answers with instead of the song, when a test sets it. */
+let songAnswer: (() => Promise<Song | null>) | null = null
 /** Chapters get_chapter answers with, by `book:chapter`. */
 const chapters = new Map<string, Verse[]>()
 const handlers = new Map<string, (e: { payload: unknown }) => void>()
@@ -37,18 +43,21 @@ const handlers = new Map<string, (e: { payload: unknown }) => void>()
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args: { verse: number; bookNumber: number; chapter: number }) =>
     cmd === "get_verse"
-      ? new Promise((resolve) => pending.set(args.verse, resolve))
+      ? versesFail
+        ? Promise.reject(versesFail)
+        : new Promise((resolve) => pending.set(args.verse, resolve))
       : cmd === "get_chapter"
         ? Promise.resolve(chapters.get(`${args.bookNumber}:${args.chapter}`) ?? [])
         : cmd === "get_song"
-          ? Promise.resolve({
+          ? (songAnswer?.() ??
+            Promise.resolve({
               id: 250,
               title: "Amazing Grace",
               number: 250,
               sections: [
                 { position: 0, label: "Verse 1", kind: "verse", text: "Amazing grace\nhow sweet" },
               ],
-            })
+            }))
           : Promise.resolve(null),
 }))
 
@@ -91,11 +100,15 @@ function verse(n: number): Verse {
 
 beforeEach(() => {
   pending.clear()
+  versesFail = null
+  songAnswer = null
   chapters.clear()
   forgetChapters()
   island.reset()
-  useBibleStore.setState({ selectedVerse: null })
-  useScheduleStore.setState({ items: [] })
+  useBibleStore.setState(useBibleStore.getInitialState(), true)
+  useScheduleStore.setState(useScheduleStore.getInitialState(), true)
+  useBroadcastStore.setState(useBroadcastStore.getInitialState(), true)
+  useDetectionStore.getState().clearDetections()
   useSettingsStore.setState({
     autoTake: false,
     addHeardToSchedule: true,
@@ -103,8 +116,6 @@ beforeEach(() => {
     // Set up, so first launch isn't showing.
     setupDone: true,
   })
-  useScheduleStore.setState({ liveItem: null })
-  useBroadcastStore.setState({ program: null, programKind: null, programCountdown: null })
   // Hands-off mode remembers its last take, so each test starts well after it.
   now += 60_000
   vi.spyOn(Date, "now").mockImplementation(() => now)
@@ -469,6 +480,56 @@ describe("handleDetections", () => {
   })
 })
 
+describe("a verse whose words can't be read", () => {
+  beforeEach(() => {
+    versesFail = "database is locked"
+  })
+
+  it("says it was heard, rather than nothing at all", async () => {
+    await handleDetections([detection(16)])
+    expect(heardTitles()).toEqual([])
+    expect(island.get().notice).toMatchObject({
+      tone: "warn",
+      title: "Heard John 3:16, but couldn't open it",
+    })
+  })
+
+  it("still offers it when the detector sent its words", async () => {
+    await handleDetections([{ ...detection(16), verse_text: "For God so loved" }])
+    expect(heardTitles()).toEqual(["John 3:16"])
+    expect(island.get().notice).toBeNull()
+  })
+
+  it("says nothing about one it was unsure of, or only suggests", async () => {
+    await handleDetections([{ ...detection(16), confidence: 0.5 }])
+    await handleDetections([detection(17, "vector")])
+    expect(island.get().notice).toBeNull()
+  })
+
+  it("says nothing about a verse or passage the room can already see", async () => {
+    useBibleStore.setState({ activeTranslationId: 1 })
+    const verses = [verse(16), verse(17)]
+    putOnAir({ ...BASE, id: "s1", kind: "scripture", reference: "John 3:16-17", verses })
+    await handleDetections([{ ...detection(16), verse_end: 17 }])
+    expect(island.get().notice).toBeNull()
+
+    // The next one isn't up, so it is worth looking for.
+    await handleDetections([detection(18)])
+    expect(island.get().notice).toMatchObject({ title: "Heard John 3:18, but couldn't open it" })
+  })
+
+  it("says nothing when a newer verse has been heard since", async () => {
+    const older = handleDetections([detection(16)])
+    versesFail = null
+    const newer = handleDetections([detection(17)])
+    await older
+    expect(island.get().notice).toBeNull()
+    pending.get(17)?.(verse(17))
+    await newer
+    expect(heardTitles()).toEqual(["John 3:17"])
+  })
+})
+
 describe("detection settings", () => {
   const scheduled = () =>
     useScheduleStore
@@ -662,6 +723,125 @@ describe("reading mode in hands-off mode", () => {
       scheduleActions.cueSong(hymn, 0)
       wait(5000)
       expect(onAir()).toBe("John 3:16")
+    })
+
+    it("offers a verse on its card while a song is on screen", () => {
+      useScheduleStore.getState().addSong(hymn)
+      scheduleActions.selectItem(useScheduleStore.getState().items[0].id)
+      scheduleActions.commitLive()
+      const song = onAir()
+      expect(useScheduleStore.getState().liveItem?.kind).toBe("song")
+
+      handleReadingAdvance(advance(18))
+      wait(5000)
+      expect(onAir()).toBe(song)
+      expect(heardTitles()).toEqual(["John 3:18"])
+    })
+
+    it("airs a verse of a passage named while the song was still up", async () => {
+      const stop = startDetectionEvents()
+      const show = () => {
+        scheduleActions.selectItem(useScheduleStore.getState().items[0].id)
+        scheduleActions.commitLive()
+        wait(5000)
+      }
+      useScheduleStore.getState().addSong(hymn)
+      show()
+      const song = onAir()
+      // "Turn to John 3" only opens a card, and the reading starts from there.
+      const named = handleDetections([{ ...detection(1), is_chapter_only: true }])
+      pending.get(1)!(verse(1))
+      await named
+      expect(onAir()).toBe(song)
+      handleReadingAdvance(advance(18))
+      expect(onAir()).toBe("John 3:18")
+
+      // The same song again, after the reading: its verses are its own.
+      show()
+      handleReadingAdvance(advance(19))
+      wait(5000)
+      expect(onAir()).toBe(song)
+      stop()
+    })
+
+    describe("a verse said with no chapter", () => {
+      let stop = () => {}
+      beforeEach(async () => {
+        wait(5000)
+        stop = startDetectionEvents()
+        await transcription.start()
+        useScheduleStore.getState().addSong(hymn)
+      })
+      afterEach(() => stop())
+
+      const send = (event: string, data: unknown) =>
+        handlers.get(event)!({ payload: { session: transcription.session(), data } })
+
+      /** What Rust sends for a verse: the verse itself, then reading mode moving to it. */
+      async function hear(n: number, more: Partial<DetectionResult> = {}) {
+        send("verse_detections", [{ ...detection(n), ...more }])
+        if (!more.is_chapter_only) send("reading_mode_verse", advance(n))
+        pending.get(n)!(verse(n))
+        await vi.advanceTimersByTimeAsync(0)
+        wait(5000)
+      }
+      const verseTwo = () => hear(2, { from_memory: true })
+      const showSong = () => {
+        scheduleActions.takeItem(useScheduleStore.getState().items[0]!.id)
+        expect(onAir()).toMatch(/^Praise to the Lord/)
+      }
+
+      it("opens a card over a song the operator showed since, and leaves the room alone", async () => {
+        await hear(20)
+        expect(onAir()).toBe("John 3:20")
+        showSong()
+        const rows = useScheduleStore.getState().items
+
+        await verseTwo()
+        expect(onAir()).toMatch(/^Praise to the Lord/)
+        expect(heardTitles()).toContain("John 3:2")
+        expect(useScheduleStore.getState().items).toEqual(rows)
+      })
+
+      it("opens a card over a song put back up after the passage", async () => {
+        showSong()
+        await hear(20)
+        expect(onAir()).toBe("John 3:20")
+        showSong()
+
+        await verseTwo()
+        expect(onAir()).toMatch(/^Praise to the Lord/)
+      })
+
+      it("airs while the passage is still on screen", async () => {
+        await hear(20)
+        await verseTwo()
+        expect(onAir()).toBe("John 3:2")
+      })
+
+      it("airs over a song that was already up when the passage was named", async () => {
+        showSong()
+        await hear(1, { is_chapter_only: true })
+        expect(onAir()).toMatch(/^Praise to the Lord/)
+        await verseTwo()
+        expect(onAir()).toBe("John 3:2")
+      })
+
+      it("airs over any song when the reference is said in full", async () => {
+        await hear(20)
+        showSong()
+        await hear(2)
+        expect(onAir()).toBe("John 3:2")
+      })
+    })
+
+    it("does not air the held verse over a song the operator showed", () => {
+      useScheduleStore.getState().addSong(hymn)
+      scheduleActions.selectItem(useScheduleStore.getState().items[0].id)
+      scheduleActions.commitLive()
+      const song = onAir()
+      wait(5000)
+      expect(onAir()).toBe(song)
     })
 
     it("does not air the held verse after the screens were blanked and restored", () => {
@@ -906,6 +1086,18 @@ describe("heard passages and chapters", () => {
     expect(scripture().map((i) => i.reference)).toEqual(["Romans 8:1–11", "Romans 8:1–15"])
   })
 
+  it("points out a scheduled passage heard again, and leaves the row the operator picked", async () => {
+    await hear(romans(1, 11))
+    await hear(romans(28))
+    const [first, second] = useScheduleStore.getState().items
+    useScheduleStore.getState().setActiveItem(second!.id)
+    await hear(romans(1, 11))
+    expect(useScheduleStore.getState()).toMatchObject({
+      highlightedId: first!.id,
+      activeItemId: second!.id,
+    })
+  })
+
   it("titles a chapter as the chapter, quotes verse 1, and works on verse 1", async () => {
     await hear(psalm())
     const [card] = island.get().heard
@@ -1026,6 +1218,15 @@ describe("reading inside a passage on air", () => {
     expect(island.get().heard).toEqual([])
   })
 
+  it.each([true, false])(
+    "adds none of its verses to Heard today as they are read, hands-off %s",
+    (autoTake) => {
+      useSettingsStore.setState({ autoTake })
+      for (const v of passage) handleReadingAdvance(read(v.verse))
+      expect(useDetectionStore.getState().detections).toEqual([])
+    },
+  )
+
   it("treats a verse outside the passage as before", () => {
     handleReadingAdvance(read(12))
     expect(heardTitles()).toEqual(["John 3:12"])
@@ -1055,6 +1256,71 @@ describe("handleSongDetections", () => {
       text: "Amazing Grace\nAmazing grace",
       maybe: false,
     })
+  })
+
+  it("points out a scheduled hymn heard again, and leaves the row the operator picked", async () => {
+    await handleSongDetections([song({})])
+    const [hymn] = useScheduleStore.getState().items
+    expect(hymn?.kind).toBe("song")
+    useScheduleStore.getState().setActiveItem("announcements")
+    await handleSongDetections([song({})])
+    expect(useScheduleStore.getState()).toMatchObject({
+      highlightedId: hymn!.id,
+      activeItemId: "announcements",
+    })
+  })
+
+  it("says a hymn was heard when its words can't be read, or are gone", async () => {
+    for (const answer of [
+      () => Promise.reject(new Error("db locked")),
+      () => Promise.resolve(null),
+    ]) {
+      island.clearNotice("heard-load")
+      songAnswer = answer
+      await handleSongDetections([song({})])
+      expect(island.get().heard).toEqual([])
+      expect(island.get().notice).toMatchObject({
+        tone: "warn",
+        title: "Heard Hymn 250, but couldn't open it",
+      })
+    }
+  })
+
+  it("says nothing about a hymn it was unsure of, or one that is on screen already", async () => {
+    songAnswer = () => Promise.reject(new Error("db locked"))
+    await handleSongDetections([song({ confidence: 0.5, autoQueued: false })])
+    expect(island.get().notice).toBeNull()
+
+    putOnAir({
+      ...BASE,
+      id: "h1",
+      kind: "song",
+      songId: 250,
+      hymnalSlug: "sda",
+      title: "Amazing Grace",
+      number: 250,
+      sections: [],
+    } as unknown as ScheduleItem)
+    await handleSongDetections([song({})])
+    expect(island.get().notice).toBeNull()
+  })
+
+  it("drops a song whose listening stopped while its words were looked up", async () => {
+    let answer!: (s: Song | null) => void
+    songAnswer = () => new Promise((resolve) => (answer = resolve))
+    const late = handleSongDetections([song({})])
+    await transcription.stop()
+    answer({
+      id: 250,
+      title: "Amazing Grace",
+      number: 250,
+      sections: [{ position: 0, label: "Verse 1", kind: "verse", text: "Amazing grace" }],
+    } as unknown as Song)
+    await late
+
+    expect(island.get().heard).toEqual([])
+    expect(useScheduleStore.getState().items).toEqual([])
+    expect(useBroadcastStore.getState().program).toBeNull()
   })
 
   it("keeps a song heard in setup's Try it off the island and out of the saved schedule", async () => {
@@ -1189,6 +1455,33 @@ describe("reading mode", () => {
     expect(take).toHaveBeenCalledTimes(1)
   })
 
+  const listed = () => useDetectionStore.getState().detections.map((d) => d.verse_ref)
+
+  it("lists a verse named by its number in Heard today, once, so Alt+Enter shows it after its card has gone", async () => {
+    await readOn(2)
+    await readOn(17)
+    await readOn(2)
+    expect(listed()).toEqual(["John 3:2", "John 3:17"])
+
+    island.reset()
+    now += SETTLE_MS
+    expect(showTopHeard()).toBe(true)
+    pending.get(2)!(verse(2))
+    await vi.waitFor(() =>
+      expect(useBroadcastStore.getState().program?.reference).toMatch(/^John 3:2\b/),
+    )
+  })
+
+  it("lists the verse hands-off mode shows, marked as shown", async () => {
+    useSettingsStore.setState({ autoTake: true })
+    const stop = startHeardShown()
+    await readOn(17)
+    stop()
+    expect(useBroadcastStore.getState().program?.reference).toMatch(/^John 3:17\b/)
+    expect(listed()).toEqual(["John 3:17"])
+    expect(useDetectionStore.getState().shownAt["John 3:17"]).toBeDefined()
+  })
+
   it("takes the next verse live in hands-off mode", async () => {
     useSettingsStore.setState({ autoTake: true })
     const take = spyShows()
@@ -1205,6 +1498,7 @@ describe("reading mode", () => {
 
     expect(take).not.toHaveBeenCalled()
     expect(island.get().heard).toEqual([])
+    expect(listed()).toEqual([])
   })
 })
 
@@ -1548,13 +1842,17 @@ describe("detection events", () => {
     stop()
   })
 
-  it("warns once a session when the songs can't be read", async () => {
+  it.each([
+    ["songs_unread", "Couldn't read the songs"],
+    ["quotes_unread", "Couldn't look up a quoted verse"],
+    ["bible_unread", "Couldn't read the Bible"],
+  ])("warns once a session on %s", async (event, title) => {
     const stop = startDetectionEvents()
     await transcription.start()
     const unread = () =>
-      handlers.get("songs_unread")!({ payload: { session: transcription.session(), data: null } })
+      handlers.get(event)!({ payload: { session: transcription.session(), data: null } })
     unread()
-    expect(island.get().notice).toMatchObject({ tone: "warn", title: "Couldn't read the songs" })
+    expect(island.get().notice).toMatchObject({ tone: "warn", title })
     island.reset()
     unread()
     expect(island.get().notice).toBeNull()
@@ -1562,7 +1860,7 @@ describe("detection events", () => {
     await transcription.stop()
     await transcription.start()
     unread()
-    expect(island.get().notice?.title).toBe("Couldn't read the songs")
+    expect(island.get().notice?.title).toBe(title)
     stop()
   })
 

@@ -140,13 +140,17 @@ export function ManageDesksDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle className="font-display text-2xl font-semibold">Manage desks</DialogTitle>
+          <DialogTitle>Manage desks</DialogTitle>
           <DialogDescription className="text-text-2">
             Drag to reorder. The order sets the shortcut.
           </DialogDescription>
         </DialogHeader>
 
-        <ol ref={listRef} className="-mx-1 grid max-h-[50vh] gap-2 overflow-y-auto px-1 py-1">
+        <ol
+          ref={listRef}
+          // The window less the rest of the dialog, so six desks fit without a scroll.
+          className="-mr-4 -ml-1 grid max-h-[calc(100dvh-18rem)] gap-2 overflow-y-auto py-1 pr-4 pl-1"
+        >
           {all.map((desk, i) => (
             <DeskRow
               key={desk.id}

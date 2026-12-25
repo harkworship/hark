@@ -14,14 +14,15 @@ let stop: () => void
 let host: HTMLElement
 
 beforeEach(() => {
-  document.body.innerHTML = '<div id="host"><div id="target"></div><input id="field" /></div>'
+  document.body.innerHTML =
+    '<div id="host"><div id="target"></div><input id="field" /><input id="fixed" readonly /></div>'
   host = document.getElementById("host")!
   stop = startFileDropGuard()
 })
 
 afterEach(() => stop())
 
-describe("file drop guard", () => {
+describe("drop guard", () => {
   it("prevents a file dropped on an element nothing handles", () => {
     const over = drag("dragover", ["Files"])
     document.getElementById("target")!.dispatchEvent(over.e)
@@ -49,15 +50,35 @@ describe("file drop guard", () => {
     expect(taken).toEqual(["file"])
   })
 
-  it("does not touch a text drag", () => {
-    const over = drag("dragover", ["text/plain"])
-    document.getElementById("field")!.dispatchEvent(over.e)
-    expect(over.e.defaultPrevented).toBe(false)
-    expect(over.dataTransfer.dropEffect).toBe("copy")
+  it.each([
+    ["a link", ["text/uri-list", "text/plain"]],
+    ["words", ["text/plain", "text/html"]],
+  ])("prevents %s dropped anywhere but a field, since a link would open over Hark", (_, types) => {
+    for (const id of ["target", "fixed"]) {
+      const over = drag("dragover", types)
+      document.getElementById(id)!.dispatchEvent(over.e)
+      expect(over.e.defaultPrevented).toBe(true)
+      expect(over.dataTransfer.dropEffect).toBe("none")
 
-    const drop = drag("drop", ["text/plain", "text/html"])
-    document.getElementById("field")!.dispatchEvent(drop.e)
-    expect(drop.e.defaultPrevented).toBe(false)
+      const drop = drag("drop", types)
+      document.getElementById(id)!.dispatchEvent(drop.e)
+      expect(drop.e.defaultPrevented).toBe(true)
+    }
+  })
+
+  it("lets a field take words and links, but not a file", () => {
+    const refused = ["text/plain", "text/uri-list", "Files"].map((type) =>
+      (["dragover", "drop"] as const).map((event) => {
+        const { e } = drag(event, [type])
+        document.getElementById("field")!.dispatchEvent(e)
+        return e.defaultPrevented
+      }),
+    )
+    expect(refused).toEqual([
+      [false, false],
+      [false, false],
+      [true, true],
+    ])
   })
 
   it("stops guarding when it is stopped", () => {

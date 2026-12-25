@@ -6,7 +6,6 @@ import {
   distanceChips,
   distribute,
   marqueeHits,
-  nudgeDelta,
   normalizeDeg,
   pointerAngle,
   rectFromPoints,
@@ -70,6 +69,8 @@ describe("distanceChips", () => {
     expect(chips).toContainEqual(expect.objectContaining({ axis: "x", from: 500, to: 1920 }))
     expect(chips).toContainEqual(expect.objectContaining({ axis: "y", from: 0, to: 400 }))
     expect(chips).toContainEqual(expect.objectContaining({ axis: "y", from: 500, to: 1080 }))
+    // Each number sits level with the middle of the box being moved.
+    expect(chips.map((c) => c.cross)).toEqual([450, 450, 450, 450])
   })
 
   it("ignores neighbours that do not overlap on the other axis", () => {
@@ -77,6 +78,17 @@ describe("distanceChips", () => {
     const far = { x: 100, y: 800, w: 200, h: 50 }
     const chips = distanceChips(moving, [far], SLIDE)
     expect(chips.find((c) => c.axis === "x" && c.to === 400)?.from).toBe(0)
+  })
+
+  it("measures up and down to neighbours that sit partly over or under", () => {
+    const moving = { x: 400, y: 400, w: 100, h: 100 }
+    const above = { x: 420, y: 100, w: 50, h: 200 }
+    const below = { x: 450, y: 700, w: 200, h: 50 }
+    const chips = distanceChips(moving, [above, below], SLIDE)
+    expect(chips.filter((c) => c.axis === "y")).toEqual([
+      expect.objectContaining({ from: 300, to: 400, value: 100 }),
+      expect.objectContaining({ from: 500, to: 700, value: 200 }),
+    ])
   })
 })
 
@@ -284,13 +296,5 @@ describe("align and distribute", () => {
       { id: "c", x: 0, y: 90, w: 10, h: 10 },
     ]
     expect(distribute(col, "y").b).toEqual({ x: 5, y: 45 })
-  })
-})
-
-describe("nudgeDelta", () => {
-  it("moves 1 px, or 10 with Shift", () => {
-    expect(nudgeDelta("ArrowLeft", false)).toEqual([-1, 0])
-    expect(nudgeDelta("ArrowDown", true)).toEqual([0, 10])
-    expect(nudgeDelta("a", false)).toBeNull()
   })
 })

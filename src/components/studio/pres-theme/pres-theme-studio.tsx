@@ -9,6 +9,7 @@ import { Dialog as DialogPrimitive } from "radix-ui"
 import { ImageIcon, LayersIcon, PaletteIcon, ShapesIcon, TypeIcon, UploadIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { DialogNotices, FLOATING_NOTICES } from "@/components/shell/notices"
+import { BUILTIN_PRESENTATION_THEMES } from "@/lib/builtin-presentation-themes"
 import { useBroadcastStore } from "@/stores"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { StudioRail, StudioTopBar, type RailTab } from "../shell"
@@ -19,12 +20,12 @@ import {
   type DesignerTab,
 } from "../theme-kind"
 import { answerLeave } from "../theme-session"
-import { Stage } from "../slides/slides-studio"
+import { Stage } from "../slides/stage"
 import { endEditOnFocus, studioKey } from "../slides/studio-keys"
 import { HardToReadChip } from "./summary-bar"
 import { StudioLibrary } from "../slides/library"
 import { StudioSidePanel } from "../slides/panels"
-import { act, redo, refocusIfLost, undo } from "../slides/actions"
+import { act, focusWork, redo, refocusIfLost, undo } from "../slides/actions"
 import { studioUi, useStudioUi, type LibraryTab } from "../slides/studio-ui"
 import {
   askToLeave,
@@ -33,6 +34,7 @@ import {
   leave,
   openFirstTheme,
   presThemeUi,
+  resetView,
   save,
   switchKind,
   themeIsDirty,
@@ -69,6 +71,9 @@ function startStudio(kind: ThemeKind): () => void {
   })
   return () => {
     unsub()
+    const { isDesignerOpen, designerTab } = useBroadcastStore.getState()
+    // Still open here, so it crashed. Try again finds the work where it was.
+    if (isDesignerOpen && designerTab === kind) return resetView()
     // Closed from outside, such as the designer switching tabs: drop the draft.
     if (usePresentationStore.getState().themeEditingId !== null) {
       usePresentationStore.getState().closeThemeDesigner()
@@ -132,7 +137,7 @@ function DeleteConfirm() {
       name={theme?.name ?? null}
       body={
         isDefault
-          ? "It is the default now, so the first built-in theme takes its place. This can't be undone."
+          ? `It is the default now, so ${BUILTIN_PRESENTATION_THEMES[0]!.name} takes its place. This can't be undone.`
           : "This can't be undone."
       }
       onKeep={() => presThemeUi.set({ deleting: null })}
@@ -259,6 +264,7 @@ export function PresThemeStudio({
                   value={tab}
                   open={drawerOpen && !panel}
                   onSelect={(t) => studioUi.openTab(t)}
+                  keysBack={focusWork}
                 />
                 {drawerOpen && !panel && <StudioLibrary />}
                 <Stage />

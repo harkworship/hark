@@ -43,7 +43,7 @@ function PanelHeader({
       )}
       {...props}
     >
-      <span className="flex shrink-0 grow items-center gap-2 font-display text-xl leading-[1.1] font-medium whitespace-nowrap text-text piece-narrow:min-w-0 piece-narrow:shrink">
+      <span className="flex shrink-0 grow items-center gap-2 font-display text-xl leading-tight font-medium whitespace-nowrap text-text piece-narrow:min-w-0 piece-narrow:shrink">
         {icon}
         <span data-slot="panel-title" className="piece-narrow:truncate">
           {title}

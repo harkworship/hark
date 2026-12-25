@@ -1,16 +1,8 @@
-#![allow(
-    clippy::many_single_char_names,
-    clippy::implicit_hasher,
-    clippy::map_unwrap_or,
-    clippy::doc_markdown,
-    reason = "x/y/w/h are the guide language's own names, and callers pass a plain HashMap"
-)]
-
 //! Preset shapes and custom geometry as SVG path data.
 //!
 //! The 187 preset definitions are ECMA-376 Part 1 (Annex D)
 //! `presetShapeDefinitions.xml`, compacted by `tools/compact_presets.py` into
-//! `presets.xml`. Each one is a small program in the DrawingML shape guide
+//! `presets.xml`. Each one is a small program in the `DrawingML` shape guide
 //! language: adjust defaults, a list of formulas, then paths made of move,
 //! line, arc, Bezier and close commands. This module evaluates them for a
 //! given size and adjust values and writes SVG path data in a w by h box
@@ -262,11 +254,6 @@ fn presets() -> &'static HashMap<String, Shape> {
             .map(|s| (s.name.clone(), compile(s)))
             .collect()
     })
-}
-
-/// Names of every preset the table knows.
-pub fn preset_names() -> Vec<&'static str> {
-    presets().keys().map(String::as_str).collect()
 }
 
 fn angle(v: f64) -> f64 {
@@ -644,7 +631,6 @@ pub fn preset_text_rect(
 }
 
 /// The box an `a:custGeom`'s words go in, from its `a:rect`.
-#[allow(private_interfaces)]
 pub fn cust_geom_text_rect(cust_geom: &XmlNode, w: f64, h: f64) -> Option<[f64; 4]> {
     text_rect(&compile(cust_geom), &HashMap::new(), w, h, 6350.0)
 }
@@ -659,7 +645,6 @@ pub fn preset_path(name: &str, adjust: &HashMap<String, f64>, w: f64, h: f64) ->
 
 /// The parts of an `a:custGeom` element in a w by h box. Path coordinates
 /// without their own `w` and `h` are taken to be EMU, 6,350 to a design px.
-#[allow(private_interfaces)]
 pub fn cust_geom_paths(cust_geom: &XmlNode, w: f64, h: f64) -> Option<Vec<PathPart>> {
     let shape = compile(cust_geom);
     let parts = evaluate(&shape, &HashMap::new(), w, h, 6350.0).0;
@@ -672,12 +657,10 @@ pub fn cust_geom_paths(cust_geom: &XmlNode, w: f64, h: f64) -> Option<Vec<PathPa
 
 /// The smallest box holding everything an `a:custGeom` draws in a w by h
 /// box, as [left, top, right, bottom].
-#[allow(private_interfaces)]
 pub fn cust_geom_bounds(cust_geom: &XmlNode, w: f64, h: f64) -> Option<[f64; 4]> {
     evaluate(&compile(cust_geom), &HashMap::new(), w, h, 6350.0).1
 }
 
-#[allow(private_interfaces)]
 pub fn cust_geom_path(cust_geom: &XmlNode, w: f64, h: f64) -> Option<String> {
     Some(join(&cust_geom_paths(cust_geom, w, h)?))
 }
@@ -696,6 +679,11 @@ mod tests {
 
     fn none() -> HashMap<String, f64> {
         HashMap::new()
+    }
+
+    /// Names of every preset the table knows.
+    fn preset_names() -> Vec<&'static str> {
+        presets().keys().map(String::as_str).collect()
     }
 
     fn adj(pairs: &[(&str, f64)]) -> HashMap<String, f64> {
@@ -899,6 +887,20 @@ mod tests {
     }
 
     #[test]
+    fn cust_geom_bounds_follow_a_curve_pulled_by_one_handle() {
+        // Only the second handle leaves the line, so the curve peaks two thirds along,
+        // at 3 * (1/3) * (2/3)^2 of the handle's height.
+        let xml = br#"<a:custGeom xmlns:a="x"><a:pathLst><a:path w="100" h="100">
+            <a:moveTo><a:pt x="0" y="0"/></a:moveTo>
+            <a:cubicBezTo><a:pt x="30" y="0"/><a:pt x="70" y="100"/><a:pt x="100" y="0"/></a:cubicBezTo>
+            </a:path></a:pathLst></a:custGeom>"#;
+        let b = cust_geom_bounds(&parse_xml(xml).unwrap(), 100.0, 100.0).unwrap();
+        for (got, wanted) in b.into_iter().zip([0.0, 0.0, 100.0, 44.4]) {
+            assert!((got - wanted).abs() < 0.5, "{b:?}");
+        }
+    }
+
+    #[test]
     fn cust_geom_without_paths_is_none() {
         let node = parse_xml(b"<a:custGeom xmlns:a=\"x\"><a:pathLst/></a:custGeom>").unwrap();
         assert!(cust_geom_path(&node, 10.0, 10.0).is_none());
@@ -921,6 +923,12 @@ mod tests {
         assert!((run(Op::Sat2, 10.0, 1.0, 1.0) - 7.071_067_8).abs() < 1e-6);
         assert!((run(Op::Cat2, 10.0, 1.0, 1.0) - 7.071_067_8).abs() < 1e-6);
         assert_eq!(run(Op::Sqrt, -4.0, 0.0, 0.0), 0.0);
+        assert_eq!(run(Op::Sqrt, 9.0, 0.0, 0.0), 3.0);
+        assert_eq!(run(Op::Abs, -4.0, 0.0, 0.0), 4.0);
+        assert_eq!(run(Op::Max, 2.0, 5.0, 0.0), 5.0);
+        assert_eq!(run(Op::Min, 2.0, 5.0, 0.0), 2.0);
+        assert!((run(Op::Tan, 10.0, 2_700_000.0, 0.0) - 10.0).abs() < 1e-9);
+        assert_eq!(run(Op::Val, 7.0, 5.0, 3.0), 7.0);
     }
 
     #[test]

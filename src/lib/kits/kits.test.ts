@@ -1,10 +1,25 @@
 import { describe, expect, it } from "vitest"
+import { fontMeter } from "@/test/font-meter"
 import { KIT_ART } from "../kit-art"
 import { KIT_IDS, KITS } from "./index"
 import { sampleService } from "./sample-service"
-import type { Layer } from "./types"
+import { isConnector } from "./lockup"
+import type { Kit, Layer, TextLayer } from "./types"
 
 const artOf = (l: Layer | { art: string }) => ("art" in l ? l.art : "")
+
+const textsOf = (kit: Kit) =>
+  kit.frames.flatMap((f) =>
+    f.layers.filter((l): l is TextLayer => l.type === "text").map((l) => ({ f, l })),
+  )
+
+/** Whether the designer drew the box around the sample, one row for each line typed. */
+function hugsSample({ box, style: s, text }: TextLayer): boolean {
+  const lines = text.split("\n")
+  if (Math.round(box.h / (s.size * s.lineHeight)) !== lines.length) return false
+  const font = { ...s, letterSpacing: s.letterSpacing * s.size }
+  return box.w <= Math.max(...lines.map((t) => fontMeter(s.upper ? t.toUpperCase() : t, font)))
+}
 
 describe("kit data", () => {
   for (const id of KIT_IDS) {
@@ -46,6 +61,25 @@ describe("kit data", () => {
               expect(l.box.x + l.box.w).toBeLessThanOrEqual(1920)
               expect(l.box.y + l.box.h).toBeLessThanOrEqual(1080)
             }
+      })
+
+      it("sets words of one kind in one case and slope on every slide but the opening one", () => {
+        const looks: Record<string, Record<string, string[]>> = {}
+        for (const { f, l } of textsOf(kit)) {
+          const slot = l.slot === "lockup" && isConnector(l.text) ? "joining word" : l.slot
+          const kind = `${f.role === "title" ? "opening " : ""}${slot}, ${l.style.family} ${l.style.weight}`
+          const look = `${l.style.upper ? "capitals" : "as typed"}, ${l.style.italic ? "italic" : "upright"}`
+          ;((looks[kind] ??= {})[look] ??= []).push(f.id)
+        }
+        const mixed = Object.entries(looks).filter(([, l]) => Object.keys(l).length > 1)
+        expect(Object.fromEntries(mixed)).toEqual({})
+      })
+
+      it("lets words grow to the margin where the box was drawn around the sample", () => {
+        const wrong = textsOf(kit)
+          .filter(({ l }) => l.slot !== "lockup" && l.text && !!l.tight !== hugsSample(l))
+          .map(({ f, l }) => `${f.id} ${l.slot}: tight should be ${!l.tight}`)
+        expect(wrong).toEqual([])
       })
 
       it("has a sample service of 14 or 15 slides, each on a frame that exists", () => {

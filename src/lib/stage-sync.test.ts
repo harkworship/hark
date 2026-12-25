@@ -24,13 +24,16 @@ vi.mock("./measure-canvas", async (importOriginal) => ({
     !fonts.wide || render.segments.flatMap((g) => g.text.split("\n")).length <= 1,
 }))
 
+import { island } from "@/engine/island"
 import { snapshot } from "@/engine/remote-snapshot"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { fetchChapter, forgetChapters } from "@/lib/chapters"
 import { songDesignOf } from "@/lib/song-style"
 import { oneLineScriptureTheme } from "@/test/scripture-theme"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useOutputStore } from "@/stores/output-store"
 import { usePresentationStore } from "@/stores/presentation-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import {
   nextChapterVerse,
   scheduleActions,
@@ -40,7 +43,8 @@ import {
 } from "@/stores/schedule-store"
 import type { Presentation, Slide, Song, Verse } from "@/types"
 import type { VerseRenderData } from "@/types/broadcast"
-import { initStageSync, type StageData } from "./stage-sync"
+import { initStageSync, useStageStore } from "./stage-sync"
+import { wordsOf, type StageData } from "./stage-text"
 
 const slide = (id: string): Slide => ({
   id,
@@ -95,10 +99,104 @@ function chapterReply(chapter: Verse[] | null) {
 }
 
 beforeEach(() => {
-  useBroadcastStore.getState().clearProgram()
+  useBroadcastStore.setState(useBroadcastStore.getInitialState(), true)
+  useOutputStore.setState(useOutputStore.getInitialState(), true)
+  useSettingsStore.setState(useSettingsStore.getInitialState(), true)
   usePresentationStore.setState({ items: [] })
   useScheduleStore.setState({ items: [], liveItem: null, cuedItem: null })
 })
+
+describe("a stage display that Hark couldn't reach", () => {
+  const down = () =>
+    invokeMock.mockImplementation(((cmd: string) =>
+      cmd === "set_stage_data"
+        ? Promise.reject(new Error("no window"))
+        : Promise.resolve()) as () => Promise<void>)
+  const up = () => invokeMock.mockImplementation(() => Promise.resolve())
+  const settled = () => new Promise<void>((done) => setTimeout(done))
+  const told = () => island.get().errors.find((n) => n.id === "stage-push")
+
+  beforeEach(async () => {
+    up()
+    initStageSync()
+    useStageStore.getState().setMessage("")
+    await settled()
+    useOutputStore.setState({ stageOpen: true })
+  })
+  afterEach(() => {
+    up()
+    useStageStore.getState().setMessage("")
+    useOutputStore.setState({ stageOpen: false })
+  })
+
+  it("is said while it is open, and Try again sends what it missed", async () => {
+    down()
+    useStageStore.getState().setMessage("Two minutes left")
+    await settled()
+    expect(told()?.title).toBe("The stage display didn't update")
+    up()
+    const before = sent().length
+    told()?.action?.run()
+    await settled()
+    expect(sent()).toHaveLength(before + 1)
+    expect(stage().message).toBe("Two minutes left")
+    expect(told()).toBeUndefined()
+  })
+
+  it("gets the same words again with the next change, since it never had them", async () => {
+    down()
+    useStageStore.getState().setMessage("Two minutes left")
+    await settled()
+    up()
+    const before = sent().length
+    // Nothing the stage shows changed, which on its own sends nothing.
+    useScheduleStore.setState({ cuedIndex: 0 })
+    await settled()
+    expect(sent()).toHaveLength(before + 1)
+    expect(stage().message).toBe("Two minutes left")
+    useScheduleStore.setState({ cuedIndex: 1 })
+    expect(sent()).toHaveLength(before + 1)
+  })
+
+  it("gets what it missed while it was closed as it opens", async () => {
+    useOutputStore.setState({ stageOpen: false })
+    down()
+    useStageStore.getState().setMessage("Two minutes left")
+    await settled()
+    up()
+    useOutputStore.setState({ stageOpen: true })
+    expect(stage()).toMatchObject({ message: "Two minutes left", shown: true })
+    await settled()
+    useOutputStore.setState({ stageOpen: false })
+    expect(stage().shown).toBe(false)
+  })
+
+  it("is not mentioned while it is closed", async () => {
+    useOutputStore.setState({ stageOpen: false })
+    down()
+    useStageStore.getState().setMessage("Two minutes left")
+    await settled()
+    expect(told()).toBeUndefined()
+  })
+})
+
+/** A hymn of two sections, each two lines. */
+const hymn: Song = {
+  id: 7,
+  number: 7,
+  title: "Test Hymn",
+  collection: "SDA Hymnal",
+  hymnalSlug: "sda",
+  sections: [
+    { position: 0, label: "Verse 1", kind: "verse", text: "line a\nline b" },
+    { position: 1, label: "Refrain", kind: "refrain", text: "ref a\nref b" },
+  ],
+}
+
+const hymnTheme = (id: string, titleSlide: boolean) => {
+  const base = BUILTIN_THEMES[1]
+  return { ...base, id, song: { ...songDesignOf(base), titleSlide } }
+}
 
 describe("stage Next", () => {
   it("drops a next deck whose slides were all hidden in the Studio", () => {
@@ -153,25 +251,12 @@ describe("stage Next", () => {
   })
 
   it("sends a new Next when a font loads and splits the live hymn", async () => {
-    const base = BUILTIN_THEMES[1]
-    const theme = { ...base, id: "song-plain", song: { ...songDesignOf(base), titleSlide: false } }
-    const before = useBroadcastStore.getState()
+    const theme = hymnTheme("song-plain", false)
     useBroadcastStore.setState({ themes: [theme], songThemeId: theme.id })
-    const song: Song = {
-      id: 7,
-      number: 7,
-      title: "Test Hymn",
-      collection: "SDA Hymnal",
-      hymnalSlug: "sda",
-      sections: [
-        { position: 0, label: "Verse 1", kind: "verse", text: "line a\nline b" },
-        { position: 1, label: "Refrain", kind: "refrain", text: "ref a\nref b" },
-      ],
-    }
     initStageSync()
     const stop = startSongFollow()
     try {
-      scheduleActions.cueSong(song, 0)
+      scheduleActions.cueSong(hymn, 0)
       scheduleActions.commitLive()
       expect(stage().next).toEqual({ label: "Refrain", text: "ref a\nref b" })
 
@@ -185,7 +270,6 @@ describe("stage Next", () => {
       stop()
       fonts.wide = false
       fonts.generation++
-      useBroadcastStore.setState({ themes: before.themes, songThemeId: before.songThemeId })
     }
   })
 
@@ -193,7 +277,6 @@ describe("stage Next", () => {
     const chapter = [verse(16, "Start"), verse(17, "alpha beta gamma delta epsilon zeta eta theta")]
     // A verse too long for one page of this theme splits in two.
     const theme = oneLineScriptureTheme("narrow", 18)
-    const before = useBroadcastStore.getState()
     useBroadcastStore.setState({ themes: [theme], scriptureThemeId: theme.id })
     invokeMock.mockImplementation(((cmd: string) =>
       Promise.resolve(cmd === "get_chapter" ? chapter : undefined)) as () => Promise<void>)
@@ -218,11 +301,161 @@ describe("stage Next", () => {
     } finally {
       invokeMock.mockImplementation(() => Promise.resolve())
       forgetChapters()
-      useBroadcastStore.setState({
-        themes: before.themes,
-        scriptureThemeId: before.scriptureThemeId,
-      })
     }
+  })
+
+  // The live deck stays as it is in each of these, and only how the row after
+  // it splits changes.
+  describe("when the next row is split another way", () => {
+    const WORDS = "In the beginning was the Word, and the Word was with God, and the Word was God."
+    const wide = { ...BUILTIN_THEMES[0], id: "wide" }
+    const bigger = { ...wide, verseText: { ...wide.verseText, fontSize: 200 } }
+    const themes = [
+      wide,
+      oneLineScriptureTheme("narrow", 18),
+      hymnTheme("plain", false),
+      hymnTheme("titled", true),
+    ]
+    const passage = () =>
+      useScheduleStore.getState().addScripture(
+        [1, 2, 3, 4, 5, 6].map((n) => verse(n, `${WORDS} ${WORDS}`)),
+        "John 3:1-6",
+      )
+    const song = () => useScheduleStore.getState().addSong(hymn)
+    const squareScreen = () =>
+      useOutputStore.setState({
+        monitor: {
+          name: "Projector",
+          position: { x: 0, y: 0 },
+          size: { width: 1080, height: 1080 },
+        },
+      })
+    const passageOnSquare = () => {
+      squareScreen()
+      passage()
+    }
+
+    beforeEach(() => {
+      useBroadcastStore.setState({ themes, scriptureThemeId: "wide", songThemeId: "plain" })
+      useScheduleStore.getState().addPresentation(deck("a", ["a1"]))
+      initStageSync()
+    })
+
+    it.each([
+      [
+        "scripture theme",
+        passage,
+        () => useBroadcastStore.setState({ scriptureThemeId: "narrow" }),
+      ],
+      ["edit to its theme", passage, () => useBroadcastStore.setState({ themes: [bigger] })],
+      ["song theme", song, () => useBroadcastStore.setState({ songThemeId: "titled" })],
+      ["screen shape", passage, squareScreen],
+      ["Word size", passage, () => useSettingsStore.setState({ wordSize: 170 })],
+      [
+        "Keep words large",
+        passageOnSquare,
+        () => useSettingsStore.setState({ keepWordsLarge: false }),
+      ],
+    ])("names the words that come up next after a change of %s", (_, add, change) => {
+      add()
+      const [first, second] = useScheduleStore.getState().items
+      scheduleActions.takeItem(first.id)
+      const before = stage().next
+      change()
+      const named = stage().next
+      expect(named).not.toEqual(before)
+      scheduleActions.takeItem(second.id)
+      expect(named?.text).toBe(wordsOf(useBroadcastStore.getState().program!))
+    })
+  })
+
+  it("keeps Next while the screen is blank, and names the row after once it is cleared", () => {
+    useScheduleStore.getState().addPresentation(deck("a", ["a1", "a2"]))
+    useScheduleStore.getState().addPresentation(deck("b", ["b1"]))
+    initStageSync()
+    for (const blank of [false, true]) {
+      scheduleActions.takeItem(useScheduleStore.getState().items[0].id)
+      if (blank) useBroadcastStore.getState().toggleBlack()
+      expect(stage().next?.label).toBe("Slide 2")
+      useBroadcastStore.getState().clearProgram()
+      expect(stage().next?.label).toBe("Slide 1")
+    }
+  })
+
+  describe("at the end of the plan, and off it", () => {
+    const plan = (...ids: string[]) => {
+      for (const id of ids) {
+        const d = deck(id, [`${id}1`])
+        usePresentationStore.getState().upsert(d)
+        useScheduleStore.getState().addPresentation(d)
+      }
+      initStageSync()
+      return useScheduleStore.getState().items.map((i) => i.id)
+    }
+    const words = (id: string, text: string) => ({
+      ...deck(id, []),
+      slides: [{ ...slide(`${id}1`), elements: [textBox(text)] }],
+    })
+    const textBox = (text: string) =>
+      ({ id: "t", type: "text", text, x: 0, y: 0, w: 1, h: 1 }) as unknown as Slide["elements"][0]
+
+    it("says the plan is over only on its last item", () => {
+      const [a, b] = plan("a", "b")
+      scheduleActions.takeItem(a)
+      expect(stage()).toMatchObject({ next: { label: "Slide 1" }, planOver: false })
+      scheduleActions.takeItem(b)
+      expect(stage()).toMatchObject({ next: null, planOver: true })
+      // Blank holds it, and nothing comes after it either way.
+      useBroadcastStore.getState().toggleBlack()
+      expect(stage()).toMatchObject({ next: null, planOver: true })
+    })
+
+    it("says neither before anything is on screen, unless Preview holds something", () => {
+      const [a] = plan("a", "b")
+      expect(stage()).toMatchObject({ next: null, planOver: false })
+      scheduleActions.selectItem(a)
+      expect(stage()).toMatchObject({ next: { label: "Slide 1" }, planOver: false })
+      scheduleActions.clearCue()
+      expect(stage()).toMatchObject({ next: null, planOver: false })
+    })
+
+    it("names what Preview holds after something that isn't in the plan", () => {
+      const [, b] = plan("a", "b")
+      scheduleActions.cuePresentation(words("off", "Notices"), 0)
+      scheduleActions.commitLive()
+      // Taking it emptied Preview, so Show would put nothing up.
+      expect(stage()).toMatchObject({ next: null, planOver: false })
+      scheduleActions.selectItem(b)
+      expect(stage()).toMatchObject({ next: { label: "Slide 1" }, planOver: false })
+      // Only the booth's Show reaches it, so the phone names nothing.
+      expect(snapshot().next).toBeNull()
+    })
+
+    it("gives the next slide's words to the stage and the phone, a filled box's too", () => {
+      const d = deck("a", ["a1", "a2"])
+      const pill = {
+        id: "p",
+        type: "shape",
+        text: { text: "Please stand" },
+      } as unknown as Slide["elements"][0]
+      d.slides[1] = { ...d.slides[1], elements: [textBox("Hymn 108"), pill] }
+      usePresentationStore.getState().upsert(d)
+      useScheduleStore.getState().addPresentation(d)
+      initStageSync()
+      scheduleActions.takeItem(useScheduleStore.getState().items[0].id)
+      expect(stage().next).toEqual({ label: "Slide 2", text: "Hymn 108   Please stand" })
+      expect(snapshot().next?.text).toBe("Hymn 108   Please stand")
+    })
+
+    it("names what Preview holds under a countdown, even after the last item", () => {
+      const [a, b] = plan("a", "b")
+      scheduleActions.takeItem(b)
+      const endsAtEpochMs = Date.now() + 60_000
+      useBroadcastStore.getState().startCountdown({ endsAtEpochMs, message: "", onZero: "black" })
+      expect(stage()).toMatchObject({ next: null, planOver: false })
+      scheduleActions.selectItem(a)
+      expect(stage()).toMatchObject({ next: { label: "Slide 1" }, planOver: false })
+    })
   })
 
   describe("after a single verse", () => {
@@ -246,6 +479,18 @@ describe("stage Next", () => {
       // Only the booth's Show reaches the deck, so the phone names nothing.
       expect(stage().next).toEqual({ label: "Slide 1", text: "" })
       expect(snapshot().next).toBeNull()
+    })
+
+    it("doesn't call the plan over while the last verse's chapter loads", async () => {
+      chapterReply(chapter)
+      useScheduleStore.getState().removeItem(useScheduleStore.getState().items[1].id)
+      scheduleActions.takeItem(useScheduleStore.getState().items[0].id)
+      initStageSync()
+      expect(stage()).toMatchObject({ next: null, planOver: false })
+      await fetchChapter(1, 43, 3)
+      expect(stage()).toMatchObject({ next: { text: "End" }, planOver: false })
+      scheduleActions.nextSlide()
+      expect(stage()).toMatchObject({ next: null, planOver: true })
     })
 
     it("stops waiting for a chapter that fails to load, and asks for it once", async () => {

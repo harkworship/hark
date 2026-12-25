@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 const mockInvoke = vi.fn()
 const mockError = vi.fn()
 const mockWarn = vi.fn()
+const mockInfo = vi.fn()
 const mockClear = vi.fn()
 const handlers = new Map<string, (e: { payload: unknown }) => void>()
 
@@ -21,6 +22,7 @@ vi.mock("./notify", () => ({
   notify: {
     error: (...args: unknown[]) => mockError(...args),
     warn: (...args: unknown[]) => mockWarn(...args),
+    info: (...args: unknown[]) => mockInfo(...args),
     clear: (...args: unknown[]) => mockClear(...args),
     success: vi.fn(),
   },
@@ -57,6 +59,7 @@ beforeEach(() => {
   mockInvoke.mockReset()
   mockError.mockReset()
   mockWarn.mockReset()
+  mockInfo.mockReset()
   mockClear.mockReset()
   handlers.clear()
 })
@@ -164,7 +167,7 @@ describe("transcription.start", () => {
 
   it("asks for the Deepgram key instead of showing an error when it is missing", async () => {
     mockInvoke.mockRejectedValue(
-      "No Deepgram API key provided. Set it in Settings or via DEEPGRAM_API_KEY env var.",
+      "No Deepgram API key yet. Add it in Settings > Service keys, or switch to Whisper.",
     )
     const { transcript, ui, transcription } = await load()
 
@@ -182,7 +185,7 @@ describe("transcription.start", () => {
     await transcription.start()
 
     expect(ui.getState().keyPrompt).toBeNull()
-    expect(mockError).toHaveBeenCalledWith("Could not start transcription", {
+    expect(mockError).toHaveBeenCalledWith("Couldn't start transcription", {
       detail: "Whisper model not found",
     })
   })
@@ -225,7 +228,7 @@ describe("transcription.stop", () => {
       "start_transcription",
       "stop_transcription",
     ])
-    // The backend refuses a start at or below the stopped id (stt.rs).
+    // The backend refuses a start at or below the stopped id (stt/session.rs).
     expect(stop.session).toBeGreaterThanOrEqual(start.session)
     expect(transcript.getState().isTranscribing).toBe(false)
   })
@@ -368,8 +371,9 @@ describe("transcription.stop", () => {
     await transcription.stop()
 
     expect(mockError).toHaveBeenCalledWith("Hark couldn't stop listening", {
-      detail: "Audio device disappeared",
+      detail: "Listening may still be on. Audio device disappeared",
       id: "stop-failed",
+      action: { label: "Try again", run: expect.any(Function) as () => void },
     })
     expect(transcript.getState().isTranscribing).toBe(false)
   })
@@ -409,10 +413,18 @@ describe("transcription.stop", () => {
     await transcription.startTest()
     expect(mockError).toHaveBeenCalledTimes(2)
     expect(mockError).toHaveBeenLastCalledWith("Hark couldn't stop listening", {
-      detail: "IPC bridge closed",
+      detail: "Listening may still be on. IPC bridge closed",
       id: "stop-failed",
+      action: { label: "Try again", run: expect.any(Function) as () => void },
     })
     expect(mockInvoke).not.toHaveBeenCalledWith("start_transcription", expect.anything())
+
+    // Its button sends the stop again, and one that goes through frees Start.
+    mockInvoke.mockReset().mockResolvedValue(undefined)
+    const [, options] = mockError.mock.lastCall as [string, { action: { run: () => void } }]
+    options.action.run()
+    await vi.waitFor(() => expect(transcription.unconfirmed()).toBe(false))
+    expect(mockInvoke).toHaveBeenCalledWith("stop_transcription", expect.anything())
   })
 
   it("refuses a start after a failed stop without showing it connecting or taking it over", async () => {
@@ -793,7 +805,10 @@ describe("a stop the backend never answers", () => {
     expect(transcript.getState().stopError).not.toBeNull()
     expect(mockError).toHaveBeenCalledWith(
       "Hark couldn't stop listening",
-      expect.objectContaining({ id: "stop-failed" }),
+      expect.objectContaining({
+        id: "stop-failed",
+        detail: "Listening may still be on. It didn't answer within 5 seconds.",
+      }),
     )
 
     // Held at once, not waiting on the stop that never replied.
@@ -910,6 +925,48 @@ describe("transcription practice", () => {
 
     expect(transcript.getState().segments).toEqual([])
     expect(mockWarn).not.toHaveBeenCalled()
+  })
+
+  it("takes only the practice words away when Try it closes, a half-heard line too", async () => {
+    mockInvoke.mockResolvedValue(kjv)
+    const { transcript, transcription, startEvents } = await load()
+    const lines = () => transcript.getState().segments.map((s) => s.text)
+    const say = (text: string) => emit("transcript_final", { text, is_final: true, confidence: 1 })
+    const start = (text: string) =>
+      emit("transcript_partial", { text, is_final: false, confidence: 0.5 })
+    startEvents()
+    await transcription.start()
+    say("welcome to church")
+    await transcription.stopToRestart()
+
+    await transcription.start({ practice: true })
+    say("John chapter three")
+    start("verse six")
+    expect(lines()).toEqual(["welcome to church", "John chapter three"])
+    expect(transcript.getState().currentPartial).toBe("verse six")
+
+    transcription.clearPracticeWords()
+    expect(lines()).toEqual(["welcome to church"])
+    expect(transcript.getState().currentPartial).toBe("")
+
+    // Practice still listens for a moment after its card closes.
+    start("verse sixteen")
+    say("verse sixteen")
+    expect(lines()).toEqual(["welcome to church"])
+    expect(transcript.getState().currentPartial).toBe("")
+  })
+
+  it("leaves the service's half-heard line up when old practice words are cleared", async () => {
+    mockInvoke.mockResolvedValue(kjv)
+    const { transcript, transcription, startEvents } = await load()
+    startEvents()
+    await transcription.start({ practice: true })
+    await transcription.stopToRestart()
+    transcription.endPractice()
+    await transcription.start()
+    emit("transcript_partial", { text: "let us pr", is_final: false, confidence: 0.5 })
+    transcription.clearPracticeWords()
+    expect(transcript.getState().currentPartial).toBe("let us pr")
   })
 })
 
@@ -1120,7 +1177,7 @@ describe("backend events", () => {
 
     expect(island.get().serviceStart).toBe(0)
     expect(transcript.getState().isTranscribing).toBe(false)
-    expect(mockError).toHaveBeenCalledWith("Could not start transcription", {
+    expect(mockError).toHaveBeenCalledWith("Couldn't start transcription", {
       detail: "Whisper model failed to load",
     })
     expect(mockError).not.toHaveBeenCalledWith("Transcription stopped", expect.anything())
@@ -1139,7 +1196,7 @@ describe("backend events", () => {
     // The next start never gets ready.
     await transcription.start()
     emit("stt_ended", { error: "Whisper model failed to load", translation_id: 1, revision: 1 })
-    expect(mockError).toHaveBeenLastCalledWith("Could not start transcription", {
+    expect(mockError).toHaveBeenLastCalledWith("Couldn't start transcription", {
       detail: "Whisper model failed to load",
     })
 
@@ -1230,6 +1287,52 @@ describe("backend events", () => {
     // One that came after the pick does count.
     emit("translation_command", { abbreviation: "NIV", translation_id: 3, revision: 4 })
     expect(useBibleStore.getState().activeTranslationId).toBe(3)
+  })
+
+  it("says so once when a voice command changes the Bible", async () => {
+    const { startEvents } = await load()
+    const { useBibleStore } = await import("@/stores/bible-store")
+    useBibleStore.getState().followTranslation({ translation_id: 1, revision: 1 })
+    startEvents()
+
+    const niv = { abbreviation: "NIV", translation_id: 3 }
+    emit("translation_command", { ...niv, revision: 2 })
+    expect(mockInfo).toHaveBeenCalledWith("Bible changed to NIV", { id: "voice-bible" })
+    // The finished words ask again for the Bible that the unfinished ones switched to.
+    emit("translation_command", { ...niv, revision: 3 })
+    // A newer pick is in force, so this one changes nothing.
+    useBibleStore.getState().followTranslation({ translation_id: 5, revision: 5 })
+    emit("translation_command", { ...niv, revision: 4 })
+    expect(mockInfo).toHaveBeenCalledTimes(1)
+  })
+
+  it("says when a Bible asked for by voice isn't on this computer, but never in a test or practice", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcription, startEvents } = await load()
+    startEvents()
+    await transcription.start()
+    const service = transcription.session()
+    emit("bible_missing", "NIV", service)
+    const detail = "Settings > Bible version has the Bibles you can add."
+    expect(mockInfo).toHaveBeenCalledWith("The NIV isn't on this computer", {
+      id: "voice-bible",
+      detail,
+    })
+    // Asked for by its language, so it is called by its language.
+    emit("bible_missing", "FreJND", service)
+    expect(mockInfo).toHaveBeenLastCalledWith("The French Bible isn't on this computer", {
+      id: "voice-bible",
+      detail,
+    })
+
+    await transcription.stop()
+    emit("bible_missing", "NIV", service)
+    await transcription.startTest()
+    emit("bible_missing", "NIV", transcription.session())
+    await transcription.stop()
+    await transcription.start({ practice: true })
+    emit("bible_missing", "NIV", transcription.session())
+    expect(mockInfo).toHaveBeenCalledTimes(2)
   })
 
   it("a stop pressed as the provider ends still brings a voice command's translation", async () => {
@@ -1451,13 +1554,13 @@ describe("backend events", () => {
       return loaded
     }
 
-    it("is not ready from words alone, so an end then says Could not start", async () => {
+    it("is not ready from words alone, so an end then says Couldn't start", async () => {
       await deepgram()
       const { island } = await import("./island")
       emit("transcript_final", { text: "for God so loved", is_final: true, confidence: 0.9 })
       expect(island.get().serviceStart).toBe(0)
       emit("stt_ended", { error: "Can't reach Deepgram.", translation_id: 1, revision: 1 })
-      expect(mockError).toHaveBeenLastCalledWith("Could not start transcription", {
+      expect(mockError).toHaveBeenLastCalledWith("Couldn't start transcription", {
         detail: "Can't reach Deepgram.",
       })
     })

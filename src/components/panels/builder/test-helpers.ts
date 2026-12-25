@@ -37,7 +37,7 @@ export function pressEnter(el: Element, shiftKey = false) {
 }
 
 /** Let promises and Radix's zero timeouts run. */
-export const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 10)))
+export const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 0)))
 
 export function mountEnv() {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true

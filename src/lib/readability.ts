@@ -47,15 +47,15 @@ export function parseColour(colour: string): [number, number, number] {
   const c = colour.trim()
   const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(c)
   if (hex) {
-    let h = hex[1]
+    let h = hex[1]!
     if (h.length === 3) h = [...h].map((x) => x + x).join("")
     const n = parseInt(h, 16)
     return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
   }
   const rgb = /^rgba?\(([^)]+)\)$/i.exec(c)
   if (rgb) {
-    const [r, g, b] = rgb[1].split(",").map((v) => parseFloat(v))
-    if ([r, g, b].every((v) => Number.isFinite(v))) return [r, g, b]
+    const [r, g, b] = rgb[1]!.split(",").map((v) => parseFloat(v))
+    if ([r, g, b].every((v) => Number.isFinite(v))) return [r!, g!, b!]
   }
   return [255, 255, 255]
 }
@@ -73,13 +73,13 @@ export function colourLuminance(colour: string): number {
 export function pixelsContrast(data: ArrayLike<number>, textLum: number): number {
   const ratios: number[] = []
   for (let i = 0; i + 3 < data.length; i += 4) {
-    const a = data[i + 3] / 255
-    const lum = luminance(data[i] * a, data[i + 1] * a, data[i + 2] * a)
+    const a = data[i + 3]! / 255
+    const lum = luminance(data[i]! * a, data[i + 1]! * a, data[i + 2]! * a)
     ratios.push(contrastRatio(textLum, lum))
   }
   if (ratios.length === 0) return 21
   ratios.sort((x, y) => x - y)
-  return ratios[Math.floor((ratios.length - 1) * WORST_SHARE)]
+  return ratios[Math.floor((ratios.length - 1) * WORST_SHARE)]!
 }
 
 export interface Readability {
@@ -114,7 +114,7 @@ export function sampleRect(image: PixelImage, rect: VerseLayoutRect): number[] {
   for (let y = y0; y < y1; y++) {
     for (let x = x0; x < x1; x++) {
       const i = (y * image.width + x) * 4
-      out.push(image.data[i], image.data[i + 1], image.data[i + 2], image.data[i + 3])
+      out.push(image.data[i]!, image.data[i + 1]!, image.data[i + 2]!, image.data[i + 3]!)
     }
   }
   return out

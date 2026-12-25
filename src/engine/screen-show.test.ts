@@ -61,6 +61,7 @@ const { backend, invoke, saved, heard } = vi.hoisted(() => {
       display,
       index: display ? list.indexOf(display) : null,
       on: args.confirm ? display : null,
+      checking: backend.checking,
     })
   }
   const invoke = vi.fn((cmd: string, args?: Args) => {
@@ -129,6 +130,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 vi.mock("@tauri-apps/api/window", () => ({
   availableMonitors: () => Promise.resolve(backend.list),
   primaryMonitor: () => Promise.resolve(backend.list[0] ?? null),
+  currentMonitor: () => Promise.resolve(null),
 }))
 
 import { useBroadcastStore } from "@/stores/broadcast-store"
@@ -215,6 +217,41 @@ describe("showing a screen on the picked display", () => {
     expect(useOutputStore.getState().monitorIndex).toBe(1)
   })
 
+  it("says so when a plain Show turns out to be on another display", async () => {
+    backend.shownOn = PROJECTOR
+    backend.checking = true
+    await outputs.toggle("live")
+    backend.open = true
+    // The Show is answered at once, before the window has landed.
+    expect(useOutputStore.getState().outputOpen).toBe(true)
+    await vi.advanceTimersByTimeAsync(PENDING_WAIT_MS)
+    expect(lost()).toBeNull()
+
+    backend.checking = false
+    backend.readBack = LAPTOP
+    await vi.advanceTimersByTimeAsync(PENDING_WAIT_MS)
+    expect(lost()?.screens).toMatchObject([
+      { screen: "live", name: "Epson Projector", why: "unconfirmed" },
+    ])
+    expect(useOutputStore.getState().monitor).toMatchObject(PROJECTOR)
+  })
+
+  it.each([
+    ["lands where it was sent", PROJECTOR],
+    ["can't be told", undefined],
+  ])("says nothing when a plain Show %s", async (_, readBack) => {
+    backend.shownOn = PROJECTOR
+    backend.checking = true
+    await outputs.toggle("live")
+    backend.open = true
+    backend.checking = false
+    backend.readBack = readBack
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    expect(invoke).toHaveBeenCalledWith("live_output_shown_on")
+    expect(useOutputStore.getState().outputOpen).toBe(true)
+    expect(lost()).toBeNull()
+  })
+
   it("doesn't report a refused move as a confirmed placement", async () => {
     backend.list = [LAPTOP, PROJECTOR, TV]
     await outputs.toggle("live")
@@ -231,7 +268,7 @@ describe("showing a screen on the picked display", () => {
 
     expect(useOutputStore.getState().outputOpen).toBe(false)
     expect(notice()).toEqual({
-      title: "Could not change the output",
+      title: "Couldn't change the output",
       detail: "That display isn't connected now. Choose the screen again.",
     })
   })

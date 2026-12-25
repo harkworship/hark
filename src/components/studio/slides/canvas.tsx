@@ -11,53 +11,32 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
-  type Ref,
 } from "react"
-import { LockIcon, RotateCwIcon } from "lucide-react"
 import { usePresentationStore } from "@/stores/presentation-store"
-import {
-  ElementContent,
-  SlideBackgroundVideo,
-  SlideView,
-} from "@/components/presentation/slide-view"
+import { ElementContent } from "@/components/presentation/element-content"
+import { SlideBackgroundVideo, SlideView } from "@/components/presentation/slide-view"
 import { slideBackgroundStyle } from "@/lib/slide-style"
 import { flattenForDisplay } from "@/lib/flatten-slide"
 import { type Slide, type SlideElement } from "@/types/presentation"
-import {
-  aabb,
-  bounds,
-  HANDLES,
-  marqueeHits,
-  pointerAngle,
-  rectFromPoints,
-  resizeBox,
-  rotateTo,
-  snapMove,
-  type Box,
-  type DistanceChip,
-  type Guide,
-  type Handle,
-  type RotBox,
-} from "../geometry"
-import { canvasCommand } from "../keys"
-import { moveRect, resizeRect, CROP_RATIOS } from "../crop"
-import { track } from "../gesture"
+import { bounds, type RotBox } from "../geometry"
 import { StudioContextMenu, type MenuSpec } from "../shell"
+import { act, currentElements, editText, select, SLIDE } from "./actions"
+import { focusLost } from "../focus"
 import {
-  act,
-  currentElements,
-  editText,
-  focusLost,
-  runCanvasCommand,
-  scaleText,
-  select,
-  SLIDE,
-} from "./actions"
+  boxOf,
+  startMarquee,
+  startMove,
+  startResize,
+  startRotate,
+  type CanvasView,
+  type Gesture,
+} from "./canvas-gestures"
+import { onCanvasKey } from "./canvas-keys"
+import { SelectionFrame } from "./selection-frame"
 import { elementMenu, emptyMenu } from "./menus"
-import { elementLabel, focusStops, withGroups } from "./ops"
+import { elementLabel, withGroups } from "./ops"
 import { studioUi, useStudioUi } from "./studio-ui"
 import { EdgeGuide } from "@/components/ui/edge-guide"
 import { TextEditor } from "./text-editor"
@@ -70,59 +49,52 @@ import { useLiveSample } from "../pres-theme/use-live-sample"
 
 /** Room around the page when it fits the stage, in screen pixels. */
 const PAD = 40
-const DRAG_SLOP = 3
-const SNAP_PX = 6
+/** The stage's size, measured, and how big that makes the page on it. */
+function useStage(slideSize: { w: number; h: number }, zoom: number | null) {
+  // Measured by an observer that lives as long as the stage node.
+  const [size, setSize] = useState({ w: 0, h: 0 })
+  const stageRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (!node) return
+      const ro = new ResizeObserver(([entry]) => {
+        const { width, height } = entry!.contentRect
+        setSize({ w: width, h: height })
+        const fit = Math.min((width - PAD * 2) / slideSize.w, (height - PAD * 2) / slideSize.h)
+        if (fit > 0) studioUi.set({ fitScale: fit })
+      })
+      ro.observe(node)
+      // Ctrl and the wheel zoom, like everywhere else.
+      const onWheel = (e: WheelEvent) => {
+        if (!e.ctrlKey && !e.metaKey) return
+        e.preventDefault()
+        const ui = studioUi.get()
+        const cur = ui.zoom ?? ui.fitScale
+        const next = Math.min(2, Math.max(0.1, cur * (e.deltaY < 0 ? 1.1 : 1 / 1.1)))
+        studioUi.set({ zoom: Math.round(next * 100) / 100 })
+      }
+      node.addEventListener("wheel", onWheel, { passive: false })
+      return () => {
+        ro.disconnect()
+        node.removeEventListener("wheel", onWheel)
+      }
+    },
+    [slideSize.w, slideSize.h],
+  )
 
-const boxOf = (el: SlideElement): RotBox => ({
-  x: el.x,
-  y: el.y,
-  w: el.w,
-  h: el.h,
-  rotation: el.rotation,
-})
-
-function place(node: HTMLElement | undefined, b: Box, rot: number) {
-  if (!node) return
-  node.style.width = `${b.w}px`
-  node.style.height = `${b.h}px`
-  node.style.transform = `translate(${b.x}px, ${b.y}px) rotate(${rot}deg)`
+  const fit =
+    size.w > 0
+      ? Math.max(0.05, Math.min((size.w - PAD * 2) / slideSize.w, (size.h - PAD * 2) / slideSize.h))
+      : 0
+  const k = zoom ?? fit
+  const pageW = slideSize.w * k
+  const pageH = slideSize.h * k
+  const sizerW = Math.max(size.w, pageW + PAD * 2)
+  const sizerH = Math.max(size.h, pageH + PAD * 2)
+  return { stageRef, k, pageW, pageH, sizerW, sizerH }
 }
 
-const LINE = "position:absolute;background:var(--color-action);pointer-events:none"
-
-/** Draw snap guides and gap chips into the overlay. Runs only during a drag. */
-function drawGuides(
-  layer: HTMLDivElement | null,
-  k: number,
-  guides: Guide[],
-  chips: DistanceChip[],
-) {
-  if (!layer) return
-  let html = ""
-  for (const g of guides) {
-    html +=
-      g.axis === "x"
-        ? `<div style="${LINE};left:${g.at * k}px;top:${g.from * k}px;width:1px;height:${(g.to - g.from) * k}px"></div>`
-        : `<div style="${LINE};top:${g.at * k}px;left:${g.from * k}px;height:1px;width:${(g.to - g.from) * k}px"></div>`
-  }
-  for (const c of chips) {
-    if (c.value < 1) continue
-    const len = (c.to - c.from) * k
-    const mid = ((c.from + c.to) / 2) * k
-    const cross = c.cross * k
-    html +=
-      c.axis === "x"
-        ? `<div style="${LINE};left:${c.from * k}px;top:${cross}px;width:${len}px;height:1px;opacity:.7"></div>`
-        : `<div style="${LINE};top:${c.from * k}px;left:${cross}px;height:${len}px;width:1px;opacity:.7"></div>`
-    const [x, y] = c.axis === "x" ? [mid, cross] : [cross, mid]
-    html += `<div style="position:absolute;left:${x}px;top:${y}px;transform:translate(-50%,-50%);padding:1px 7px;border-radius:999px;background:var(--color-action);color:var(--color-on-action);font:600 12px/18px var(--font-sans,sans-serif);pointer-events:none">${Math.round(c.value)}</div>`
-  }
-  layer.innerHTML = html
-}
-
-type Gesture = { stop: () => void } | null
-
-export function SlidesCanvas() {
+/** The slide as the canvas shows it: its items, the master's under it, and a preview or trial over it. */
+function useShownSlide() {
   // Only the active slide and the master, so edits to other slides or the
   // title don't render the canvas.
   const activeSlideId = usePresentationStore((s) => s.activeSlideId)
@@ -132,13 +104,7 @@ export function SlidesCanvas() {
   const master = usePresentationStore((s) => s.draft?.master ?? null)
   const slideSize = usePresentationStore((s) => s.draft?.size ?? SLIDE)
   const masterMode = usePresentationStore((s) => s.masterMode)
-  const selectedIds = usePresentationStore((s) => s.selectedIds)
   const buildPreviewing = usePresentationStore((s) => s.buildPreviewing)
-  const buildPreviewToken = usePresentationStore((s) => s.buildPreviewToken)
-  const edgeGuide = useStudioUi((s) => s.edgeGuide)
-  const zoom = useStudioUi((s) => s.zoom)
-  const editingTextId = useStudioUi((s) => s.editingTextId)
-  const crop = useStudioUi((s) => s.crop)
   const trial = useStudioUi((s) => s.templatePreview)
 
   const editing = masterMode && master ? master : slide
@@ -182,48 +148,23 @@ export function SlidesCanvas() {
     [trial, master, masterMode, activeSlideId, slideSize],
   )
 
+  return { editing, slideSize, elements, masterEls, previewSlide, trialSlide }
+}
+
+export function SlidesCanvas() {
+  const selectedIds = usePresentationStore((s) => s.selectedIds)
+  const buildPreviewing = usePresentationStore((s) => s.buildPreviewing)
+  const buildPreviewToken = usePresentationStore((s) => s.buildPreviewToken)
+  const edgeGuide = useStudioUi((s) => s.edgeGuide)
+  const zoom = useStudioUi((s) => s.zoom)
+  const editingTextId = useStudioUi((s) => s.editingTextId)
+  const crop = useStudioUi((s) => s.crop)
+  const { editing, slideSize, elements, masterEls, previewSlide, trialSlide } = useShownSlide()
+
   // Pick from slide reads this page while the designer is open.
   useEffect(() => setSlideSampler(sampleSlide), [])
 
-  // Stage size, measured by an observer that lives as long as the stage node.
-  const [size, setSize] = useState({ w: 0, h: 0 })
-  const stageRef = useCallback(
-    (node: HTMLDivElement | null) => {
-      if (!node) return
-      const ro = new ResizeObserver(([entry]) => {
-        const { width, height } = entry.contentRect
-        setSize({ w: width, h: height })
-        const fit = Math.min((width - PAD * 2) / slideSize.w, (height - PAD * 2) / slideSize.h)
-        if (fit > 0) studioUi.set({ fitScale: fit })
-      })
-      ro.observe(node)
-      // Ctrl and the wheel zoom, like everywhere else.
-      const onWheel = (e: WheelEvent) => {
-        if (!e.ctrlKey && !e.metaKey) return
-        e.preventDefault()
-        const ui = studioUi.get()
-        const cur = ui.zoom ?? ui.fitScale
-        const next = Math.min(2, Math.max(0.1, cur * (e.deltaY < 0 ? 1.1 : 1 / 1.1)))
-        studioUi.set({ zoom: Math.round(next * 100) / 100 })
-      }
-      node.addEventListener("wheel", onWheel, { passive: false })
-      return () => {
-        ro.disconnect()
-        node.removeEventListener("wheel", onWheel)
-      }
-    },
-    [slideSize.w, slideSize.h],
-  )
-
-  const fit =
-    size.w > 0
-      ? Math.max(0.05, Math.min((size.w - PAD * 2) / slideSize.w, (size.h - PAD * 2) / slideSize.h))
-      : 0
-  const k = zoom ?? fit
-  const pageW = slideSize.w * k
-  const pageH = slideSize.h * k
-  const sizerW = Math.max(size.w, pageW + PAD * 2)
-  const sizerH = Math.max(size.h, pageH + PAD * 2)
+  const { stageRef, k, pageW, pageH, sizerW, sizerH } = useStage(slideSize, zoom)
 
   const pageRef = useRef<HTMLDivElement>(null)
   // The page appears once the stage is measured: as the studio opens, with
@@ -241,268 +182,29 @@ export function SlidesCanvas() {
   const marqueeRef = useRef<HTMLDivElement>(null)
   const readoutRef = useRef<HTMLDivElement>(null)
   const gesture = useRef<Gesture>(null)
+  const view: CanvasView = {
+    page: pageRef,
+    nodes,
+    frame: frameRef,
+    guides: guideRef,
+    marquee: marqueeRef,
+    readout: readoutRef,
+    gesture,
+    k,
+    slideSize,
+    edgeGuide,
+  }
 
   const selected = useMemo(
     () => elements.filter((e) => selectedIds.includes(e.id)),
     [elements, selectedIds],
   )
-  const single = selected.length === 1 ? selected[0] : null
+  const single = selected.length === 1 ? selected[0]! : null
   const frame: (RotBox & { multi: boolean }) | null = single
     ? { ...boxOf(single), multi: false }
     : selected.length > 1
       ? { ...bounds(selected.map(boxOf))!, rotation: 0, multi: true }
       : null
-
-  const showReadout = (text: string, b: Box) => {
-    const r = readoutRef.current
-    if (!r) return
-    r.textContent = text
-    r.style.display = "block"
-    r.style.left = `${(b.x + b.w / 2) * k}px`
-    r.style.top = `${(b.y + b.h) * k + 34}px`
-  }
-  const clearOverlay = () => {
-    if (guideRef.current) guideRef.current.innerHTML = ""
-    if (readoutRef.current) readoutRef.current.style.display = "none"
-    if (marqueeRef.current) marqueeRef.current.style.display = "none"
-    if (frameRef.current) frameRef.current.style.translate = ""
-  }
-
-  /** Design pixels under the pointer. */
-  const designPoint = (clientX: number, clientY: number) => {
-    const r = pageRef.current!.getBoundingClientRect()
-    return { x: (clientX - r.left) / k, y: (clientY - r.top) / k }
-  }
-
-  // Move
-
-  const startMove = (e: ReactPointerEvent, clickedId: string) => {
-    const s = usePresentationStore.getState()
-    const all = currentElements()
-    const clicked = all.find((x) => x.id === clickedId)
-    if (!clicked) return
-    const wasOnly = s.selectedIds.length === 1 && s.selectedIds[0] === clickedId
-    const own = withGroups(all, [clickedId])
-    let sel = s.selectedIds
-    if (!sel.includes(clickedId)) {
-      sel = own
-      s.setSelection(sel)
-    }
-    const movers = all.filter((x) => sel.includes(x.id) && !x.locked && !x.hidden)
-    const starts = new Map(movers.map((m) => [m.id, boxOf(m)]))
-    const startBounds = bounds([...starts.values()])
-    const others = all.filter((x) => !sel.includes(x.id) && !x.hidden).map((x) => aabb(boxOf(x)))
-    const sx = e.clientX
-    const sy = e.clientY
-    let moved = false
-    let dx = 0
-    let dy = 0
-    gesture.current = {
-      stop: track(
-        e.pointerId,
-        (ev) => {
-          if (!startBounds) return
-          let mx = (ev.clientX - sx) / k
-          let my = (ev.clientY - sy) / k
-          if (!moved && Math.hypot(mx * k, my * k) < DRAG_SLOP) return
-          moved = true
-          // Shift keeps the drag on one axis. Alt turns snapping off.
-          if (ev.shiftKey) {
-            if (Math.abs(mx) > Math.abs(my)) my = 0
-            else mx = 0
-          }
-          const b = { ...startBounds, x: startBounds.x + mx, y: startBounds.y + my }
-          if (!ev.altKey && !(ev.shiftKey && mx === 0 && my === 0)) {
-            const snap = snapMove(b, others, slideSize, SNAP_PX / k, {
-              edgeGuide,
-              hold: ev.shiftKey ? (mx === 0 ? "x" : "y") : undefined,
-            })
-            mx += snap.dx
-            my += snap.dy
-            drawGuides(guideRef.current, k, snap.guides, snap.chips)
-          } else drawGuides(guideRef.current, k, [], [])
-          dx = mx
-          dy = my
-          for (const [id, st] of starts)
-            place(nodes.current.get(id), { ...st, x: st.x + dx, y: st.y + dy }, st.rotation ?? 0)
-          if (frameRef.current) frameRef.current.style.translate = `${dx * k}px ${dy * k}px`
-        },
-        (ev) => {
-          gesture.current = null
-          clearOverlay()
-          if (!ev || !moved) {
-            for (const [id, st] of starts) place(nodes.current.get(id), st, st.rotation ?? 0)
-            if (ev && !moved) {
-              // A plain click inside a bigger selection picks just this item.
-              const cur = usePresentationStore.getState().selectedIds
-              if (cur.length !== own.length || !own.every((id) => cur.includes(id)))
-                s.setSelection(own)
-              else if (wasOnly && clicked.type === "text" && !clicked.locked) editText(clickedId)
-            }
-            return
-          }
-          const patches: Record<string, Partial<SlideElement>> = {}
-          for (const [id, st] of starts)
-            patches[id] = { x: Math.round(st.x + dx), y: Math.round(st.y + dy) }
-          s.patchElements(patches)
-        },
-      ),
-    }
-  }
-
-  // Resize
-
-  const startResize = (e: ReactPointerEvent, handle: Handle) => {
-    e.stopPropagation()
-    if (!single || single.locked || e.button !== 0) return
-    const el = single
-    const start = boxOf(el)
-    const node = nodes.current.get(el.id)
-    const content = node?.firstElementChild as HTMLElement | null
-    const corner = handle.length === 2
-    const sx = e.clientX
-    const sy = e.clientY
-    let last: Box = start
-    let textScale = 1
-    gesture.current = {
-      stop: track(
-        e.pointerId,
-        (ev) => {
-          const dx = (ev.clientX - sx) / k
-          const dy = (ev.clientY - sy) / k
-          // Corners keep the shape. Shift frees it, Alt grows from the centre.
-          const keepAspect = corner && !ev.shiftKey
-          last = resizeBox(start, handle, dx, dy, { keepAspect, fromCenter: ev.altKey })
-          place(node, last, el.rotation)
-          if (el.type === "text" && content) {
-            textScale = keepAspect ? last.w / start.w : 1
-            if (textScale !== 1) {
-              content.style.width = `${start.w}px`
-              content.style.height = `${start.h}px`
-              content.style.transformOrigin = "0 0"
-              content.style.transform = `scale(${textScale})`
-            } else {
-              content.style.cssText = ""
-            }
-          }
-          if (frameRef.current) {
-            const f = frameRef.current.style
-            f.left = `${last.x * k}px`
-            f.top = `${last.y * k}px`
-            f.width = `${last.w * k}px`
-            f.height = `${last.h * k}px`
-          }
-          showReadout(
-            `${Math.round(last.w)} × ${Math.round(last.h)}`,
-            aabb({ ...last, rotation: el.rotation }),
-          )
-        },
-        (ev) => {
-          gesture.current = null
-          clearOverlay()
-          if (content) content.style.cssText = ""
-          const resetFrame = () => {
-            if (!frameRef.current) return
-            const f = frameRef.current.style
-            f.left = `${start.x * k}px`
-            f.top = `${start.y * k}px`
-            f.width = `${start.w * k}px`
-            f.height = `${start.h * k}px`
-          }
-          if (!ev || last === start) {
-            place(node, start, el.rotation)
-            resetFrame()
-            return
-          }
-          const patch: Partial<SlideElement> = {
-            x: Math.round(last.x),
-            y: Math.round(last.y),
-            w: Math.max(1, Math.round(last.w)),
-            h: Math.max(1, Math.round(last.h)),
-          }
-          if (el.type === "text" && textScale !== 1) Object.assign(patch, scaleText(el, textScale))
-          usePresentationStore.getState().updateElement(el.id, patch)
-        },
-      ),
-    }
-  }
-
-  // Rotate
-
-  const startRotate = (e: ReactPointerEvent) => {
-    e.stopPropagation()
-    if (!single || single.locked || e.button !== 0) return
-    const el = single
-    const node = nodes.current.get(el.id)
-    const cx = el.x + el.w / 2
-    const cy = el.y + el.h / 2
-    const p = designPoint(e.clientX, e.clientY)
-    const a0 = pointerAngle(cx, cy, p.x, p.y)
-    const rect = pageRef.current!.getBoundingClientRect()
-    let rot = el.rotation
-    gesture.current = {
-      stop: track(
-        e.pointerId,
-        (ev) => {
-          const a = pointerAngle(cx, cy, (ev.clientX - rect.left) / k, (ev.clientY - rect.top) / k)
-          rot = rotateTo(el.rotation, a0, a, ev.shiftKey)
-          place(node, el, rot)
-          if (frameRef.current) frameRef.current.style.transform = `rotate(${rot}deg)`
-          showReadout(`${Math.round(rot)}°`, aabb({ ...el, rotation: rot }))
-        },
-        (ev) => {
-          gesture.current = null
-          clearOverlay()
-          if (!ev || rot === el.rotation) {
-            place(node, el, el.rotation)
-            if (frameRef.current) frameRef.current.style.transform = `rotate(${el.rotation}deg)`
-            return
-          }
-          usePresentationStore.getState().updateElement(el.id, { rotation: rot })
-        },
-      ),
-    }
-  }
-
-  // Marquee
-
-  const startMarquee = (e: ReactPointerEvent) => {
-    const s = usePresentationStore.getState()
-    const base = e.shiftKey ? s.selectedIds : []
-    if (!e.shiftKey && s.selectedIds.length) s.setSelection([])
-    const p0 = designPoint(e.clientX, e.clientY)
-    const rect = pageRef.current!.getBoundingClientRect()
-    let box: Box | null = null
-    gesture.current = {
-      stop: track(
-        e.pointerId,
-        (ev) => {
-          const p = { x: (ev.clientX - rect.left) / k, y: (ev.clientY - rect.top) / k }
-          if (!box && Math.hypot((p.x - p0.x) * k, (p.y - p0.y) * k) < DRAG_SLOP) return
-          box = rectFromPoints(p0.x, p0.y, p.x, p.y)
-          const m = marqueeRef.current
-          if (m) {
-            m.style.display = "block"
-            m.style.left = `${box.x * k}px`
-            m.style.top = `${box.y * k}px`
-            m.style.width = `${box.w * k}px`
-            m.style.height = `${box.h * k}px`
-          }
-        },
-        (ev) => {
-          gesture.current = null
-          clearOverlay()
-          if (!ev || !box) return
-          const all = currentElements().filter((x) => !x.hidden)
-          const hits = marqueeHits(
-            box,
-            all.map((x) => ({ ...boxOf(x), id: x.id })),
-          )
-          s.setSelection(withGroups(all, [...new Set([...base, ...hits])]))
-        },
-      ),
-    }
-  }
 
   const onStagePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (gesture.current || buildPreviewing || trialSlide) return
@@ -520,7 +222,7 @@ export function SlidesCanvas() {
     }
     if (e.button !== 0) return
     if (!hit) {
-      startMarquee(e)
+      startMarquee(view, e)
       return
     }
     if (e.shiftKey) {
@@ -534,7 +236,7 @@ export function SlidesCanvas() {
       )
       return
     }
-    startMove(e, hit)
+    startMove(view, e, hit)
   }
 
   const onDoubleClick = (e: ReactMouseEvent) => {
@@ -545,53 +247,6 @@ export function SlidesCanvas() {
     if (el.type === "text") editText(el.id)
     if (el.type === "image") {
       act.startCrop()
-    }
-  }
-
-  const onKeyDown = (e: ReactKeyboardEvent) => {
-    if (e.target !== e.currentTarget) return
-    const ui = studioUi.get()
-    if (ui.crop) {
-      handleCropKey(e)
-      return
-    }
-    const cmd = canvasCommand(e)
-    if (!cmd) return
-    // A template on trial covers the slide, so nothing under it can be picked
-    // or changed from the keys. Tab moves on and Esc goes back to the slide.
-    if (ui.templatePreview) {
-      if (cmd.kind !== "cycle" && cmd.kind !== "escape") e.preventDefault()
-      return
-    }
-    // An open panel goes first; the studio backs out of it.
-    if (cmd.kind === "escape" && ui.panel) return
-    if (cmd.kind === "cycle") {
-      // Tab walks through the items in stacking order, each group as one stop.
-      // Past either end the selection clears and Tab moves on, so the keyboard
-      // can leave the canvas.
-      const stops = focusStops(elements)
-      const cur = stops.findIndex((stop) => stop.some((id) => selectedIds.includes(id)))
-      if (cur === -1 && cmd.back) return
-      const next = cur + (cmd.back ? -1 : 1)
-      if (next < 0 || next >= stops.length) {
-        usePresentationStore.getState().setSelection([])
-        return
-      }
-      e.preventDefault()
-      usePresentationStore.getState().setSelection(withGroups(currentElements(), stops[next]))
-      return
-    }
-    if (cmd.kind === "edit") {
-      const el = single
-      if (el?.type === "image") {
-        e.preventDefault()
-        act.startCrop()
-        return
-      }
-    }
-    if (runCanvasCommand(cmd, e.repeat)) {
-      e.preventDefault()
-      e.stopPropagation()
     }
   }
 
@@ -625,8 +280,8 @@ export function SlidesCanvas() {
               tabIndex={0}
               role="application"
               aria-roledescription="slide canvas"
-              aria-label={`Slide canvas. ${elements.length} items. Arrows move, Tab picks the next item, Enter edits.`}
-              onKeyDown={onKeyDown}
+              aria-label={`Slide canvas. ${elements.length} ${elements.length === 1 ? "item" : "items"}. Arrows move, Tab picks the next item, Enter edits.`}
+              onKeyDown={(e) => onCanvasKey(e, { elements, selectedIds, single })}
               className="absolute rounded shadow-lifted outline-none focus-visible:shadow-focus"
               style={{
                 left: (sizerW - pageW) / 2,
@@ -648,7 +303,7 @@ export function SlidesCanvas() {
                 }}
               >
                 {editing.background.type === "video" && editing.background.video && (
-                  <SlideBackgroundVideo video={editing.background.video} />
+                  <SlideBackgroundVideo video={editing.background.video} videos="play" />
                 )}
                 {masterEls.map((el) => (
                   <div
@@ -656,7 +311,7 @@ export function SlidesCanvas() {
                     data-master-eid={el.id}
                     style={{ ...wrapperStyle(el), pointerEvents: "none" }}
                   >
-                    <ElementContent el={el} />
+                    <ElementContent el={el} videos="play" />
                   </div>
                 ))}
                 {elements.map((el) => {
@@ -684,7 +339,7 @@ export function SlidesCanvas() {
                       }}
                     >
                       <div className="size-full">
-                        <ElementContent el={el} />
+                        <ElementContent el={el} videos="play" />
                       </div>
                     </div>
                   )
@@ -700,7 +355,7 @@ export function SlidesCanvas() {
                     data-template-trial
                     style={{ position: "absolute", inset: 0, zIndex: 9400, pointerEvents: "none" }}
                   >
-                    <SlideView slide={trialSlide} />
+                    <SlideView slide={trialSlide} videos="play" />
                   </div>
                 )}
                 {buildPreviewing && previewSlide && (
@@ -716,6 +371,7 @@ export function SlidesCanvas() {
                     <SlideView
                       key={buildPreviewToken}
                       slide={previewSlide}
+                      videos="play"
                       animateBuilds
                       buildDelaySeconds={0.15}
                     />
@@ -730,13 +386,22 @@ export function SlidesCanvas() {
                   <SelectionFrame
                     ref={frameRef}
                     frame={frame}
+                    words={elements.filter((x) => x.type === "text" && x !== single).map(boxOf)}
+                    page={slideSize}
                     k={k}
                     locked={
                       !!single?.locked || (selected.length > 0 && selected.every((x) => x.locked))
                     }
                     resizable={!!single && !single.locked}
-                    onResize={startResize}
-                    onRotate={startRotate}
+                    onResize={(e, handle) => {
+                      e.stopPropagation()
+                      if (single && !single.locked && e.button === 0)
+                        startResize(view, e, single, handle)
+                    }}
+                    onRotate={(e) => {
+                      e.stopPropagation()
+                      if (single && !single.locked && e.button === 0) startRotate(view, e, single)
+                    }}
                   />
                 )}
                 <div ref={guideRef} className="absolute inset-0" />
@@ -758,34 +423,6 @@ export function SlidesCanvas() {
       </div>
     </StudioContextMenu>
   )
-
-  function handleCropKey(e: ReactKeyboardEvent) {
-    const ui = studioUi.get()
-    const c = ui.crop
-    if (!c) return
-    if (e.key === "Enter") {
-      e.preventDefault()
-      act.applyCrop()
-      return
-    }
-    if (e.key === "Escape") {
-      e.preventDefault()
-      e.stopPropagation()
-      act.cancelCrop()
-      return
-    }
-    const cmd = canvasCommand(e)
-    if (cmd?.kind === "nudge") {
-      e.preventDefault()
-      studioUi.set({ crop: { ...c, rect: moveRect(c.rect, cmd.dx, cmd.dy, c.full) } })
-    } else if (cmd?.kind === "resize") {
-      e.preventDefault()
-      const ratio = CROP_RATIOS.find((r) => r.id === c.ratio)?.value ?? null
-      studioUi.set({
-        crop: { ...c, rect: resizeRect(c.rect, "se", cmd.dw, cmd.dh, c.full, ratio) },
-      })
-    }
-  }
 }
 
 function wrapperStyle(el: SlideElement): CSSProperties {
@@ -799,97 +436,4 @@ function wrapperStyle(el: SlideElement): CSSProperties {
     opacity: el.opacity,
     zIndex: el.zIndex,
   }
-}
-
-const HANDLE_POS: Record<Handle, [number, number]> = {
-  nw: [0, 0],
-  n: [0.5, 0],
-  ne: [1, 0],
-  e: [1, 0.5],
-  se: [1, 1],
-  s: [0.5, 1],
-  sw: [0, 1],
-  w: [0, 0.5],
-}
-
-function SelectionFrame({
-  ref,
-  frame,
-  k,
-  locked,
-  resizable,
-  onResize,
-  onRotate,
-}: {
-  ref: Ref<HTMLDivElement>
-  frame: RotBox & { multi: boolean }
-  k: number
-  locked: boolean
-  resizable: boolean
-  onResize: (e: ReactPointerEvent, h: Handle) => void
-  onRotate: (e: ReactPointerEvent) => void
-}) {
-  const w = frame.w * k
-  const h = frame.h * k
-  // Small boxes keep only the corners, so the handles don't pile up.
-  const edges = w > 56 && h > 56
-  return (
-    <div
-      ref={ref}
-      className={
-        frame.multi || locked
-          ? "absolute border-2 border-dashed border-chalk shadow-[0_0_0_1px_var(--color-ink)]"
-          : "absolute border-2 border-chalk shadow-[0_0_0_1px_var(--color-ink)]"
-      }
-      style={{
-        left: frame.x * k,
-        top: frame.y * k,
-        width: w,
-        height: h,
-        transform: `rotate(${frame.rotation ?? 0}deg)`,
-        boxSizing: "border-box",
-        margin: 0,
-      }}
-    >
-      {locked && (
-        <span className="absolute -top-3 -right-3 flex size-6 items-center justify-center rounded-full bg-chalk text-ink shadow-lifted">
-          <LockIcon className="size-3.5" aria-label="Locked" />
-        </span>
-      )}
-      {resizable &&
-        HANDLES.filter((hd) => edges || hd.length === 2).map((hd) => {
-          const [fx, fy] = HANDLE_POS[hd]
-          const corner = hd.length === 2
-          const hw = corner ? 14 : hd === "n" || hd === "s" ? 24 : 8
-          const hh = corner ? 14 : hd === "n" || hd === "s" ? 8 : 24
-          return (
-            <div
-              key={hd}
-              data-studio-handle
-              onPointerDown={(e) => onResize(e, hd)}
-              className="pointer-events-auto absolute rounded-full border border-ink bg-chalk shadow-lifted"
-              style={{
-                left: `calc(${fx * 100}% - ${hw / 2}px)`,
-                top: `calc(${fy * 100}% - ${hh / 2}px)`,
-                width: hw,
-                height: hh,
-                cursor: `${hd}-resize`,
-                touchAction: "none",
-              }}
-            />
-          )
-        })}
-      {resizable && (
-        <div
-          data-studio-handle
-          onPointerDown={onRotate}
-          title="Rotate"
-          className="pointer-events-auto absolute left-1/2 flex size-7 -translate-x-1/2 cursor-grab items-center justify-center rounded-full border border-ink bg-chalk text-ink shadow-lifted"
-          style={{ top: `calc(100% + 14px)`, touchAction: "none" }}
-        >
-          <RotateCwIcon className="size-3.5" aria-hidden />
-        </div>
-      )}
-    </div>
-  )
 }

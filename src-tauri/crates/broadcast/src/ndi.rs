@@ -125,23 +125,25 @@ pub struct NdiSessionInfo {
     pub fps: f64,
 }
 
+/// Why a start failed is shown to the operator as it stands, except the missing library's
+/// two, which `ndiErrorText` in the window rewords. The log gets the `Debug` text.
 #[non_exhaustive]
 #[derive(Debug, Clone, Error)]
 pub enum NdiError {
-    #[error("NDI source name must not be empty")]
+    #[error("The feed needs a name. Type one under Source name.")]
     EmptySourceName,
     #[error("unable to locate NDI library at {0}")]
     LibraryNotFound(String),
     #[error("failed to load NDI library: {0}")]
     LibraryLoad(String),
-    #[error("failed to load symbol {symbol}: {message}")]
+    #[error("NDI on this computer is damaged or too old. Install Hark again, then try again.")]
     SymbolLoad {
         symbol: &'static str,
         message: String,
     },
-    #[error("NDI initialization failed")]
+    #[error("NDI can't run on this computer. Its processor may be too old for it.")]
     InitializeFailed,
-    #[error("failed to create NDI sender instance")]
+    #[error("NDI couldn't make this feed. Give it another name, or restart Hark, then try again.")]
     SenderCreateFailed,
     #[error("NDI session is not active")]
     SessionNotActive,
@@ -183,16 +185,6 @@ impl NdiRuntime {
         self.resource_ndi_dir = Some(dir);
     }
 
-    /// Check if a specific session is active.
-    pub fn is_active(&self, session_id: &str) -> bool {
-        self.sessions.contains_key(session_id)
-    }
-
-    /// Check if any session is active.
-    pub fn any_active(&self) -> bool {
-        !self.sessions.is_empty()
-    }
-
     pub fn start(
         &mut self,
         session_id: String,
@@ -231,12 +223,6 @@ impl NdiRuntime {
         if let Some(existing) = self.sessions.remove(session_id) {
             log::info!("NDI[{session_id}]: stopping session");
             drop(existing);
-        }
-    }
-
-    pub fn stop_all(&mut self) {
-        for (id, _session) in self.sessions.drain() {
-            log::info!("NDI[{id}]: stopping session");
         }
     }
 
@@ -454,7 +440,7 @@ impl ActiveNdiSession {
         if self.frame_count == 1 {
             log::info!("NDI: first frame sent ({width}x{height}, {} bytes)", self.frame_buffer.len());
         } else if self.frame_count.is_multiple_of(300) {
-            log::info!("NDI: {} frames sent", self.frame_count);
+            log::debug!("NDI: {} frames sent", self.frame_count);
         }
     }
 }
@@ -725,6 +711,18 @@ mod lookup_tests {
             "{err}"
         );
     }
+
+    #[test]
+    fn a_feed_that_cannot_start_says_so_in_plain_words() {
+        let symbol = NdiError::SymbolLoad { symbol: "NDIlib_destroy", message: "undefined symbol".into() };
+        for err in [NdiError::EmptySourceName, symbol, NdiError::InitializeFailed, NdiError::SenderCreateFailed] {
+            let said = err.to_string();
+            for term in ["symbol", "initialization", "instance", "NDIlib"] {
+                assert!(!said.contains(term), "{said}");
+            }
+            assert!(said.ends_with('.'), "{said}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -768,6 +766,25 @@ mod frame_tests {
     }
 
     #[test]
+    fn every_size_and_background_has_the_name_and_pixels_the_window_uses() {
+        for (size, name, pixels) in [
+            (NdiResolution::R720p, "r720p", (1280, 720)),
+            (NdiResolution::R1080p, "r1080p", (1920, 1080)),
+            (NdiResolution::R4k, "r4k", (3840, 2160)),
+        ] {
+            assert_eq!(serde_json::json!(size), name);
+            assert_eq!(size.dimensions(), pixels, "{name}");
+        }
+        for (mode, name) in [
+            (NdiAlphaMode::NoneOpaque, "noneOpaque"),
+            (NdiAlphaMode::StraightAlpha, "straightAlpha"),
+            (NdiAlphaMode::PremultipliedAlpha, "premultipliedAlpha"),
+        ] {
+            assert_eq!(serde_json::json!(mode), name);
+        }
+    }
+
+    #[test]
     fn opaque_feed_is_bgrx_with_full_x() {
         assert_eq!(fourcc_for(NdiAlphaMode::NoneOpaque), u32::from_le_bytes(*b"BGRX"));
         let mut out = [0u8; 4];
@@ -785,6 +802,7 @@ mod frame_tests {
 
     #[test]
     fn premultiplied_feed_scales_colour_by_alpha() {
+        assert_eq!(fourcc_for(NdiAlphaMode::PremultipliedAlpha), u32::from_le_bytes(*b"BGRA"));
         let mut out = [0u8; 8];
         rgba_to_ndi(
             &[255, 200, 100, 128, 9, 9, 9, 0],
@@ -836,7 +854,6 @@ mod live_tests {
         // Stopping one output leaves the other sending.
         rt.stop("stage");
         rt.send_frame_rgba("audience", 1280, 720, &frame).unwrap();
-        rt.stop_all();
         drop(rt);
         std::fs::remove_dir_all(&ndi_dir).unwrap();
     }

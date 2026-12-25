@@ -86,6 +86,20 @@ describe("resizeRect", () => {
     expect(r.x).toBeGreaterThanOrEqual(0)
   })
 
+  it.each([
+    // A 16:9 rectangle beside one edge, dragged over that edge alone.
+    ["left", { x: 40, y: 200 }, "nw", -100, 0, { x: 0, y: 177.5, w: 200, h: 112.5 }],
+    ["top", { x: 400, y: 27 }, "nw", 0, -200, { x: 352, y: 0, w: 208, h: 117 }],
+    ["right", { x: 600, y: 0 }, "se", 100, 0, { x: 600, y: 0, w: 200, h: 112.5 }],
+    ["bottom", { x: 0, y: 283 }, "se", 0, 200, { x: 0, y: 283, w: 208, h: 117 }],
+  ] as const)(
+    "stops a ratio drag over just the %s edge there, with the far corner still",
+    (_, at, handle, dx, dy, stops) => {
+      const r = resizeRect({ ...at, w: 160, h: 90 }, handle, dx, dy, full, 16 / 9)
+      for (const side of ["x", "y", "w", "h"] as const) expect(r[side]).toBeCloseTo(stops[side])
+    },
+  )
+
   it("grows an edge handle evenly until a side runs out of room", () => {
     // The right edge handle: the left edge stays, the height grows about the middle.
     const start = { x: 100, y: 100, w: 160, h: 90 }

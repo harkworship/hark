@@ -68,7 +68,7 @@ describe("kit art refs", () => {
       color: "#fff",
       image: { src: "kit:linocut/notes", fit: "cover" },
     })
-    expect(style.backgroundImage).toBe("url(/kits/linocut/notes.webp)")
+    expect(style.backgroundImage).toBe('url("/kits/linocut/notes.webp")')
   })
 
   it("is left alone when a deck is saved, so no copy goes into the media store", async () => {

@@ -21,10 +21,10 @@ export interface SongSummary {
   hymnalSlug: string
 }
 
-/** A search hit with enough to show a row: the first line and how many sections. */
+/** A search hit with enough to show a row: the first line and how many verses. A chorus isn't one. */
 export interface SongHit extends SongSummary {
   firstLine: string | null
-  sections: number
+  verses: number
 }
 
 /** A full song with all of its sections, for presentation. */

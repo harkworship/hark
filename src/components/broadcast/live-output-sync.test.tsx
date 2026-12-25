@@ -31,7 +31,7 @@ import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { startProgramVideo } from "@/engine/program-video"
 import { scheduleActions } from "@/stores/schedule-store"
-import { setMediaState } from "@/test/media-element"
+import { clipsLoaded, setMediaState } from "@/test/media-element"
 import { LiveOutputView } from "./live-output-view"
 import type { MediaItem } from "@/types"
 
@@ -83,6 +83,7 @@ describe("program video and output player together", () => {
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue()
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {})
     vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {})
+    clipsLoaded()
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null)
     sent.length = 0
     // A crossfade mounts the new frame beside the old one at once, where a
@@ -106,6 +107,8 @@ describe("program video and output player together", () => {
     useBroadcastStore.getState().clearProgram()
     useOutputStore.setState({ outputOpen: false })
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
   })
 
   it("lands a seek made during the hold in both players", async () => {
@@ -116,7 +119,7 @@ describe("program video and output player together", () => {
 
     await deliver()
     expect(output().currentTime).toBe(8)
-    // A webview that drops a seek set before the clip loaded still lands it.
+    // A seek only counts once the clip has loaded, so it is made again then.
     output().currentTime = 0
     output().dispatchEvent(new Event("loadedmetadata"))
     expect(output().currentTime).toBe(8)
@@ -133,14 +136,10 @@ describe("program video and output player together", () => {
     useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 8 })
     await deliver()
     expect(output().currentTime).toBe(8)
-    const seek = useBroadcastStore.getState().programMedia?.seekToken
-    expect(seek).toBeDefined()
 
-    // Black, then back. The restored clip still carries the seek's token.
-    useBroadcastStore.getState().toggleBlack()
+    useBroadcastStore.getState().clearProgram()
     await deliver()
-    useBroadcastStore.getState().toggleBlack()
-    expect(useBroadcastStore.getState().programMedia?.seekToken).toBe(seek)
+    useBroadcastStore.getState().setProgram(null, clip())
     await deliver()
     // Whether the old player is still leaving and comes back, or has gone and
     // a new one mounts, depends on when the exit finishes. A new player sits at
@@ -149,6 +148,88 @@ describe("program video and output player together", () => {
     output().dispatchEvent(new Event("loadedmetadata"))
     expect(output().currentTime).toBe(2)
   })
+
+  it.each([false, true])("comes back from Blank where it was, paused: %s", async (paused) => {
+    useBroadcastStore.getState().setProgram(null, clip())
+    await deliver()
+    output().dispatchEvent(new Event("playing"))
+    useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 8 })
+    useBroadcastStore.getState().setProgramMedia({ restartToken: 1, paused })
+    await deliver()
+    // Both played on since the restart.
+    for (const v of [engine(), output()]) {
+      v.currentTime = 6.5
+      set(v, { duration: 10 })
+    }
+
+    useBroadcastStore.getState().toggleBlack()
+    await deliver()
+    useBroadcastStore.getState().toggleBlack()
+    play().mockClear()
+    await deliver()
+    expect(useBroadcastStore.getState().programMedia?.paused).toBe(paused)
+    for (const v of [engine(), output()]) {
+      // A new clip sits at 0 until it loads, and may drop a seek made before.
+      v.currentTime = 0
+      v.dispatchEvent(new Event("loadedmetadata"))
+      expect(v.currentTime).toBe(6.5)
+    }
+    expect(play().mock.contexts.includes(output())).toBe(!paused)
+    output().dispatchEvent(new Event("playing"))
+    expect(enginePlayed()).toBe(!paused)
+    expect(engine().currentTime).toBe(6.5)
+
+    // It is one seek. The next take of the clip starts from the top.
+    useBroadcastStore.getState().setProgramMedia({ restartToken: 1 })
+    await deliver()
+    expect(engine().currentTime).toBe(2)
+    expect(output().currentTime).toBe(2)
+  })
+
+  // WebKitGTK plays a clip that stands at its end from the top again.
+  it.each([
+    ["Play again", { restartToken: 1, paused: false }, 2],
+    ["a seek back", { seekToken: 1, seekTime: 4 }, 4],
+    ["Loop", { loop: true }, 9.95],
+  ] as const)(
+    "keeps a clip that had ended still after Blank in both players, until %s",
+    async (_, patch, from) => {
+      useBroadcastStore.getState().setProgram(null, clip())
+      await deliver()
+      output().dispatchEvent(new Event("playing"))
+      for (const v of [engine(), output()]) {
+        v.currentTime = 10
+        set(v, { duration: 10 })
+      }
+      output().dispatchEvent(new Event("ended"))
+
+      useBroadcastStore.getState().toggleBlack()
+      await deliver()
+      useBroadcastStore.getState().toggleBlack()
+      play().mockClear()
+      await deliver()
+      for (const v of [engine(), output()]) {
+        v.currentTime = 0
+        // The output's player is a new one, which jsdom gives no length.
+        set(v, { duration: 10 })
+        v.dispatchEvent(new Event("loadstart"))
+        expect(v.style.visibility).toBe("hidden")
+        v.dispatchEvent(new Event("loadedmetadata"))
+        expect(v.currentTime).toBeCloseTo(9.95)
+        v.dispatchEvent(new Event("seeked"))
+        expect(v.style.visibility).toBe("")
+      }
+      expect(vi.mocked(HTMLMediaElement.prototype.pause).mock.contexts).toContain(output())
+      expect(play()).not.toHaveBeenCalled()
+
+      // Both set off at once, so they stay together.
+      useBroadcastStore.getState().setProgramMedia(patch)
+      expect(enginePlayed()).toBe(true)
+      await deliver()
+      expect(play().mock.contexts).toContain(output())
+      for (const v of [engine(), output()]) expect(v.currentTime).toBeCloseTo(from)
+    },
+  )
 
   it("lands the first seek after black, back and taking the live clip again", async () => {
     useBroadcastStore.getState().setProgram(null, clip())
@@ -411,6 +492,25 @@ describe("program video and output player together", () => {
     expect(output().loop).toBe(true)
     expect(engine().currentTime).toBe(0)
     expect(enginePlayed()).toBe(true)
+  })
+
+  it("frees both players when a loop leaves them standing still", async () => {
+    vi.stubGlobal("__HARK_MEDIA__", "http://127.0.0.1:1/t")
+    vi.useFakeTimers()
+    useBroadcastStore.getState().setProgram(null, clip({ loop: true }))
+    await deliver()
+    output().dispatchEvent(new Event("playing"))
+    const pause = vi.mocked(HTMLMediaElement.prototype.pause)
+    for (const v of [output(), engine()]) {
+      set(v, { paused: false })
+      v.dispatchEvent(new Event("ended"))
+      expect(v.currentTime).toBe(2)
+      pause.mockClear()
+      play().mockClear()
+      vi.advanceTimersByTime(1000)
+      expect(pause.mock.contexts).toContain(v)
+      expect(play().mock.contexts).toContain(v)
+    }
   })
 
   it("keeps a last frame the operator paused when Loop goes on", async () => {

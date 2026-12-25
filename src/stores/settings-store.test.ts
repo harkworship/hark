@@ -41,7 +41,7 @@ describe("settings store", () => {
 
   it("hydrate merges persisted values over defaults", async () => {
     mockGet.mockImplementation(async (key: string) => {
-      if (key === "gain") return 2.5
+      if (key === "gain") return 1.6
       if (key === "sttProvider") return "whisper"
       if (key === "deepgramApiKey") return "dg-key"
       return null
@@ -51,7 +51,7 @@ describe("settings store", () => {
     await hydrateSettings()
 
     const state = useSettingsStore.getState()
-    expect(state.gain).toBe(2.5)
+    expect(state.gain).toBe(1.6)
     expect(state.sttProvider).toBe("whisper")
     expect(state.deepgramApiKey).toBe("dg-key")
     // Defaults remain for keys with null
@@ -76,6 +76,77 @@ describe("settings store", () => {
     const bad = await import("./settings-store")
     await bad.hydrateSettings()
     expect(bad.useSettingsStore.getState().summaryThemeId).toBe("")
+  })
+
+  it("falls back to the default for every saved value of the wrong kind", async () => {
+    const saved: Record<string, unknown> = {
+      deepgramApiKey: 12,
+      audioDeviceId: { id: "usb-mic" },
+      gain: "loud",
+      addHeardToSchedule: "no",
+      autoTake: "false",
+      sttProvider: "siri",
+      saveTranscripts: 1,
+      preacherCanShowHeard: "true",
+      preacherCanBlank: 1,
+      defaultTransition: { type: "explode", durationMs: "long" },
+      numberHymnal: "",
+      aiAcceleration: "npu",
+      tourOffered: "yes",
+      keyLayout: "new",
+    }
+    mockGet.mockImplementation(async (key: string) => saved[key] ?? null)
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    const defaults = useSettingsStore.getState()
+    await hydrateSettings()
+
+    // Something was saved, so this isn't a first launch.
+    expect(useSettingsStore.getState()).toEqual({ ...defaults, setupDone: true })
+  })
+
+  it("keeps every good saved value as it was", async () => {
+    const saved: Record<string, unknown> = {
+      deepgramApiKey: "dg-key",
+      audioDeviceId: "usb-mic",
+      gain: 0,
+      addHeardToSchedule: false,
+      autoTake: true,
+      confidenceThreshold: 0.93,
+      sttProvider: "deepgram",
+      saveTranscripts: true,
+      preacherCanShowHeard: true,
+      preacherCanBlank: true,
+      defaultTransition: { type: "wipe", durationMs: 900, easing: "linear", direction: "left" },
+      numberHymnal: "user-1",
+      hymnalsOff: ["popular"],
+      aiAcceleration: "cpu",
+      sermonTargetMinutes: 50,
+      setupDone: false,
+      tourOffered: true,
+      hotkeys: { blank: "KeyH" },
+      keyLayout: 2,
+      keepWordsLarge: false,
+      wordSize: 140,
+      summariesEnabled: false,
+      autoSaveSummaries: true,
+      summaryFolder: "/home/a/Sermons",
+      summaryThemeId: "mine",
+    }
+    mockGet.mockImplementation(async (key: string) => saved[key] ?? null)
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+    expect(useSettingsStore.getState()).toMatchObject(saved)
+  })
+
+  it("loads a transition saved by an older version, and keeps Mic boost on its slider", async () => {
+    mockGet.mockImplementation(async (key: string) =>
+      key === "defaultTransition" ? { type: "scale", duration: 700 } : key === "gain" ? 9 : null,
+    )
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+    const { defaultTransition, gain } = useSettingsStore.getState()
+    expect(defaultTransition).toMatchObject({ type: "zoom", durationMs: 700 })
+    expect(gain).toBe(2)
   })
 
   it("falls back to the default for a saved key that is broken, and boots", async () => {
@@ -434,6 +505,24 @@ describe("settings store", () => {
     expect(mockSave).toHaveBeenCalledTimes(1)
   })
 
+  it("makes a second caller wait until the saved settings are in", async () => {
+    // The disk answers only when told to, as a slow one would.
+    let answer = () => {}
+    const ready = new Promise<void>((resolve) => (answer = resolve))
+    mockGet.mockImplementation((key: string) => ready.then(() => (key === "gain" ? 1.6 : null)))
+
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    void hydrateSettings()
+    let done = false
+    const second = hydrateSettings().then(() => (done = true))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(done).toBe(false)
+
+    answer()
+    await second
+    expect(useSettingsStore.getState().gain).toBe(1.6)
+  })
+
   it("hydrate rejects on a load failure and keeps the defaults", async () => {
     mockLoad.mockRejectedValue(new Error("store not available"))
 
@@ -462,7 +551,7 @@ describe("settings store", () => {
     const errors = island.get().errors
     expect(errors).toHaveLength(1)
     expect(errors[0]).toMatchObject({
-      title: "Could not save the settings",
+      title: "Couldn't save the settings",
       id: "save-failed:settings.json",
     })
     expect(errors[0].detail).toContain("disk full")
@@ -540,7 +629,7 @@ describe("settings store", () => {
     expect(useSettingsStore.getState().aiAcceleration).toBe("auto")
   })
 
-  it("setAiAcceleration updates state and invokes set_ai_acceleration", async () => {
+  it("setAiAcceleration updates state, tells Rust and is saved", async () => {
     mockGet.mockResolvedValue(null)
     const { hydrateSettings, useSettingsStore } = await import("./settings-store")
     await hydrateSettings()
@@ -550,13 +639,8 @@ describe("settings store", () => {
 
     expect(useSettingsStore.getState().aiAcceleration).toBe("cpu")
     expect(mockInvoke).toHaveBeenCalledWith("set_ai_acceleration", { mode: "cpu" })
-  })
-
-  it("PERSISTED_KEYS contains aiAcceleration", async () => {
-    mockGet.mockResolvedValue(null)
-    const { hydrateSettings } = await import("./settings-store")
-    await hydrateSettings()
-    expect(mockGet).toHaveBeenCalledWith("aiAcceleration")
+    await flushSave()
+    expect(mockSet).toHaveBeenCalledWith("aiAcceleration", "cpu")
   })
 
   it("hydrate syncs aiAcceleration to Rust backend", async () => {
@@ -575,7 +659,7 @@ describe("settings store", () => {
     expect(useSettingsStore.getState().numberHymnal).toBe("sda")
   })
 
-  it("setNumberHymnal updates state and invokes set_number_hymnal", async () => {
+  it("setNumberHymnal updates state, tells Rust and is saved", async () => {
     mockGet.mockResolvedValue(null)
     const { hydrateSettings, useSettingsStore } = await import("./settings-store")
     await hydrateSettings()
@@ -585,25 +669,8 @@ describe("settings store", () => {
 
     expect(useSettingsStore.getState().numberHymnal).toBe("hymnal360")
     expect(mockInvoke).toHaveBeenCalledWith("set_number_hymnal", { slug: "hymnal360" })
-  })
-
-  it("PERSISTED_KEYS contains numberHymnal", async () => {
-    mockGet.mockResolvedValue(null)
-    const { hydrateSettings } = await import("./settings-store")
-    await hydrateSettings()
-    // If "numberHymnal" were missing from PERSISTED_KEYS, hydration would never
-    // call store.get for it. Check that it did.
-    expect(mockGet).toHaveBeenCalledWith("numberHymnal")
-  })
-
-  it("hydrate syncs numberHymnal to Rust backend", async () => {
-    mockGet.mockImplementation(async (key: string) => {
-      if (key === "numberHymnal") return "sda"
-      return null
-    })
-    const { hydrateSettings } = await import("./settings-store")
-    await hydrateSettings()
-    expect(mockInvoke).toHaveBeenCalledWith("set_number_hymnal", { slug: "sda" })
+    await flushSave()
+    expect(mockSet).toHaveBeenCalledWith("numberHymnal", "hymnal360")
   })
 
   it("hydrate uses persisted numberHymnal value when syncing to backend", async () => {

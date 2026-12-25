@@ -214,6 +214,17 @@ describe("DeskView", () => {
     expect(shown("timer")).toBe(false)
   })
 
+  // jsdom draws no scroll bars, so this holds the class. The colour is inherited,
+  // so it reaches every list unless a piece sets one of its own.
+  it("clears its scroll bars while a dialog is open, which Linux would draw over it", () => {
+    const desk = host.querySelector('[data-slot="desk"]')!
+    expect([...desk.classList]).toContain("modal-open:[scrollbar-color:transparent_transparent]")
+  })
+
+  it("marks no words when a drag starts in a gap", () => {
+    expect([...host.querySelector('[data-slot="desk"]')!.classList]).toContain("select-none")
+  })
+
   it("places each piece on its grid spot", () => {
     expect(piece("preview").style.gridColumn).toBe("4 / span 3")
     expect(piece("preview").style.gridRow).toBe("3 / span 4")
@@ -648,6 +659,15 @@ describe("DeskView", () => {
       ) as HTMLElement
       act(() => remove.click())
       expect(desks.get().edit!.draft.program).toBeUndefined()
+    })
+
+    it("says that Enter still shows what is next before taking Preview off", () => {
+      act(() => desks.startEdit())
+      act(() => byLabel("Remove Preview").click())
+      expect(desks.get().edit!.draft.preview).toBeDefined()
+      const question = document.querySelector('[role="dialog"]')!.textContent
+      expect(question).toContain("Enter and Space still put it on screen")
+      expect(question).not.toContain("keeps showing it")
     })
   })
 })

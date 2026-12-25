@@ -1,6 +1,6 @@
 import type { ScheduleItem, ScheduleSlide, SongScheduleItem } from "@/types/schedule"
 import type { BroadcastTheme, VerseRenderData } from "@/types/broadcast"
-import { translationAbbrev } from "@/hooks/use-broadcast"
+import { translationAbbrev } from "@/lib/verse-item"
 import type { Verse } from "@/types/bible"
 import { buildSongSlides, songSlideRules } from "@/lib/song-slides"
 import { outputSlides } from "@/lib/flatten-slide"
@@ -124,7 +124,7 @@ export function themeForScreen(
           ...fitted,
           verseText: { ...fitted.verseText, fontSize: fitted.verseText.fontSize * words },
         }
-  if (!kept) shaped.set(theme, (kept = new Map()))
+  if (!kept) shaped.set(theme, (kept = new Map<string, BroadcastTheme>()))
   if (kept.size >= SHAPES_KEPT) kept.delete(kept.keys().next().value!)
   kept.set(key, out)
   return out

@@ -3,18 +3,25 @@
 //! Bible commands. The ones that read the database run off the main thread
 //! (`async`) and take the database out of `AppState` before reading. A read
 //! that waits behind a slow search then blocks neither the window nor
-//! detection's `try_lock` on `AppState`.
+//! detection, which takes `AppState` too.
 
 use std::sync::Mutex;
 use serde::Serialize;
 use tauri::ipc::{Invoke, InvokeBody, InvokeError};
 use tauri::{Manager, Runtime, State};
 
+use crate::library::LibraryFault;
 use crate::state::{
     bible_change, bible_db, lock_or_recover, number_switch, off_workers, ActiveTranslation,
     AppState,
 };
-use hark_bible::{Book, CrossReference, Translation, Verse};
+use hark_bible::{Book, Translation, Verse};
+
+/// What went wrong when the library opened, so the main window can say so.
+#[tauri::command]
+pub fn library_fault(state: State<'_, Mutex<AppState>>) -> Option<LibraryFault> {
+    lock_or_recover(&state).library_fault
+}
 
 #[tauri::command(async)]
 pub fn list_translations(
@@ -71,25 +78,10 @@ pub async fn search_verses(
     off_workers(move || db.search_verses(&query, translation_id, limit)).await
 }
 
-#[tauri::command(async)]
-pub fn get_cross_references(
-    state: State<'_, Mutex<AppState>>,
-    book_number: i32,
-    chapter: i32,
-    verse: i32,
-) -> Result<Vec<CrossReference>, String> {
-    let db = bible_db(&state)?;
-    db.get_cross_references(book_number, chapter, verse)
-        .map_err(|e| e.to_string())
-}
-
 /// Get the active translation ID
 #[tauri::command]
-pub fn get_active_translation(
-    state: State<'_, Mutex<AppState>>,
-) -> Result<i64, String> {
-    let app_state = state.lock().map_err(|e| e.to_string())?;
-    Ok(app_state.active_translation_id)
+pub fn get_active_translation(state: State<'_, Mutex<AppState>>) -> i64 {
+    lock_or_recover(&state).active_translation_id
 }
 
 /// Put switch `revision` in force, unless a newer one already is. Returns what
@@ -233,8 +225,10 @@ fn translation_rows(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
-    use std::sync::mpsc;
+    use crate::state::testing::stuck_on_the_library;
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -263,15 +257,7 @@ mod tests {
     fn a_bible_switch_checks_the_id_without_holding_app_state() {
         let (state, db, _file) = busy_state();
         let scan = db.hold_connection();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn({
-            let state = Arc::clone(&state);
-            move || {
-                let _ = tx.send(switch_translation(&state, 2));
-            }
-        });
-        std::thread::sleep(Duration::from_millis(100));
-        drop(state.try_lock().expect("AppState is free while the switch checks the id"));
+        let rx = stuck_on_the_library(&state, &db, |state| switch_translation(state, 2));
         drop(scan);
         let won = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
         assert_eq!(won.translation_id, 2);
@@ -285,14 +271,7 @@ mod tests {
         let (state, db, _file) = busy_state();
         // The picker's switch to NIV arrives first, and its check is slow.
         let scan = db.hold_connection();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn({
-            let state = Arc::clone(&state);
-            move || {
-                let _ = tx.send(switch_translation(&state, 2));
-            }
-        });
-        std::thread::sleep(Duration::from_millis(100));
+        let rx = stuck_on_the_library(&state, &db, |state| switch_translation(state, 2));
         // A voice switch back to KJV arrives after it and goes in first.
         let voice = apply_switch(&state, number_switch(), 1);
         assert_eq!(voice.translation_id, 1);
@@ -328,5 +307,33 @@ mod tests {
         assert!(ask(serde_json::json!({})).is_err());
         assert!(ask(serde_json::json!({ "translationId": "2" })).is_err());
         assert!(receive_switch(&InvokeBody::Raw(vec![2])).is_err());
+    }
+
+    #[test]
+    fn each_bible_answers_with_its_own_words() {
+        let (db, file) = hark_bible::testing::bible_with_words(&[(1, "KJV"), (2, "NIV")]);
+        hark_bible::testing::add_john_verse(&file, 2, 3, 17, "For God did not send his Son");
+        let hark = crate::test_app::Hark::new();
+        assert_eq!(hark.ask("list_translations", json!({})).unwrap_err(), crate::state::NO_LIBRARY);
+        lock_or_recover(&hark.app.state::<Mutex<AppState>>()).bible_db = Some(Arc::new(db));
+
+        let john = |command: &str, id: i64, verse: i32| {
+            let place = json!({ "translationId": id, "bookNumber": 43, "chapter": 3, "verse": verse });
+            hark.ask(command, place).unwrap()
+        };
+        assert_eq!(john("get_verse", 1, 16)["text"], "For God so loved the world (KJV)");
+        assert_eq!(john("get_verse", 2, 16)["text"], "For God so loved the world (NIV)");
+        assert_eq!(john("get_verse", 1, 17), json!(null), "not the other Bible's verse");
+        let verses = |id| john("get_chapter", id, 0).as_array().unwrap().len();
+        assert_eq!((verses(1), verses(2)), (1, 2));
+
+        let named: Vec<_> = hark.ask("list_translations", json!({})).unwrap().as_array().unwrap()
+            .iter().map(|t| t["abbreviation"].clone()).collect();
+        assert_eq!(named, ["KJV", "NIV"]);
+        assert_eq!(hark.ask("set_active_translation", json!({ "translationId": 2 })).unwrap()["translation_id"], 2);
+        assert_eq!(hark.ask("get_active_translation", json!({})).unwrap(), 2);
+        let why = hark.ask("set_active_translation", json!({ "translationId": 9 })).unwrap_err();
+        assert_eq!(why, "Translation ID 9 not found");
+        assert_eq!(hark.ask("get_active_translation", json!({})).unwrap(), 2);
     }
 }

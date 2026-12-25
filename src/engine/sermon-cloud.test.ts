@@ -6,7 +6,8 @@ import { useTranscriptStore } from "@/stores/transcript-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { island } from "./island"
 import { accountOf, GRACE, noonOn } from "@/test/cloud-account"
-import { sermon, startSermonLoop } from "./sermon"
+import { resetSermonState, sermon, startSermonLoop } from "./sermon"
+import { sermonTimer } from "./sermon-timer"
 
 type Reply = { title: string; points: string[]; minutes_left: number | null }
 const cloud = vi.hoisted(() => ({
@@ -66,6 +67,8 @@ const shown = () => [...island.get().errors, island.get().notice].filter((n) => 
 
 beforeEach(() => {
   vi.useFakeTimers({ now: 1_000_000 })
+  resetSermonState()
+  sermonTimer.reset()
   island.reset()
   cloud.requests.length = 0
   cloud.calls.length = 0

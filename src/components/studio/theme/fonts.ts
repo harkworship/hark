@@ -38,7 +38,7 @@ export function fontKind(family: string): FontInfo["kind"] {
 
 /** The first family in a CSS font list, without quotes. */
 export function familyName(font: string): string {
-  return font.split(",")[0].replace(/["']/g, "").trim()
+  return font.split(",")[0]!.replace(/["']/g, "").trim()
 }
 
 /** Fonts that pair a verse face with a reference face. */

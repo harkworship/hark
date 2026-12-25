@@ -3,10 +3,11 @@ import { PlayIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useShortcuts } from "@/lib/hotkeys-live"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
-import { tour, useTourBlocked } from "@/lib/tour"
+import { tour, useTourBlocked } from "@/engine/tour"
 import licence from "../../../LICENSE?raw"
 import ndiTerms from "../../../src-tauri/EULA-NDI.txt?raw"
 import { NDI_TRADEMARK, NdiSiteLink } from "@/components/broadcast/ndi-credit"
+import { keepInSight } from "./keep-in-sight"
 import { Card, CardHead, SectionHead } from "./parts"
 
 export function HelpSection() {
@@ -90,7 +91,10 @@ function About() {
         }
       />
       {open && (
-        <pre className="max-h-56 overflow-y-auto rounded-tile bg-inset p-4 font-mono text-xs whitespace-pre-wrap text-text-2">
+        <pre
+          ref={keepInSight}
+          className="max-h-56 scroll-mb-5 overflow-y-auto rounded-tile bg-inset p-4 font-mono text-xs whitespace-pre-wrap text-text-2"
+        >
           {licence}
         </pre>
       )}
@@ -118,7 +122,10 @@ function NdiNotice() {
         }
       />
       {open && (
-        <pre className="max-h-56 overflow-y-auto rounded-tile bg-inset p-4 font-mono text-xs whitespace-pre-wrap text-text-2">
+        <pre
+          ref={keepInSight}
+          className="max-h-56 scroll-mb-5 overflow-y-auto rounded-tile bg-inset p-4 font-mono text-xs whitespace-pre-wrap text-text-2"
+        >
           {ndiTerms}
         </pre>
       )}

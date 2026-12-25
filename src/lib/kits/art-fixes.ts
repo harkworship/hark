@@ -59,5 +59,5 @@ function fixFrame(frame: Frame, fix: FrameFix): Frame {
 export function withArtFixes(kit: Kit): Kit {
   const fixes = FIXES[kit.id]
   if (!fixes) return kit
-  return { ...kit, frames: kit.frames.map((f) => (fixes[f.id] ? fixFrame(f, fixes[f.id]) : f)) }
+  return { ...kit, frames: kit.frames.map((f) => (fixes[f.id] ? fixFrame(f, fixes[f.id]!) : f)) }
 }

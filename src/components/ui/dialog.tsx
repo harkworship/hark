@@ -43,30 +43,26 @@ function DialogOverlay({
 /**
  * The notice slot is a row of its own at the end of the dialog, so it never
  * covers the form. Its height is capped and it scrolls inside, so a pile of
- * errors leaves the form in view. A dialog taller than the window scrolls its
- * form in a DIALOG_BODY, above this row, never under it.
+ * errors leaves the form in view.
  */
 const NOTICE_ROW = "max-h-36 shrink-0"
 
 /**
- * The part of a height-capped dialog that scrolls. Give the dialog
- * `flex flex-col overflow-hidden` and a max height, and this class to the
- * element that holds its form. The notice row stays below it, so it can't
- * cover the controls at the end of the form. It reaches the dialog's sides,
- * so focus rings at its edges are not clipped. Don't give it a fixed width
- * such as `w-full`: the negative margins then shift it left instead of widening it.
+ * In a dialog whose content runs to its edges, the row does too: one line over
+ * it, and the dialog's own outline and corners around it.
  */
-export const DIALOG_BODY = "-mx-6 min-h-0 flex-1 overflow-y-auto px-6 py-1"
+const FLUSH_NOTICES = "rounded-none border-0 border-t border-hairline px-2"
 
 function DialogContent({
   className,
   children,
   showCloseButton = true,
-  noticesClassName,
+  flush = false,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
-  noticesClassName?: string
+  /** The content has rows of its own that run to the dialog's edges. */
+  flush?: boolean
 }) {
   return (
     <DialogPortal>
@@ -75,6 +71,7 @@ function DialogContent({
         data-slot="dialog-content"
         className={cn(
           "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-6 rounded-card bg-popup p-6 text-sm text-text ring-1 ring-card-edge duration-(--duration-fast) outline-none sm:max-w-md data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          flush && "gap-0 overflow-hidden p-0",
           className,
         )}
         {...props}
@@ -82,7 +79,7 @@ function DialogContent({
         {children}
         {/* After the content, so opening the dialog never focuses a notice's
             button, and Tab reaches it in the order it is seen. */}
-        <DialogNotices className={cn(NOTICE_ROW, noticesClassName)} />
+        <DialogNotices className={cn(NOTICE_ROW, flush && FLUSH_NOTICES)} />
         {showCloseButton && (
           <DialogPrimitive.Close data-slot="dialog-close" asChild>
             <Button variant="ghost" className="absolute top-4 right-4" size="icon-sm">
@@ -130,7 +127,7 @@ function DialogTitle({ className, ...props }: React.ComponentProps<typeof Dialog
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      className={cn("font-heading leading-none font-medium", className)}
+      className={cn("font-display text-[22px] leading-tight font-semibold", className)}
       {...props}
     />
   )

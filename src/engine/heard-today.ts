@@ -1,14 +1,16 @@
 import { invoke } from "@tauri-apps/api/core"
-import { bibleActions } from "@/hooks/use-bible"
+import { bibleActions } from "@/search/bible"
 import { useBibleStore } from "@/stores/bible-store"
-import { screenTicket } from "@/stores/broadcast-store"
+import { previewTicket, screenTicket } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import { fetchChapter } from "@/lib/chapters"
+import { pressedAt } from "@/lib/pressed-at"
 import { formatPassageReference } from "@/lib/reference-parser"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { MIN_CONFIDENCE_THRESHOLD } from "@/stores/settings-store"
 import { keyOf as songKey, useSongDetectionStore } from "@/stores/song-detection-store"
-import type { DetectionResult, Song, SongDetectionResult, Verse } from "@/types"
-import { SETTLE_MS } from "./island"
+import type { DetectionResult, ScheduleSource, Song, SongDetectionResult, Verse } from "@/types"
+import { HEARD_MS, SETTLE_MS } from "./island"
 import { notify } from "./notify"
 
 /** A row of Heard today: a verse or a song, with when it was last heard. */
@@ -17,8 +19,17 @@ export type HeardEntry =
   | { kind: "song"; key: string; at: number; detection: SongDetectionResult }
 
 /**
+ * Hark only thinks this was meant, as a verse close in meaning is. Never sure,
+ * wherever the operator set the line in Settings.
+ */
+const isGuess = (e: HeardEntry) => e.detection.confidence < MIN_CONFIDENCE_THRESHOLD
+
+/**
  * Verses and songs together, newest heard first, as Heard today lists them.
- * Each list is already newest first, and the sort is stable, so rows heard
+ * A guess goes under what was heard for sure in the 20 seconds before it. Every
+ * sentence is searched by meaning too, so "hymn 14, Amazing Grace" finds the
+ * hymn and then, a moment later, a verse about grace. The top row is the one
+ * Alt+Enter shows, so it has to be the hymn. The sort is stable, so rows heard
  * together keep their order.
  */
 export function heardEntries(
@@ -39,7 +50,14 @@ export function heardEntries(
       detection: d,
     })),
   ]
-  return entries.sort((a, b) => b.at - a.at)
+  const sureAt = entries.filter((e) => !isGuess(e)).map((e) => e.at)
+  const placed = entries.map((e) => {
+    const guess = isGuess(e)
+    const before = guess ? sureAt.filter((at) => at <= e.at && e.at - at < HEARD_MS) : []
+    return { e, guess, at: before.length > 0 ? Math.max(...before) : e.at }
+  })
+  placed.sort((a, b) => b.at - a.at || Number(a.guess) - Number(b.guess) || b.e.at - a.e.at)
+  return placed.map(({ e }) => e)
 }
 
 /** Every verse a hit names: its range, or the one verse. */
@@ -115,6 +133,28 @@ export async function showHeardVerse(detection: DetectionResult): Promise<void> 
     })
 }
 
+/** Where a heard verse says it came from, in Preview and in the schedule. */
+const sourceOf = (d: DetectionResult): ScheduleSource =>
+  d.source === "direct" ? "ai-direct" : "ai-semantic"
+
+/** Put a heard verse, passage or chapter in Preview, leaving the screen as it is. */
+export async function cueHeardVerse(detection: DetectionResult): Promise<void> {
+  const still = previewTicket()
+  const verses = await loadHeard(detection)
+  if (!still()) return
+  if (verses.length > 0)
+    bibleActions.selectVerses(
+      verses,
+      heardTitle(verses, detection.is_chapter_only),
+      sourceOf(detection),
+    )
+  else
+    notify.warn(`Couldn't load ${detection.verse_ref}`, {
+      id: "heard-load",
+      detail: "Nothing changed in Preview. Find it in the Bible search instead.",
+    })
+}
+
 /** The words a heard row names in the Bible picked now: its range, or its one verse. */
 export async function loadHeard(detection: DetectionResult): Promise<Verse[]> {
   if (spanOf(detection).length > 1 && !detection.is_chapter_only) {
@@ -149,7 +189,7 @@ export async function addHeardVerse(detection: DetectionResult): Promise<void> {
     return
   }
   useScheduleStore.getState().addScripture(verses, heardTitle(verses, detection.is_chapter_only), {
-    source: detection.source === "direct" ? "ai-direct" : "ai-semantic",
+    source: sourceOf(detection),
     confidence: detection.confidence,
     isChapterOnly: detection.is_chapter_only,
   })
@@ -205,14 +245,40 @@ export async function showHeardSong(detection: SongDetectionResult): Promise<voi
   if (song && still()) scheduleActions.showSong(song, 0)
 }
 
+/** Put a heard song's first stanza in Preview, leaving the screen as it is. */
+export async function cueHeardSong(detection: SongDetectionResult): Promise<void> {
+  const still = previewTicket()
+  const song = await resolveHeardSong(detection, still)
+  if (song && still()) scheduleActions.cueSong(song, 0, { source: "ai-direct" })
+}
+
+/** What the Heard today piece draws: its top row, when its rows last moved, and how to draw the newest. */
+interface HeardList {
+  top: string | undefined
+  movedAt: number
+  catchUp: () => void
+}
+
+let list: HeardList | null = null
+
+/** The piece says what it draws while it is on the desk. Returns how to take that back. */
+export function drawsHeard(drawn: HeardList): () => void {
+  list = drawn
+  return () => {
+    if (list === drawn) list = null
+  }
+}
+
 /**
  * Put the top row of Heard today on screen, as its Show does. Returns false,
  * and the island says why, when nothing is heard, or when that row arrived
  * too recently for the operator to have seen it, so a press as a new verse
- * comes in does not show the new one by mistake.
+ * comes in does not show the new one by mistake. The piece holds its rows
+ * still under a pointer, so a press then brings it up to date instead.
  */
 export function showTopHeard(): boolean {
-  const top = currentHeardEntries().find((e) => e.at > practiceUntil)
+  const entries = currentHeardEntries()
+  const top = entries.find((e) => e.at > practiceUntil)
   if (!top) {
     notify.info("Nothing heard yet", {
       id: "heard-top",
@@ -220,7 +286,9 @@ export function showTopHeard(): boolean {
     })
     return false
   }
-  if (Date.now() - top.at < SETTLE_MS) {
+  const held = list !== null && list.top !== entries[0]?.key
+  if (held) list?.catchUp()
+  if (held || pressedAt() - Math.max(top.at, list?.movedAt ?? 0) < SETTLE_MS) {
     notify.info("Something new was just heard", {
       id: "heard-top",
       detail: "Check Heard today, then press again to show it.",

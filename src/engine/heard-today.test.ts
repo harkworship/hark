@@ -4,7 +4,7 @@ import type { DetectionResult, Song, SongDetectionResult, Verse } from "@/types"
 const invoke = vi.hoisted(() => vi.fn<(cmd: string, args?: unknown) => Promise<unknown>>())
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 
-import { bibleActions } from "@/hooks/use-bible"
+import { bibleActions } from "@/search/bible"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import { scheduleActions } from "@/stores/schedule-store"
@@ -19,7 +19,7 @@ import {
   showHeardVerse,
   showTopHeard,
 } from "./heard-today"
-import { SETTLE_MS } from "./island"
+import { HEARD_MS, SETTLE_MS } from "./island"
 import { notify } from "./notify"
 
 function verse(ref: string, text = "For God so loved the world"): DetectionResult {
@@ -86,6 +86,56 @@ describe("heardEntries", () => {
     )
     expect(entries.map((e) => e.key)).toEqual(["v:John 3:16", "v:John 3:17"])
   })
+
+  const guess = (ref: string, confidence = 0.6): DetectionResult => ({
+    ...verse(ref),
+    source: "vector",
+    confidence,
+  })
+  const order = (verseAt: Record<string, number>, songAt: number, ...guesses: string[]) =>
+    heardEntries(
+      Object.keys(verseAt).map((ref) => (guesses.includes(ref) ? guess(ref) : verse(ref))),
+      verseAt,
+      [song(14)],
+      { "sda:14": songAt },
+    ).map((e) => e.key)
+
+  it("keeps a guess under what was heard for sure just before it", () => {
+    expect(order({ "Hebrews 4:16": 1_800 }, 1_000, "Hebrews 4:16")).toEqual([
+      "s:sda:14",
+      "v:Hebrews 4:16",
+    ])
+  })
+
+  it("doesn't take a verse for a guess when its meaning was a sure match", () => {
+    // The detector never gives a sure match less than 0.8.
+    const sure = guess("Hebrews 4:16", 0.8)
+    const entries = heardEntries([sure], { "Hebrews 4:16": 1_800 }, [song(14)], { "sda:14": 1_000 })
+    expect(entries.map((e) => e.key)).toEqual(["v:Hebrews 4:16", "s:sda:14"])
+  })
+
+  it("keeps two guesses under the sure one newest first, over what came before it", () => {
+    const at = { "Hebrews 4:16": 9_000, "John 15:14": 3_000, "Romans 8:28": 500 }
+    expect(order(at, 1_000, "Hebrews 4:16", "John 15:14")).toEqual([
+      "s:sda:14",
+      "v:Hebrews 4:16",
+      "v:John 15:14",
+      "v:Romans 8:28",
+    ])
+  })
+
+  it("puts a guess on top once the sure one before it is old", () => {
+    const at = { "Hebrews 4:16": 1_000 + HEARD_MS }
+    expect(order(at, 1_000, "Hebrews 4:16")).toEqual(["v:Hebrews 4:16", "s:sda:14"])
+  })
+
+  it("keeps a song that is only a guess under the verse named with it", () => {
+    const maybe = { ...song(14), confidence: 0.7, source: "title" as const }
+    const entries = heardEntries([verse("John 3:16")], { "John 3:16": 100 }, [maybe], {
+      "sda:14": 100,
+    })
+    expect(entries.map((e) => e.key)).toEqual(["v:John 3:16", "s:sda:14"])
+  })
 })
 
 describe("showTopHeard", () => {
@@ -102,6 +152,7 @@ describe("showTopHeard", () => {
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
     vi.useRealTimers()
     vi.restoreAllMocks()
     useDetectionStore.getState().clearDetections()
@@ -127,12 +178,16 @@ describe("showTopHeard", () => {
       text: "For God so loved the world, that he gave his only begotten Son",
     }
     invoke.mockResolvedValue(full)
-    useDetectionStore.getState().addDetection(verse("John 3:16", "For God"))
+    useDetectionStore.getState().addDetections([verse("John 3:16", "For God")])
 
     const info = vi.spyOn(notify, "info").mockImplementation(() => {})
     expect(showTopHeard()).toBe(false)
     expect(info).toHaveBeenCalledWith("Something new was just heard", expect.anything())
     vi.setSystemTime(Date.now() + SETTLE_MS)
+    // Pressed before the row had been there that long, and handled only now.
+    vi.stubGlobal("event", { timeStamp: performance.now() - 100 })
+    expect(showTopHeard()).toBe(false)
+    vi.unstubAllGlobals()
     expect(showTopHeard()).toBe(true)
     await flush()
     expect(invoke).toHaveBeenCalledWith("get_verse", expect.objectContaining({ verse: 16 }))
@@ -143,7 +198,7 @@ describe("showTopHeard", () => {
   it("keeps the screen and says so when the full verse cannot be loaded", async () => {
     const warn = vi.spyOn(notify, "warn").mockImplementation(() => {})
     invoke.mockRejectedValue(new Error("no database"))
-    useDetectionStore.getState().addDetection(verse("John 3:16", "For God"))
+    useDetectionStore.getState().addDetections([verse("John 3:16", "For God")])
     vi.setSystemTime(Date.now() + SETTLE_MS)
     showTopHeard()
     await flush()
@@ -154,7 +209,7 @@ describe("showTopHeard", () => {
   it("keeps the screen when the translation has no such verse", async () => {
     const warn = vi.spyOn(notify, "warn").mockImplementation(() => {})
     invoke.mockResolvedValue(null)
-    useDetectionStore.getState().addDetection(verse("John 3:16", "For God"))
+    useDetectionStore.getState().addDetections([verse("John 3:16", "For God")])
     vi.setSystemTime(Date.now() + SETTLE_MS)
     showTopHeard()
     await flush()
@@ -165,7 +220,7 @@ describe("showTopHeard", () => {
   it("shows the newest of a verse and a song, here the song from its first stanza", async () => {
     const amazing = { id: 108, title: "Amazing Grace" } as Song
     invoke.mockResolvedValue(amazing)
-    useDetectionStore.getState().addDetection(verse("John 3:16"))
+    useDetectionStore.getState().addDetections([verse("John 3:16")])
     vi.setSystemTime(Date.now() + 1000)
     useSongDetectionStore.getState().addSongDetections([song(108)])
     vi.setSystemTime(Date.now() + SETTLE_MS)
@@ -177,6 +232,23 @@ describe("showTopHeard", () => {
     expect(showVerse).not.toHaveBeenCalled()
   })
 
+  it("shows the hymn that was called, not a verse guessed from the same words", async () => {
+    const amazing = { id: 14, title: "Amazing Grace" } as Song
+    invoke.mockResolvedValue(amazing)
+    useSongDetectionStore.getState().addSongDetections([song(14)])
+    // The search by meaning waits for the end of the sentence, so it lands later.
+    vi.setSystemTime(Date.now() + 1500)
+    useDetectionStore
+      .getState()
+      .addDetections([{ ...verse("Hebrews 4:16"), source: "vector", confidence: 0.6 }])
+
+    // The guess changed nothing at the top, so it doesn't hold the press back either.
+    expect(showTopHeard()).toBe(true)
+    await flush()
+    expect(showSong).toHaveBeenCalledWith(amazing, 0)
+    expect(showVerse).not.toHaveBeenCalled()
+  })
+
   it("shows nothing when a Take lands while the verse is still loading", async () => {
     let answer!: (v: Verse | null) => void
     invoke.mockImplementation((cmd) =>
@@ -184,7 +256,7 @@ describe("showTopHeard", () => {
         ? new Promise((r) => (answer = r as typeof answer))
         : Promise.resolve(undefined),
     )
-    useDetectionStore.getState().addDetection(verse("John 3:16"))
+    useDetectionStore.getState().addDetections([verse("John 3:16")])
     vi.setSystemTime(Date.now() + SETTLE_MS)
     showTopHeard()
     useBroadcastStore.getState().take()
@@ -201,7 +273,7 @@ describe("showTopHeard", () => {
         : Promise.resolve(undefined),
     )
     useBroadcastStore.getState().clearProgram()
-    useDetectionStore.getState().addDetection(verse("John 3:16"))
+    useDetectionStore.getState().addDetections([verse("John 3:16")])
     vi.setSystemTime(Date.now() + SETTLE_MS)
     showTopHeard()
     useBroadcastStore.getState().toggleBlack()
@@ -212,7 +284,7 @@ describe("showTopHeard", () => {
 
   it("shows the loaded verse when nothing else happened meanwhile", async () => {
     invoke.mockImplementation((cmd) => Promise.resolve(cmd === "get_verse" ? FULL : undefined))
-    useDetectionStore.getState().addDetection(verse("John 3:16"))
+    useDetectionStore.getState().addDetections([verse("John 3:16")])
     vi.setSystemTime(Date.now() + SETTLE_MS)
     showTopHeard()
     await flush()
@@ -284,7 +356,7 @@ describe("showTopHeard after Try it", () => {
     const showVerse = vi.spyOn(bibleActions, "showVerse").mockImplementation(() => {})
     const info = vi.spyOn(notify, "info").mockImplementation(() => {})
 
-    useDetectionStore.getState().addDetection(verse("John 3:16"))
+    useDetectionStore.getState().addDetections([verse("John 3:16")])
     markPracticeHeard()
     vi.setSystemTime(Date.now() + SETTLE_MS)
     expect(showTopHeard()).toBe(false)
@@ -292,7 +364,7 @@ describe("showTopHeard after Try it", () => {
     await flush()
     expect(showVerse).not.toHaveBeenCalled()
 
-    useDetectionStore.getState().addDetection(verse("Romans 8:28"))
+    useDetectionStore.getState().addDetections([verse("Romans 8:28")])
     vi.setSystemTime(Date.now() + SETTLE_MS)
     expect(showTopHeard()).toBe(true)
     await flush()
@@ -360,6 +432,20 @@ describe("heard passages and chapters in Heard today", () => {
     ).toEqual([
       ["Romans 8:1–11", 11, false],
       ["Romans 8", 1, true],
+    ])
+  })
+
+  it("shows and adds a passage's first verse when its chapter can't be loaded", async () => {
+    const bible = invoke.getMockImplementation()!
+    invoke.mockImplementation((cmd, args) =>
+      cmd === "get_chapter" ? Promise.reject(new Error("db busy")) : bible(cmd, args),
+    )
+    const show = vi.spyOn(bibleActions, "showVerse").mockImplementation(() => {})
+    await showHeardVerse(heard({}))
+    expect(show).toHaveBeenCalledWith(romans(1))
+    await addHeardVerse(heard({}))
+    expect(useScheduleStore.getState().items).toMatchObject([
+      { kind: "scripture", verses: [{ verse: 1 }] },
     ])
   })
 

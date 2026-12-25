@@ -28,7 +28,7 @@ This is obfuscation, not real protection. Anyone determined can pull a key out o
 
 A thin client that only does what Hark needs. It follows the `crates/notes` pattern: build the body, post it, parse the reply, typed errors.
 
-Dependencies: `reqwest` 0.12 with `json` and `stream` (crates/stt already enables `stream`), `serde`, `serde_json`, `tokio`, `thiserror`, `base64`, and `image` 0.25 with `jpeg`, `png`, `webp`, `gif` and `bmp`, the picture types the media library takes. The `image` decoders are new to the tree. Measured on Linux in a release build without the key, the Rust side adds about 1.4 MB to the binary and the kit art, previews and fonts about 9.6 MB, 11 MB in all (64.1 MB to 75.1 MB).
+Dependencies: `reqwest` 0.12 with `json`, `serde`, `serde_json`, `log`, `tokio`, `thiserror`, `base64`, `zip` and `quick-xml` to read Word notes, and `image` 0.25 with `jpeg`, `png`, `webp`, `gif` and `bmp`, the picture types the media library takes. The `image` decoders are new to the tree. Measured on Linux in a release build without the key, the Rust side adds about 1.4 MB to the binary and the kit art, previews and fonts about 9.6 MB, 11 MB in all (64.1 MB to 75.1 MB).
 
 ### Request
 
@@ -112,7 +112,7 @@ Word, plain text and Markdown allow up to 100,000 characters. A Word file can be
 - Notes: a .docx's paragraphs and line breaks come out in order, a zip with no `document.xml`, a file over each cap, an empty document, a non-zip named .docx, an unknown extension, and the PDF block's shape.
 - An ignored test, `live_design`, that makes one real call when `HARK_CLAUDE_KEY` is in the environment.
 
-## TS: `src/lib/ai-deck/`
+## TS: `src/engine/ai-deck/`
 
 | File           | Does                                                                                                                                                                               |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -138,7 +138,7 @@ The designs were approved in Figma (file 5hM5XkdqSH3rQ6102zkF7C, Studio rows fro
 
 **The Builder bar.** The first presentation view and the bar above the grid share a draft. Type a brief, paste a sermon or attach a notes file. Add photos if needed. Style shows a grid of 12 previews. Use the arrow keys to move between styles and Enter to choose one. Slides sets a target count. Both default to Auto. Build sends the request online. Cancelling or a failed job keeps the draft. Saving clears it only if the operator hasn’t edited it since starting the job.
 
-**Next to the bar.** Start blank and Import PowerPoint stay one press away, so the bar doesn't become the only way to make a deck.
+**Next to the bar.** Start blank and Import a deck stay one press away, so the bar doesn't become the only way to make a deck.
 
 **The building card.** While a job runs, a card for it sits first in the grid. It shows the title, the stage line and Cancel until saving begins. When the job is done the card becomes the new deck.
 
@@ -152,7 +152,7 @@ The designs were approved in Figma (file 5hM5XkdqSH3rQ6102zkF7C, Studio rows fro
 
 **Hark Cloud.** Offline reads "Check the internet connection and try again." Trouble with the service reads "Hark Cloud isn't answering right now. Try again in a minute." The limit reads "Hark Cloud has reached its limit for now. Try again in about N minutes." The bar stays, so the operator can try again when it clears.
 
-Offline shows in the bar before Build, through `src/lib/ai-deck/cloud.ts`, in place of the field. The limit only shows once a job hits it. The Hark Cloud panel (Figma 1027:51146) waits for Hark Cloud accounts and is not built here.
+Offline shows in the bar before Build, through `src/engine/ai-deck/cloud.ts`, in place of the field. The limit only shows once a job hits it. The Hark Cloud panel (Figma 1027:51146) waits for Hark Cloud accounts and is not built here.
 
 One job runs at a time. A second start is refused with "Hark Builder is already working on a deck", and the running job carries on.
 

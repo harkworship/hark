@@ -23,6 +23,7 @@ import { search } from "@/search/store"
 import { useBibleStore } from "@/stores/bible-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { BiblePicker } from "./bible-picker"
+import { SearchPiece } from "./search-piece"
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
@@ -35,6 +36,11 @@ let stopEvents: () => void
 beforeAll(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   Element.prototype.scrollIntoView = () => {}
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver
 })
 
 beforeEach(async () => {
@@ -154,6 +160,28 @@ describe("Bible picker", () => {
     expect(preview.textContent).toContain("36 verses")
   })
 
+  it("lets the words give way to the verse numbers in a short window, so only they scroll", async () => {
+    await open("John 3:16")
+    // jsdom lays nothing out, so this checks the classes. The body scrolls once its parts can't shrink.
+    const words = document.querySelector('[aria-label="Verse preview"]')!
+    const dock = words.parentElement!
+    expect(dock.parentElement!.classList).toContain("overflow-y-auto")
+    expect([...dock.classList]).toEqual(
+      expect.arrayContaining(["flex", "flex-col", "min-h-43", "short:min-h-37"]),
+    )
+    expect([...words.classList]).toEqual(expect.arrayContaining(["flex", "flex-col", "min-h-0"]))
+    expect(words.firstElementChild!.classList).toContain("overflow-y-auto")
+    // Nor does the padding under the words count twice.
+    expect([...dock.classList]).toEqual(expect.arrayContaining(["pb-4", "-mb-4", "-bottom-4"]))
+  })
+
+  it("has no second scroll bar beside the verse numbers before one is picked", async () => {
+    await open("John 3:")
+    const words = document.querySelector('[aria-label="Verse preview"]')!.firstElementChild!
+    expect(words.textContent).toContain("John 3")
+    expect(words.classList).not.toContain("overflow-y-auto")
+  })
+
   it("sends a typed reference on Enter", async () => {
     const cue = vi.spyOn(scheduleActions, "cueVerse").mockImplementation(() => {})
     await open()
@@ -181,6 +209,26 @@ describe("Bible picker", () => {
       [expect.objectContaining({ verse: 16 }), expect.objectContaining({ verse: 17 })],
       "John 3:16–17",
     )
+  })
+
+  it("stretches the pick backwards with Shift, and keeps moving that end", async () => {
+    await open("John 3:16")
+    await press("ArrowLeft", { shiftKey: true })
+    await press("ArrowLeft", { shiftKey: true })
+    expect(field().value).toBe("John 3:14-16")
+    await press("ArrowRight", { shiftKey: true })
+    expect(field().value).toBe("John 3:15-16")
+  })
+
+  it("moves to the verse below on Down and the one above on Up", async () => {
+    await open("John 3:16")
+    const columns = Number(
+      /grid-cols-(\d+)/.exec(document.getElementById("picker-grid")!.className)![1],
+    )
+    await press("ArrowDown")
+    expect(field().value).toBe(`John 3:${16 + columns}`)
+    await press("ArrowUp")
+    expect(field().value).toBe("John 3:16")
   })
 
   it("adds the pick to the schedule and stays open", async () => {
@@ -223,17 +271,18 @@ describe("Bible picker", () => {
     let release!: () => void
     const gate = new Promise<void>((r) => (release = r))
     invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
-      if (cmd === "get_chapter" && args.chapter === 4) await gate
+      // The picker keeps the chapters it has read, so no other test opens this one.
+      if (cmd === "get_chapter" && args.bookNumber === 2 && args.chapter === 11) await gate
       return answer(cmd, args)
     })
-    await open("John 3")
-    await type("John 4")
+    await open("Exodus 10")
+    await type("Exodus 11")
     const step = document.querySelector<HTMLButtonElement>('ol[aria-label="Step"] button')!
     expect(step.getAttribute("aria-disabled")).toBe("true")
     step.focus()
     await act(async () => step.click())
     expect(document.activeElement).toBe(step)
-    expect(field().value).toBe("John 4")
+    expect(field().value).toBe("Exodus 11")
     await act(async () => release())
     await settle()
     await act(async () => step.click())
@@ -268,6 +317,10 @@ describe("Bible picker", () => {
     await type("John 8:37")
     await press("ArrowRight")
     expect(field().value).toBe("John 8:38")
+    // A chapter that leaves its last verse out has no tile after the gap.
+    await type("John 8:41")
+    await press("ArrowRight")
+    expect(field().value).toBe("John 8:40")
   })
 
   it("points at the verse typed, not one picked before", async () => {
@@ -395,6 +448,21 @@ describe("Bible picker", () => {
       expect(search.get().open).toBeNull()
     })
 
+    it("keeps the arrow keys off the Bible choice until the books are there", async () => {
+      const release = slowBooks(121)
+      const [kjv] = useBibleStore.getState().translations
+      useBibleStore.setState({
+        activeTranslationId: 121,
+        translations: [kjv!, { ...kjv!, id: 121, abbreviation: "RVR" }],
+      })
+      await act(async () => search.openPicker())
+      expect(field()).toBeNull()
+      expect(document.activeElement).toBe(document.querySelector('[role="dialog"]'))
+      release()
+      await settle()
+      expect(document.activeElement).toBe(field())
+    })
+
     it("opens a book named in the new names once they arrive", async () => {
       const release = slowBooks(83)
       await open("John 3:16")
@@ -404,7 +472,7 @@ describe("Bible picker", () => {
       expect(field().value).toBe("Juan")
       release()
       await settle()
-      expect(field().value).toBe("Juan 1")
+      expect(field().value).toBe("Juan 1:")
     })
 
     it("drops it if the operator types on before they arrive", async () => {
@@ -431,7 +499,7 @@ describe("Bible picker", () => {
       await press("Enter")
       release()
       await settle()
-      expect(field().value).toBe("Juan 3")
+      expect(field().value).toBe("Juan 3:")
     })
 
     it("opens the book under the grid cursor once they arrive", async () => {
@@ -517,7 +585,7 @@ describe("Bible picker", () => {
       await press("Enter")
       release()
       await settle()
-      expect(field().value).toBe("Evangelium 3")
+      expect(field().value).toBe("Evangelium 3:")
     })
 
     it("opens nothing when the new Bible lacks the book", async () => {
@@ -647,7 +715,7 @@ describe("Bible picker", () => {
       await press("Enter")
       release()
       await settle()
-      expect(field().value).toBe("Genesis 1")
+      expect(field().value).toBe("Genesis 1:")
     })
 
     it("opens chapter 1 when the frozen grid is not the typed book's chapters", async () => {
@@ -663,7 +731,7 @@ describe("Bible picker", () => {
       await press("Enter")
       release()
       await settle()
-      expect(field().value).toBe("Genesis 1")
+      expect(field().value).toBe("Genesis 1:")
     })
 
     it("opens nothing when the new Bible lacks the book under the cursor", async () => {
@@ -829,25 +897,30 @@ describe("Bible picker", () => {
     expect(island.get().notice?.title).toBe("John 3:16–999 isn't in KJV")
   })
 
-  it("drops a slow Enter once the picker closes, even if it opens again", async () => {
+  it.each([
+    ["Enter", 21, {}],
+    ["Ctrl+Enter", 22, { ctrlKey: true }],
+  ])("drops a slow %s once the picker closes, even if it opens again", async (_, slow, keys) => {
     const verseCue = vi.spyOn(scheduleActions, "cueVerse").mockImplementation(() => {})
     const passageCue = vi.spyOn(scheduleActions, "cuePassage").mockImplementation(() => {})
     let release!: () => void
     const gate = new Promise<void>((r) => (release = r))
     invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
-      if (cmd === "get_chapter" && args.bookNumber === 2 && args.chapter === 21) await gate
+      if (cmd === "get_chapter" && args.bookNumber === 2 && args.chapter === slow) await gate
       return answer(cmd, args)
     })
     await open("Exodus 20:3")
-    await type("Exodus 21:3")
-    // Enter waits for Exodus 21. Esc closes the picker, and it opens again elsewhere.
-    await press("Enter")
+    await type(`Exodus ${slow}:3`)
+    // The key waits for the chapter. Esc closes the picker, and it opens again elsewhere.
+    await press("Enter", keys)
     await act(async () => search.close())
     await open("John 3:16")
     release()
     await settle()
     expect(verseCue).not.toHaveBeenCalled()
     expect(passageCue).not.toHaveBeenCalled()
+    expect(useScheduleStore.getState().items).toEqual([])
+    expect(island.get().notice).toBeNull()
     expect(search.get()).toMatchObject({ open: "picker", reference: "John 3:16" })
   })
 
@@ -974,13 +1047,13 @@ describe("Bible picker", () => {
     })
     await open("John 3:16")
     // The transcription engine sets the store when it hears "read in RVR".
-    await act(async () => useBibleStore.getState().setActiveTranslation(32))
+    await act(async () => useBibleStore.setState({ activeTranslationId: 32 }))
     await settle()
     expect(field().value).toBe("Juan 3:16")
     expect(tileText(true)).toEqual(["16"])
     // A slow switch is overtaken by a quick one. The slow one lands last and changes nothing.
-    await act(async () => useBibleStore.getState().setActiveTranslation(31))
-    await act(async () => useBibleStore.getState().setActiveTranslation(1))
+    await act(async () => useBibleStore.setState({ activeTranslationId: 31 }))
+    await act(async () => useBibleStore.setState({ activeTranslationId: 1 }))
     await settle()
     expect(field().value).toBe("John 3:16")
     release()
@@ -1147,7 +1220,7 @@ describe("Bible picker", () => {
     expect(field().value).toBe("John ")
     expect(useScheduleStore.getState().items).toHaveLength(0)
     await press("Enter")
-    expect(field().value).toBe("John 1")
+    expect(field().value).toBe("John 1:")
   })
 
   it("goes back to the last chapter from one past the end of the book", async () => {
@@ -1159,7 +1232,7 @@ describe("Bible picker", () => {
       "John 21",
     )
     await press("Enter")
-    expect(field().value).toBe("John 21")
+    expect(field().value).toBe("John 21:")
   })
 
   it("moves two translations on for two quick arrow presses", async () => {
@@ -1321,5 +1394,57 @@ describe("Bible picker", () => {
       expect(search.get().open).toBe("picker")
       expect(useScheduleStore.getState().items).toHaveLength(0)
     })
+  })
+})
+
+describe("opening the picker from the Search piece's More menu", () => {
+  async function chooseFromMore() {
+    const more = host.querySelector<HTMLElement>('[aria-label="Search options"]')!
+    await act(async () => {
+      more.focus()
+      more.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    })
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (el) => el.textContent === "Choose a Bible verse",
+    )!
+    await act(async () => item.click())
+  }
+
+  beforeEach(() => {
+    act(() =>
+      root.render(
+        <>
+          <SearchPiece />
+          <BiblePicker />
+        </>,
+      ),
+    )
+  })
+
+  it("leaves the first letters alone when the menu finishes closing", async () => {
+    // The menu's last step runs on a timer, held here until something is typed.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      await chooseFromMore()
+      await type("Jo")
+      field().setSelectionRange(2, 2)
+      await act(async () => void vi.runAllTimers())
+      expect(document.activeElement).toBe(field())
+      // Selected letters would be replaced by the next one typed.
+      expect([field().selectionStart, field().selectionEnd]).toEqual([2, 2])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("puts the cursor in the Reference field every time, so typing is never lost", async () => {
+    for (const time of ["first", "second", "third"]) {
+      await chooseFromMore()
+      await settle()
+      expect(field(), time).toBeTruthy()
+      expect(document.activeElement, time).toBe(field())
+      await act(async () => search.close())
+      await settle()
+    }
   })
 })

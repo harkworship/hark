@@ -143,17 +143,20 @@ export function Choice<T extends string>({
   value,
   options,
   disabled,
+  describedBy,
   onChange,
 }: {
   id: string
   value: T
   options: [T, string][]
   disabled: boolean
+  /** The id of a line that says why it is disabled. */
+  describedBy?: string
   onChange: (value: T) => void
 }) {
   return (
     <Select value={value} onValueChange={(v) => onChange(v as T)} disabled={disabled}>
-      <SelectTrigger id={id} className="w-full">
+      <SelectTrigger id={id} aria-describedby={describedBy} className="w-full">
         <SelectValue />
       </SelectTrigger>
       <SelectContent position="popper">

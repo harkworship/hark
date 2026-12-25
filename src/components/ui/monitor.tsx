@@ -97,28 +97,41 @@ export function Monitor({
   )
 }
 
+/**
+ * On a small monitor, as in a window 1024 wide, the tag would cover the first
+ * words of the slide. The ring and the piece's title say the same there.
+ */
+const OFF_THE_WORDS = "@max-[280px]/room:sr-only"
+
 /** The "Next" tag on Preview (Tag Dark). */
 export function NextTag() {
-  return <Badge data-slot="monitor-tag">Next</Badge>
-}
-
-/** The "On air" tag on On screen (Tag Live). */
-/** Taken, but Main is off and the NDI feed isn't carrying it, so the room sees nothing. */
-export function RoomOffTag() {
   return (
-    <Badge
-      data-slot="monitor-tag"
-      variant="destructive"
-      title="Main is off, and the NDI feed isn't carrying this. Turn Main on in Set up screens."
-    >
-      Room screen off
+    <Badge data-slot="monitor-tag" className={OFF_THE_WORDS}>
+      Next
     </Badge>
   )
 }
 
+/** Why a mark for something on screen is amber and not red. */
+export const ROOM_OFF_WHY =
+  "Main is off, and the NDI feed isn't carrying this. Turn Main on in Set up screens."
+
+/**
+ * Taken, but Main is off and the NDI feed isn't carrying it, so the room sees
+ * nothing. `brief` is for a row, which has room for two words.
+ */
+export function RoomOffTag({ brief, className }: { brief?: boolean; className?: string }) {
+  return (
+    <Badge data-slot="monitor-tag" variant="destructive" title={ROOM_OFF_WHY} className={className}>
+      <span>{brief ? "Screen off" : "Room screen off"}</span>
+    </Badge>
+  )
+}
+
+/** The "On air" tag on On screen (Tag Live). */
 export function OnAirTag() {
   return (
-    <Badge data-slot="monitor-tag" variant="live">
+    <Badge data-slot="monitor-tag" variant="live" className={OFF_THE_WORDS}>
       On air
     </Badge>
   )

@@ -5,8 +5,9 @@
 //! Cleaning the file as well means it stays harmless if it's ever opened some
 //! other way, such as straight from the deck's media folder.
 
-use quick_xml::events::{BytesStart, Event};
-use quick_xml::{Reader, Writer};
+use quick_xml::escape::{minimal_escape, unescape};
+use quick_xml::events::{BytesStart, BytesText, Event};
+use quick_xml::{Reader, Writer, XmlVersion};
 
 /// Elements dropped with everything inside them.
 const DROP: &[&str] = &[
@@ -26,8 +27,8 @@ const DROP: &[&str] = &[
     "animatecolor",
 ];
 
-fn local(name: &[u8]) -> String {
-    let n = String::from_utf8_lossy(name).to_ascii_lowercase();
+fn local(name: &str) -> String {
+    let n = name.to_ascii_lowercase();
     n.rsplit(':').next().unwrap_or_default().to_string()
 }
 
@@ -70,22 +71,20 @@ fn active(v: &str) -> bool {
 
 /// A copy of the tag with event handlers, outside links and script URLs left out.
 fn clean_tag(e: &BytesStart) -> Result<BytesStart<'static>, String> {
-    let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
-    let mut out = BytesStart::new(name);
+    let mut out = BytesStart::new(e.name().as_ref().to_string());
     for a in e.attributes() {
         let a = a.map_err(|err| err.to_string())?;
         let key = local(a.key.as_ref());
-        let val = a.unescape_value().map_err(|err| err.to_string())?;
+        let val = a
+            .normalized_value(XmlVersion::Implicit1_0)
+            .map_err(|err| err.to_string())?;
         if key.starts_with("on") || active(&val) || outside_url(&val) {
             continue;
         }
         if key == "href" && !safe_href(&val) {
             continue;
         }
-        out.push_attribute((
-            String::from_utf8_lossy(a.key.as_ref()).as_ref(),
-            val.as_ref(),
-        ));
+        out.push_attribute((a.key.as_ref(), val.as_ref()));
     }
     Ok(out)
 }
@@ -98,7 +97,9 @@ pub(crate) fn clean_svg(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let mut buf = Vec::new();
     let mut skip = 0usize;
     let mut root = None;
-    let mut in_style = false;
+    // The style sheet being read. An entity splits its words into several events,
+    // so it's checked and written as one piece when it ends.
+    let mut css: Option<String> = None;
     loop {
         let ev = reader
             .read_event_into(&mut buf)
@@ -108,27 +109,33 @@ pub(crate) fn clean_svg(bytes: &[u8]) -> Result<Vec<u8>, String> {
             Event::Start(e) => {
                 let name = local(e.name().as_ref());
                 root.get_or_insert_with(|| name.clone());
-                if skip > 0 || DROP.contains(&name.as_str()) {
+                if skip > 0 || css.is_some() || DROP.contains(&name.as_str()) {
                     skip += 1;
                     None
                 } else {
-                    in_style = name == "style";
+                    css = (name == "style").then(String::new);
                     Some(Event::Start(clean_tag(&e)?))
                 }
             }
             Event::End(e) => {
-                in_style = false;
                 if skip > 0 {
                     skip -= 1;
                     None
                 } else {
+                    // A style sheet that pulls anything from outside is left out whole.
+                    if let Some(css) = css.take().filter(|css| !outside_url(css)) {
+                        let text = BytesText::from_escaped(minimal_escape(css));
+                        writer
+                            .write_event(Event::Text(text))
+                            .map_err(|e| format!("SVG can't be written: {e}"))?;
+                    }
                     Some(Event::End(e.into_owned()))
                 }
             }
             Event::Empty(e) => {
                 let name = local(e.name().as_ref());
                 root.get_or_insert_with(|| name.clone());
-                if skip > 0 || DROP.contains(&name.as_str()) {
+                if skip > 0 || css.is_some() || DROP.contains(&name.as_str()) {
                     None
                 } else {
                     Some(Event::Empty(clean_tag(&e)?))
@@ -137,14 +144,23 @@ pub(crate) fn clean_svg(bytes: &[u8]) -> Result<Vec<u8>, String> {
             // A doctype can declare entities, and stylesheet instructions
             // point outside the file. Neither is needed to draw the picture.
             Event::DocType(_) | Event::PI(_) | Event::Comment(_) => None,
-            // A style sheet that pulls anything from outside is left out whole.
-            Event::Text(t) if in_style && outside_url(&String::from_utf8_lossy(&t)) => None,
-            Event::CData(t) if in_style && outside_url(&String::from_utf8_lossy(&t)) => None,
-            other if skip > 0 => {
-                let _ = other;
-                None
-            }
-            other => Some(other.into_owned()),
+            _ if skip > 0 => None,
+            other => match (&mut css, other) {
+                (Some(css), Event::Text(t)) => {
+                    css.push_str(&t);
+                    None
+                }
+                (Some(css), Event::CData(t)) => {
+                    css.push_str(&t);
+                    None
+                }
+                (Some(css), Event::GeneralRef(e)) => {
+                    let entity = format!("&{};", &*e);
+                    css.push_str(&unescape(&entity).map_err(|err| err.to_string())?);
+                    None
+                }
+                (_, other) => Some(other),
+            },
         };
         if let Some(ev) = out {
             writer
@@ -206,6 +222,9 @@ mod tests {
             r##"<svg xmlns="http://www.w3.org/2000/svg">
             <style>@import url("https://evil.example/a.css");</style>
             <style>.a{fill:url(#g)}</style>
+            <style>@im&#112;ort "https://evil.example/b.css";</style>
+            <style>.b{fill:ur<![CDATA[l(https://evil.example/c.png)]]>}</style>
+            <style>g > .c &amp; .d{fill:<![CDATA[blue]]>}</style>
             <image href="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="/>
             <image href="data:image/jpeg;base64,AAAA"/>
             <a href="#x"><set attributeName="href" to="https://evil.example/t.png"/></a>
@@ -216,8 +235,34 @@ mod tests {
             assert!(!s.contains(bad), "{bad} left in {s}");
         }
         assert!(s.contains(".a{fill:url(#g)}"));
+        assert!(s.contains("<style>g > .c &amp; .d{fill:blue}</style>"), "{s}");
         assert!(s.contains("data:image/jpeg"));
-        assert!(s.contains(r##"filter="url(#f)""##));
+        assert!(s.contains(r#"filter="url(#f)""#));
+    }
+
+    #[test]
+    fn nothing_that_can_act_or_change_later_stays_in_a_drawing() {
+        for tag in [
+            "script", "foreignObject", "iframe", "object", "embed", "handler", "listener", "set", "animate",
+            "animateMotion", "animateTransform", "animateColor",
+        ] {
+            let tidy = r#"<svg><g><rect width="1"/></g></svg>"#;
+            for active in [format!("<{tag}/>"), format!("<x:{tag}><path/></x:{tag}>")] {
+                assert_eq!(clean(&tidy.replace("<rect", &format!("{active}<rect"))), tidy, "{active}");
+            }
+        }
+        assert_eq!(clean(r##"<svg><a href="#x" title="vb&#10;script:x"/></svg>"##), r##"<svg><a href="#x"/></svg>"##);
+    }
+
+    #[test]
+    fn a_drawing_keeps_the_pictures_packed_inside_it() {
+        for kind in ["png", "jpeg", "jpg", "gif", "webp", "bmp"] {
+            let s = format!(r#"<svg><image href="data:image/{kind};base64,AA"/></svg>"#);
+            assert_eq!(clean(&s), s);
+        }
+        for link in ["data:text/html,x", "data:image/svg+xml,x", "file:///a.png", "//x.org/a.png"] {
+            assert_eq!(clean(&format!(r#"<svg><image href="{link}"/></svg>"#)), "<svg><image/></svg>", "{link}");
+        }
     }
 
     #[test]

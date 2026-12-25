@@ -60,7 +60,7 @@ Every OSC address starts with `/hark/`. Over HTTP, send the body to `POST /api/v
 | hide | `/hark/hide` | `{"command":"hide"}` | Clears the room screen. |
 | blank | `/hark/blank` or `/hark/blank 1` | `{"command":"blank"}` or `{"command":"blank","value":true}` | With no value, toggles Blank. `true` blanks and `false` brings the same item back. |
 | on_air | `/hark/on_air true` | `{"command":"on_air","value":true}` | `true` works like show and `false` works like hide. |
-| theme | `/hark/theme "Classic Dark"` | `{"command":"theme","value":"Classic Dark"}` | Sets the scripture theme by name. Case doesn't matter. Unknown names are ignored. |
+| theme | `/hark/theme "Classic Dark"` | `{"command":"theme","value":"Classic Dark"}` | Sets the scripture theme by name. Case doesn't matter. An unknown name changes nothing, and the remote log says so. |
 | confidence | `/hark/confidence 0.8` | `{"command":"confidence","value":0.8}` | Sets how sure Hark must be before it offers a heard verse. Hark keeps it between 0.8 and 1. |
 | cue_item | | `{"command":"cue_item","value":"<id>"}` | Puts a schedule item in Preview. The ids are in the status `schedule`. |
 | preview_heard | | `{"command":"preview_heard","value":"<id>"}` | Puts the heard card in Preview. |
@@ -147,6 +147,7 @@ What Hark is doing right now, cut down for the caller's role.
   "preview": null,
   "can_show": false,
   "preview_rev": 4,
+  "screen_rev": 11,
   "heard": { "id": "h-12", "kind": "verse", "title": "Romans 8:28", "text": "…" },
   "stage_message": "Two minutes",
   "schedule": {
@@ -165,9 +166,13 @@ What Hark is doing right now, cut down for the caller's role.
 - `live` is what the room sees. While blanked it still holds the item Blank will bring back.
 - `screen_closed` is true while Hark's main screen window is closed. The room sees nothing then, whatever `on_air` says.
 - `preview_rev` goes up each time Preview holds something else. It is the same for every role, since a counter shows nothing.
+- `screen_rev` goes up each time the screen changes, Blank included. A phone sends it with an unblank, so it can't bring back something it never saw.
+- `sermon` holds the timer and banner for the phone page. Only an operator gets it, and it isn't in the example above.
 - `next` is what `next` would put on screen. `slide_index` is 0-based.
 - `kind` is one of `verse`, `song`, `hymn`, `slide`, `media`, `countdown` or `other`. Treat any other value as `other`.
-- `state` on a schedule row is `on_screen`, `preview` or `null`.
+- `state` on a schedule row is `on_screen`, `preview` or `null`. A hymn's row also has its `number`, when it has one.
+- `live` has `video` while a video is on screen: `pos` and `dur` in seconds, and `playing`. It is sent again only when the time jumps, so count on from `pos` while it plays.
+- `preview` has `song_id` while a hymn or song is in Preview, as `<hymnal>:<song>`, the same id Search gives it.
 - Text fields are cut to 280 characters.
 - A preacher gets `schedule` and `preview` as `null`, and `heard` as `null` unless the booth lets the preacher show heard verses, hymns and songs.
 - `active_theme`, `live_verse`, `queue_length` and `confidence_threshold` are kept from the first version of the API.
@@ -182,7 +187,7 @@ curl -N http://192.168.1.40:8080/api/v1/events -H "X-Hark-Key: YOUR_KEY"
 
 ### GET /api/v1/picture
 
-The latest picture of the main screen as `image/jpeg`, with `Cache-Control: no-store` the picture's number in `X-Hark-Picture` and the `screen_rev` it was taken at in `X-Hark-Picture-Rev`. Operator keys and keys with no role (scripts) can read it. A preacher key gets 403. It returns 204 when there is no picture: the main screen is closed, nothing has been captured yet, or no operator phone is connected so Hark isn't capturing.
+The latest picture of the main screen as `image/jpeg`, with `Cache-Control: no-store`, the picture's number in `X-Hark-Picture` and the `screen_rev` it was taken at in `X-Hark-Picture-Rev`. Operator keys and keys with no role (scripts) can read it. A preacher key gets 403. It returns 204 when there is no picture: the main screen is closed, nothing has been captured yet, or no operator phone is connected so Hark isn't capturing.
 
 The event stream tells you when there is a new one. For operator streams Hark sends `event: picture` with `{"seq":12,"state":"ok","rev":40}` whenever the picture changes. `state` is `ok`, `closed` (the main screen window isn't open) or `failed` (Hark couldn't take it). `rev` is the `screen_rev` the picture was taken at. Fetch `/api/v1/picture` only when you see a new `seq`, and show it only while the status's `screen_rev` matches its rev and the screen isn't blanked. Otherwise it is a picture of something the room no longer sees. Preacher streams never get this event.
 
@@ -244,8 +249,9 @@ The phone's Search sheet shows Recent while the field is empty. It's the songs a
 ### TouchOSC
 
 1. Under Connections, add an OSC connection with the Hark computer's IP address as the host and 8000 as the send port.
-2. Give each button an OSC message with an address from the table above.
-3. For confidence, use a fader that sends a float from 0 to 1 to `/hark/confidence`. Hark keeps the setting between 0.8 and 1, so the lower part of the fader all sets 0.8.
+2. Give each button an OSC message with an address from the table above. A button sends 1 when you press it and 0 when you let go. For next, prev, show and hide, Hark acts on the press and ignores the 0.
+3. For blank and on air, use a toggle button. An ordinary button would bring the screen back as soon as you let go.
+4. For confidence, use a fader that sends a float from 0 to 1 to `/hark/confidence`. Hark keeps the setting between 0.8 and 1, so the lower part of the fader all sets 0.8.
 
 ### Scripts
 
@@ -293,12 +299,12 @@ curl -X POST http://192.168.1.40:8080/api/v1/control \
 
 ## How it's built
 
-The servers and the relay client live in the `hark-api` crate (`src-tauri/crates/api`). HTTP uses axum and OSC uses `rosc` on a blocking UDP socket on its own thread. Both parse into the same `RemoteCommand`, and each command reaches the app as a Tauri event (`remote:next`, `remote:blank` and so on) carrying where it came from. The app applies it through the same take path as its own keys and pushes a new status snapshot with `update_remote_status` whenever it changes. Rust filters the snapshot per role and wakes every event stream and the relay.
+The servers and the relay client live in the `hark-api` crate (`src-tauri/crates/api`). HTTP uses axum, keeps at most 32 connections open from one device and 128 in all, and closes any more at once. One that carries nothing for two minutes is closed too, since a phone that leaves the Wi-Fi doesn't say so. OSC uses `rosc` on a blocking UDP socket on its own thread. Both parse into the same `RemoteCommand`, and each command reaches the app as a Tauri event (`remote:next`, `remote:blank` and so on) carrying where it came from. The app applies it through the same take path as its own keys and pushes a new status snapshot with `update_remote_status` whenever it changes. Rust filters the snapshot per role and wakes every event stream and the relay.
 
 Search goes through a `SearchProvider` that the app gives `hark-api`, so the crate has no database code. The app's provider asks the same song and Bible database the app's own Search uses, in the Bible the operator has chosen. The lookup runs on a blocking thread, four at a time, and a phone's replies for older text are dropped on the phone. Through the relay, Search is passed on to Hark like `control`.
 
-The relay is a Cloudflare Worker in `relay/`. Hark keeps one outgoing WebSocket to it and sends it each status and a hash of each key. The relay makes the pairing codes: Hark asks with `new_code` for one role at a time and the relay answers with six random digits and the time they have left, so Hark never picks a code and can't use the relay to find out which codes are taken. The Worker answers status and event streams itself, checks keys against the hash, and passes pair and control requests to Hark, which decides as it would for a phone on the Wi-Fi. A phone that leaves the relay is noticed at the next ping, so the phone count in Settings can lag by up to 30 seconds.
+The relay is a Cloudflare Worker in `relay/`. Hark keeps one outgoing WebSocket to it and sends it each status and a hash of each key. The relay makes the pairing codes: Hark asks with `new_code` for one role at a time and the relay answers with six random digits and the time they have left, so Hark never picks a code and can't use the relay to find out which codes are taken. The Worker answers status and event streams itself, checks keys against the hash, and passes pair and control requests to Hark, which decides as it would for a phone on the Wi-Fi. A phone that leaves the relay is noticed at the next ping, so the phone count in Settings can lag by up to 30 seconds. It keeps at most 128 event streams open for one Hark. One more ends the oldest, and a phone that was still using that one connects again by itself.
 
 The picture of the main screen is taken by `src-tauri/src/commands/picture.rs`. A loop runs only while the phone server is on and an operator is connected (LAN and relay together). It asks the main screen's webview for a snapshot, scales it to 720 pixels wide, encodes a JPEG at quality 60, and gives it to the hub only if its hash differs from the last one. A capture that hasn't finished in 5 seconds counts as failed, and the loop stops within a second of the last operator leaving. The hub keeps only the newest picture. Through the relay, Hark sends it as one binary WebSocket message (8 bytes of picture number, 8 bytes of the `screen_rev` it was taken at, then the JPEG) and only when a relay operator is connected. `closed` and `failed` go as small text messages. The Durable Object holds the newest picture in memory, never on disk, and serves `GET /api/v1/picture` and `event: picture` itself. A picture over 768 KiB is dropped, to stay under the 1 MiB WebSocket message limit.
 
-Hark pings the relay every 10 seconds. If either side hears nothing for about half a minute, it drops the link. Hark then tries again, and the relay ends its phone streams 5 seconds later so no phone sits on a status that will never change. When Hark stops the relay on purpose (the switch, the phone server or Hark closing), it tells the relay, which deletes that run's token and asks its phones for a new code. After a drop without that, phones say they can't reach Hark, and after 30 minutes they ask for a new code too. The relay sends each code with the time it has left, so a laptop clock that's wrong doesn't matter. Every time the relay starts, Hark uses a new host id and token, because the relay closes an id for good once Hark says bye.
+Hark pings the relay every 10 seconds. If either side hears nothing for about half a minute, it drops the link. Hark then tries again, and the relay ends its phone streams 5 seconds later so no phone sits on a status that will never change. When Hark stops the relay on purpose (the switch, the phone server or Hark closing), it tells the relay, which deletes that run's token and asks its phones for a new code. After a drop without that, phones say they can't reach Hark, and after 30 minutes they ask for a new code too. The relay sends each code with the time it has left, so a laptop clock that's wrong doesn't matter. Every time the relay starts, Hark uses a new host id and token, because the relay closes an id for good once Hark says bye. It does the same when Hark has been away for 24 hours, so a laptop that comes back later than that takes a new id by itself. The link and the QR code change with it, and phones pair again.

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react"
-import { songActions } from "@/hooks/use-songs"
+import { songActions } from "@/search/songs"
 
 /** A library the Library window can show. */
 export type LibraryTab = "songs" | "media" | "slides"
@@ -33,7 +33,7 @@ export const library = {
     return () => listeners.delete(listener)
   },
 
-  /** Pick a tab. Songs opens with an empty field, so it shows the browse list, not an earlier search. */
+  /** Pick a tab. Coming to Songs from another one empties its field and browses. */
   choose(tab: LibraryTab) {
     if (tab === "songs" && state.tab !== "songs") void songActions.search("")
     set({ tab })

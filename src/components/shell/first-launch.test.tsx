@@ -83,11 +83,11 @@ import {
   setupShowing,
   tourOffer,
   useSetup,
-} from "@/lib/first-launch"
+} from "@/engine/first-launch"
 import { useServiceKeys } from "@/lib/service-keys"
 import { speechModel, useSpeechModel } from "@/lib/speech-model"
-import { useSetupCovers } from "@/lib/setup-covers"
-import { tour, useTour } from "@/lib/tour"
+import { useSetupCovers } from "@/engine/setup-covers"
+import { tour, useTour } from "@/engine/tour"
 import { useAudioStore } from "@/stores/audio-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useCloudStore } from "@/stores/cloud-store"
@@ -147,6 +147,7 @@ beforeEach(() => {
     sttProvider: "whisper",
   })
   useDetectionStore.setState({ detections: [], heardAt: {} })
+  useBibleStore.setState({ selectedVerse: null })
   useTranscriptStore.setState({ segments: [], currentPartial: "" })
   useBroadcastStore.setState({
     program: null,
@@ -500,6 +501,8 @@ describe("first launch setup", () => {
       act(() => useServiceKeys.setState({ deepgram: { status: "idle", draft: "", request: 0 } }))
     })
 
+    const verdict = () => host.querySelector('[data-slot="setup-verdict"] h3')?.textContent
+
     /** The model isn't on this computer yet. */
     function noModel() {
       model.status = { ...model.status, ready: false }
@@ -541,6 +544,30 @@ describe("first launch setup", () => {
       expect(useSetup.getState().stage).toBe("library")
     })
 
+    it("says the model keeps downloading only while it does, and only when it is wanted", async () => {
+      noModel()
+      let finish!: (status: unknown) => void
+      model.download = () => new Promise((r) => (finish = r))
+      const said = () => host.textContent!.includes("keeps downloading while you carry on")
+      toSpeech()
+      await flush()
+      expect(said()).toBe(false)
+
+      await act(async () => button("Download speech model (874 MB)")!.click())
+      progress(100_000_000)
+      expect(said()).toBe(true)
+      // Carry on, as it says.
+      expect(button("Continue")!.disabled).toBe(false)
+
+      act(() => radio("speech-deepgram")!.click())
+      expect(said()).toBe(false)
+      act(() => radio("speech-whisper")!.click())
+      expect(said()).toBe(true)
+
+      await act(async () => finish({ ...model.status, ready: true }))
+      expect(said()).toBe(false)
+    })
+
     it("says why a download failed, and tries again from the button", async () => {
       noModel()
       const why =
@@ -580,6 +607,7 @@ describe("first launch setup", () => {
       model.check = { verdict: "too_slow", phraseSeconds: 105 }
       toSpeech()
       await flush()
+      expect(verdict()).toBe("Too slow on this computer")
       expect(host.textContent).toContain(
         "Too slow here. Words would land about 105 seconds behind the preacher.",
       )
@@ -594,7 +622,7 @@ describe("first launch setup", () => {
       model.check = { verdict: "old_processor", phraseSeconds: null }
       toSpeech()
       await flush()
-      expect(host.textContent).toContain("processor is too old")
+      expect(verdict()).toBe("This processor is too old")
       expect(
         [...host.querySelectorAll("button")].some((b) => b.textContent?.includes("Download")),
       ).toBe(false)
@@ -614,6 +642,7 @@ describe("first launch setup", () => {
       model.check = { verdict: "low_memory", phraseSeconds: null }
       toSpeech()
       await flush()
+      expect(verdict()).toBe("Not enough free memory")
       expect(button("Free some memory, or choose Deepgram")!.disabled).toBe(true)
       expect(button("Check again")).toBeDefined()
     })
@@ -944,6 +973,8 @@ describe("first launch setup", () => {
       )
       expect(tried()).toBe("4 of 9 tried")
       expect(tile("take").getAttribute("data-tried")).toBe("true")
+      expect(tile("take").querySelector('[aria-label="Tried"]')).not.toBeNull()
+      expect(tile("heard").querySelector('[aria-label="Tried"]')).toBeNull()
       expect(tile("heard").textContent).toContain("Try it now")
       // Nothing reached the room, and nothing was asked of the backend.
       expect(useBroadcastStore.getState().program).toBeNull()
@@ -1008,7 +1039,9 @@ describe("first launch setup", () => {
     it("shows the first verse Hark detects, and a sample of Heard today", async () => {
       await toTry()
       expect(host.textContent).toContain("Waiting for a verse")
-      await act(async () => useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)")))
+      await act(async () =>
+        useDetectionStore.getState().addDetections([detection("John 3:16 (KJV)")]),
+      )
       const found = host.querySelector('[data-slot="setup-found"]')!
       expect(found.textContent).toContain("Hark found it")
       expect(found.textContent).toContain("John 3:16")
@@ -1019,7 +1052,7 @@ describe("first launch setup", () => {
       )
       // A later detection doesn't replace the first.
       await act(async () =>
-        useDetectionStore.getState().addDetection(detection("Psalm 23:1 (KJV)", "The Lord")),
+        useDetectionStore.getState().addDetections([detection("Psalm 23:1 (KJV)", "The Lord")]),
       )
       expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:16")
     })
@@ -1051,7 +1084,9 @@ describe("first launch setup", () => {
             { ...detection("John 3:17 (KJV)", "For God sent not"), confidence: 0.6 },
           ]),
       )
-      await act(async () => useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)")))
+      await act(async () =>
+        useDetectionStore.getState().addDetections([detection("John 3:16 (KJV)")]),
+      )
       await act(async () => {
         listening()
         answer()
@@ -1066,20 +1101,26 @@ describe("first launch setup", () => {
     it("gives a guess from meaning way to a reference said after it", async () => {
       await toTry()
       await act(async () =>
-        useDetectionStore.getState().addDetection({
-          ...detection("John 3:1 (KJV)", "There was a man of the Pharisees"),
-          source: "vector",
-        }),
+        useDetectionStore.getState().addDetections([
+          {
+            ...detection("John 3:1 (KJV)", "There was a man of the Pharisees"),
+            source: "vector",
+          },
+        ]),
       )
       expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:1")
-      await act(async () => useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)")))
+      await act(async () =>
+        useDetectionStore.getState().addDetections([detection("John 3:16 (KJV)")]),
+      )
       expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:16")
       // Another guess after the reference changes nothing.
       await act(async () =>
-        useDetectionStore.getState().addDetection({
-          ...detection("Psalm 23:1 (KJV)", "The Lord is my shepherd"),
-          source: "vector",
-        }),
+        useDetectionStore.getState().addDetections([
+          {
+            ...detection("Psalm 23:1 (KJV)", "The Lord is my shepherd"),
+            source: "vector",
+          },
+        ]),
       )
       expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:16")
     })
@@ -1087,10 +1128,12 @@ describe("first launch setup", () => {
     it("gives a verse found without words way to the same verse with them", async () => {
       await toTry()
       await act(async () =>
-        useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)", "")),
+        useDetectionStore.getState().addDetections([detection("John 3:16 (KJV)", "")]),
       )
       expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:16")
-      await act(async () => useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)")))
+      await act(async () =>
+        useDetectionStore.getState().addDetections([detection("John 3:16 (KJV)")]),
+      )
       expect(host.querySelector('[data-slot="setup-preview"]')?.textContent).toContain(
         "For God so loved the world",
       )
@@ -1106,7 +1149,7 @@ describe("first launch setup", () => {
       )
       try {
         await act(async () =>
-          useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)", "")),
+          useDetectionStore.getState().addDetections([detection("John 3:16 (KJV)", "")]),
         )
         await act(async () => Promise.resolve())
       } finally {
@@ -1122,7 +1165,7 @@ describe("first launch setup", () => {
       await act(async () => button("Skip setup for now")!.click())
       invoke.mockClear()
       await act(async () =>
-        useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)", "")),
+        useDetectionStore.getState().addDetections([detection("John 3:16 (KJV)", "")]),
       )
       expect(invoke.mock.calls.some(([c]) => c === "get_verse")).toBe(false)
     })
@@ -1135,11 +1178,11 @@ describe("first launch setup", () => {
       )
       try {
         await act(async () =>
-          useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)", "")),
+          useDetectionStore.getState().addDetections([detection("John 3:16 (KJV)", "")]),
         )
         act(() => button("Show")!.click())
         await act(async () =>
-          useDetectionStore.getState().addDetection(detection("Psalm 23:1 (KJV)", "The Lord")),
+          useDetectionStore.getState().addDetections([detection("Psalm 23:1 (KJV)", "The Lord")]),
         )
       } finally {
         invoke.mockImplementation(usual)
@@ -1172,7 +1215,9 @@ describe("first launch setup", () => {
 
     it("shows a found verse on the practice screen, and nowhere else", async () => {
       await toTry()
-      await act(async () => useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)")))
+      await act(async () =>
+        useDetectionStore.getState().addDetections([detection("John 3:16 (KJV)")]),
+      )
       expect(host.textContent).toContain("Only you can see this")
       act(() => button("Show")!.click())
       expect(button("Shown")!.disabled).toBe(true)
@@ -1598,6 +1643,26 @@ describe("first launch setup", () => {
       expect(useTranscriptStore.getState().isTranscribing).toBe(false)
     })
 
+    it("says so instead of waiting on when the model's download stops", async () => {
+      model.status = { ...model.status, ready: false }
+      act(() => useSpeechModel.setState({ status: model.status, received: 100 }))
+      toKeys()
+      await act(async () => button("Continue")!.click())
+      expect(host.querySelector('[data-slot="setup-model-wait"]')).not.toBeNull()
+
+      act(() => useSpeechModel.setState({ received: null }))
+      expect(host.querySelector('[data-slot="setup-error"]')!.textContent).toContain(
+        "The speech model stopped downloading",
+      )
+
+      // The model lands after all, so Try again listens and has nothing to wait for.
+      model.status = { ...model.status, ready: true }
+      act(() => useSpeechModel.setState({ status: model.status }))
+      await act(async () => button("Try again")!.click())
+      expect(startCalls()).toHaveLength(1)
+      expect(host.querySelector('[data-slot="setup-model-wait"]')).toBeNull()
+    })
+
     it("opens Hark with Hark still listening, straight into the tour", async () => {
       await toTry()
       await act(async () => button("Open Hark")!.click())
@@ -1699,7 +1764,7 @@ describe("first launch setup", () => {
     await act(async () => Promise.resolve())
     const errors = island.get().errors
     expect(errors).toHaveLength(1)
-    expect(errors[0]).toMatchObject({ title: "Could not start transcription", detail: "HTTP 401" })
+    expect(errors[0]).toMatchObject({ title: "Couldn't start transcription", detail: "HTTP 401" })
   })
 
   it("says on the island why Try it failed when Skip comes while it stops", async () => {
@@ -1761,7 +1826,7 @@ describe("first launch setup", () => {
     starts.next = () =>
       Promise.reject(
         new Error(
-          "Speech on this computer isn't downloaded yet. Download it in Settings > Speech, or use Deepgram.",
+          "Speech on this computer isn't downloaded yet. Download it in Settings > Speech to text, or use Deepgram.",
         ),
       )
     await toTry()
@@ -1933,7 +1998,7 @@ describe("first launch setup", () => {
       starts.next = () => new Promise((_, reject) => (fail = reject))
       await startThenSkip()
       await act(async () => fail(new Error("Audio device busy")))
-      expect(island.get().errors).toMatchObject([{ title: "Could not start transcription" }])
+      expect(island.get().errors).toMatchObject([{ title: "Couldn't start transcription" }])
     })
 
     it("says the speech service ending on the island", async () => {
@@ -1977,7 +2042,7 @@ describe("first launch setup", () => {
     act(() => button("Skip setup for now")!.click())
     starts.next = () => Promise.reject(new Error("Audio device busy"))
     await act(async () => void (await transcription.start()))
-    expect(island.get().errors).toMatchObject([{ title: "Could not start transcription" }])
+    expect(island.get().errors).toMatchObject([{ title: "Couldn't start transcription" }])
   })
 
   it("leaves focus where it is when it comes back", () => {
@@ -2226,6 +2291,8 @@ describe("the tour offer after setup", () => {
     toSpeech()
     await act(async () => void (await transcription.start()))
     expect(useSettingsStore.getState().setupDone).toBe(true)
+    // Nothing is left asking for the mic check, which would open the mic again.
+    expect(useSetup.getState().choosingMic).toBe(false)
     expect(setupCard()).toBeNull()
     expect(offerCard()?.textContent).toContain("Hark is set up")
   })
@@ -2273,6 +2340,11 @@ describe("the tour offer after setup", () => {
     expect(host.textContent).not.toContain("Hark can't hear you")
     expect(host.textContent).toContain("Listening, words late")
     expect(host.textContent).not.toContain("Not hearing anything")
+
+    // Its way out goes back to Hearing, with this computer chosen and ready.
+    act(() => button("Use speech on this computer")!.click())
+    expect(radio("speech-whisper")?.getAttribute("aria-checked")).toBe("true")
+    expect(button("Continue")!.disabled).toBe(false)
   })
 
   it("does not enable Open Hark when listening stops right after ready resolves", async () => {

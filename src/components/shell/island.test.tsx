@@ -33,6 +33,7 @@ import { SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { listen } from "@tauri-apps/api/event"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import type { BroadcastState } from "@/stores/broadcast/state"
 import { scheduleActions } from "@/stores/schedule-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
@@ -40,6 +41,7 @@ import type { VerseRenderData } from "@/types"
 import { ProgramPanel } from "@/components/panels/program-panel"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { SettingsDialog } from "@/components/settings/settings-dialog"
+import { hotkeys } from "@/lib/hotkeys-live"
 import { openSettings } from "@/lib/settings-dialog"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useCloudStore } from "@/stores/cloud-store"
@@ -88,6 +90,7 @@ beforeEach(() => {
 afterEach(() => {
   unmount()
   island.reset()
+  hotkeys.resetAll()
   vi.restoreAllMocks()
   vi.useRealTimers()
 })
@@ -120,13 +123,13 @@ function item(key: string, seq: number, extra?: Partial<Heard>): Heard {
 const z = (el: Element) => Number(/(?:^|\s)z-(\d+)(?:\s|$)/.exec(el.className)?.[1])
 
 /** Open a shared dialog on the body, as the app's dialogs mount. */
-function openDialog(title = "Settings") {
+function openDialog(title = "Settings", flush = false) {
   const node = document.body.appendChild(document.createElement("div"))
   const dialog = createRoot(node)
   act(() =>
     dialog.render(
       <Dialog open>
-        <DialogContent>
+        <DialogContent flush={flush}>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{title}</DialogDescription>
         </DialogContent>
@@ -254,6 +257,35 @@ describe("Island", () => {
     onAir("Hymn 108 (SDAH)")
     expect(parts("Hymn 108 (SDAH)")).toEqual([])
     expect(page().querySelector('[title="Hymn 108 (SDAH)"]')!.textContent).toBe("Hymn 108 (SDAH)")
+  })
+
+  it("keeps which verse of a hymn is up when its name is short of room", () => {
+    const show = (song: NonNullable<VerseRenderData["song"]>, reference: string) =>
+      act(() =>
+        useBroadcastStore.setState({ program: { reference, segments: [{ text: "Words" }], song } }),
+      )
+    const parts = (name: string) => [...page().querySelectorAll(`[title="${name}"] > span`)]
+    const words = (name: string) => parts(name).map((s) => s.textContent)
+    const hymn = { kind: "verse", label: "Verse 3", title: "Amazing Grace", number: 14 }
+
+    show(hymn, "Amazing Grace · #14 · Verse 3")
+    expect(words("Amazing Grace · #14 · Verse 3")).toEqual([
+      "Amazing Grace",
+      " · #14",
+      " · Verse 3",
+    ])
+    const [title, number, part] = parts("Amazing Grace · #14 · Verse 3")
+    // jsdom has no layout, so this checks which part gives way.
+    expect(title!.className).toBe("min-w-0 overflow-hidden text-ellipsis")
+    expect(number!.className).toContain("group-data-[noversion]/row:hidden")
+    expect(part!.classList).toContain("shrink-0")
+
+    // A song with no number, and one with a dot in its title.
+    show({ ...hymn, title: "Joy", number: null, label: "Chorus" }, "Joy · Chorus")
+    expect(words("Joy · Chorus")).toEqual(["Joy", " · Chorus"])
+    show({ ...hymn, title: "Holy · Holy" }, "Holy · Holy · #14 · Verse 3")
+    expect(words("Holy · Holy · #14 · Verse 3")).toEqual(["Holy · Holy", " · #14", " · Verse 3"])
+    act(() => useBroadcastStore.setState({ program: null }))
   })
 
   it("says whether Hark is listening and offers to start", () => {
@@ -430,6 +462,28 @@ describe("Island", () => {
     act(() => useOutputStore.setState({ outputOpen: false }))
   })
 
+  it("names a countdown and a clip on air, and still names them while the screens are blank", () => {
+    const programCountdown: BroadcastState["programCountdown"] = {
+      endsAtEpochMs: Date.now() + 60_000,
+      message: "Welcome",
+      onZero: "hold",
+    }
+    const programMedia = { name: "Intro.mp4" } as BroadcastState["programMedia"]
+    act(() => useOutputStore.setState({ outputOpen: true }))
+    act(() => useBroadcastStore.setState({ programCountdown }))
+    expect(text()).toContain("On airCountdown")
+    act(() =>
+      useBroadcastStore.setState({ programCountdown: null, preBlackCountdown: programCountdown }),
+    )
+    expect(text()).toMatch(/Screens blankCountdown\s+is held/)
+
+    act(() => useBroadcastStore.setState({ preBlackCountdown: null, programMedia }))
+    expect(text()).toContain("On airIntro.mp4")
+    act(() => useBroadcastStore.setState({ programMedia: null, preBlackMedia: programMedia }))
+    expect(text()).toMatch(/Screens blankIntro\.mp4\s+is held/)
+    act(() => useOutputStore.setState({ outputOpen: false }))
+  })
+
   it("is not red while no screen reaches the room", () => {
     act(() => useBroadcastStore.setState({ program: verse("John 3:16") }))
     expect(text()).toContain("Room screen offJohn 3:16")
@@ -447,6 +501,24 @@ describe("Island", () => {
     act(() => useOutputStore.setState({ outputOpen: true }))
     expect(text()).toContain("On airJohn 3:16")
     act(() => useOutputStore.setState({ outputOpen: false }))
+  })
+
+  it("opens Set up screens on Main from the mark that says the room screen is off", () => {
+    act(() => useBroadcastStore.setState({ program: verse("John 3:16") }))
+    const mark = [...document.querySelectorAll("button")].find((b) =>
+      b.getAttribute("aria-label")?.startsWith("Room screen off"),
+    )!
+    expect(mark.getAttribute("aria-label")).toContain("Turn Main on in Set up screens")
+    expect(mark.title).toContain("Main and its NDI feed are off")
+    // The feed runs, but it can't carry a video.
+    const programMedia = { name: "Intro.mp4" } as BroadcastState["programMedia"]
+    act(() => useBroadcastStore.setState({ program: null, programMedia }))
+    act(() => useNdiFeeds.setState({ audience: { ...NDI_FEED_OFF, on: true } }))
+    expect(mark.title).toContain("Main is off, and the NDI feed carries only verses and song words")
+    act(() => useNdiFeeds.setState({ audience: NDI_FEED_OFF }))
+    act(() => mark.click())
+    expect(useUiStore.getState().screens).toBe("main")
+    act(() => useUiStore.getState().closeScreens())
   })
 
   it("says the room still shows its frame after a reload, not off air", async () => {
@@ -552,6 +624,11 @@ describe("Island", () => {
     act(() => pager("Newer").click())
     expect(label()).toBe("Maybe Amazing Grace")
     expect(text()).toContain("Maybe · 1 of 2")
+  })
+
+  it("says a lone unsure one was heard just now", () => {
+    act(() => void island.hear(item("Amazing Grace", 1, { kind: "song", maybe: true })))
+    expect(card()!.textContent).toContain("Maybe · heard just now")
   })
 
   it("keeps a pager button at its end focusable, so Enter on it can't fall through to Take", () => {
@@ -803,6 +880,53 @@ describe("Island", () => {
     }
   })
 
+  it("acts on a click with no press of its own after a rebound Show key moved the card on", () => {
+    act(() => hotkeys.set("showHeard", { mod: false, alt: true, shift: false, key: "Space" }))
+    const stop = startKeymap()
+    try {
+      const first = item("John 3:16", 1)
+      const second = item("Romans 8:28", 2)
+      act(() => {
+        island.hear(first)
+        island.hear(second)
+      })
+      settle()
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
+      const show = button("Show")!
+      show.focus()
+      const altSpace = (type: "keydown" | "keyup") =>
+        act(() =>
+          show.dispatchEvent(
+            new KeyboardEvent(type, {
+              key: " ",
+              code: "Space",
+              altKey: true,
+              bubbles: true,
+              cancelable: true,
+            }),
+          ),
+        )
+
+      altSpace("keydown")
+      expect(first.show).toHaveBeenCalledOnce()
+      expect(card()?.getAttribute("aria-label")).toBe("Heard Romans 8:28")
+      altSpace("keyup")
+      settle()
+      act(() => show.click())
+      expect(second.show).toHaveBeenCalledOnce()
+    } finally {
+      stop()
+    }
+  })
+
+  it("prints the key that shows the heard verse, also after it is changed", () => {
+    act(() => island.hear(item("John 3:16", 1)))
+    const key = () => button("Show")!.querySelector("kbd")?.textContent
+    expect(key()).toBe("Shift Enter")
+    act(() => hotkeys.set("showHeard", { mod: false, alt: false, shift: false, key: "KeyH" }))
+    expect(key()).toBe("H")
+  })
+
   it("acts on a later click after the keymap took a press as Take and the card moved on", async () => {
     const stop = startKeymap()
     const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
@@ -980,6 +1104,18 @@ describe("Island", () => {
     expect(alerts().map((a) => a.textContent)).toEqual(["Could not saveDisk full", "Saved"])
   })
 
+  it("keeps amber for what went wrong, never for what went right", () => {
+    act(() => {
+      for (const tone of ["success", "info", "warn", "error"] as const) {
+        island.notify({ tone, title: tone, detail: "What happened" })
+      }
+    })
+    const amber = [...page().querySelectorAll('[data-slot="notice"]')]
+      .filter((line) => line.querySelector(".text-warning"))
+      .map((line) => line.querySelector("p")!.textContent)
+    expect(amber.sort()).toEqual(["error", "warn"])
+  })
+
   it("shows a job's bar in Glacier with its numbers, and a failed one with an amber icon and plain words", () => {
     act(() => {
       island.notify({
@@ -1072,6 +1208,36 @@ describe("Island", () => {
     } finally {
       dialog.close()
     }
+  })
+
+  it("puts the news of what was just done above older errors in a dialog, where the slot is short", () => {
+    act(() => {
+      island.notify({ tone: "error", title: "Could not import Hymns.txt" })
+      island.notify({ tone: "error", title: "Could not import Songs.txt" })
+      island.notify({ tone: "success", title: "Imported 12 songs" })
+    })
+    const dialog = openDialog()
+    const titles = [
+      ...page().querySelectorAll('[data-slot="dialog-notices"] [data-slot="notice"] p:first-child'),
+    ].map((p) => p.textContent)
+    dialog.close()
+    expect(titles[0]).toBe("Imported 12 songs")
+    expect(titles).toHaveLength(3)
+  })
+
+  it("runs the notices edge to edge in a dialog whose content does, with one outline", () => {
+    act(() => island.notify({ tone: "info", title: "Schedule cleared" }))
+    const slotOf = (flush: boolean) => {
+      const dialog = openDialog("Find", flush)
+      const { className } = page().querySelector('[data-slot="dialog-notices"]')!
+      dialog.close()
+      return className.split(" ")
+    }
+    expect(slotOf(false)).toEqual(expect.arrayContaining(["rounded-3xl", "border"]))
+    const flush = slotOf(true)
+    expect(flush).toEqual(expect.arrayContaining(["rounded-none", "border-0", "border-t"]))
+    expect(flush).not.toContain("rounded-3xl")
+    expect(flush).not.toContain("border")
   })
 
   it("shows the notices in the top dialog only, and dims a dialog under another", async () => {
@@ -1665,7 +1831,7 @@ describe("Island", () => {
     })
   })
 
-  it("moves focus to On screen's More, which holds Show output, when Retry is pressed by keyboard", async () => {
+  it("moves focus to On screen's More, which turns the main screen on, when Retry is pressed by keyboard", async () => {
     globalThis.ResizeObserver ??= class {
       observe() {}
       unobserve() {}
@@ -1678,7 +1844,7 @@ describe("Island", () => {
     const panelHost = document.body.appendChild(document.createElement("div"))
     const panel = createRoot(panelHost)
     act(() => panel.render(<ProgramPanel />))
-    // Screens is on the desk too. On screen's More holds Show output, which is nearer the room, so it wins.
+    // Screens is on the desk too. On screen's More has the main screen's switch and is nearer the room, so it wins.
     const screens = panelHost.appendChild(document.createElement("button"))
     screens.dataset.tour = "screens"
     useBroadcastStore.setState({ preview: verse("John 3:16") })

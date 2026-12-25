@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
 import { island } from "@/engine/island"
+import { readSibling, sayOneLanguage, showSong } from "@/search/songs"
 import { formatPassageReference } from "@/lib/reference-parser"
 import { useBibleStore } from "@/stores/bible-store"
 import { scheduleActions, songSlides, useScheduleStore } from "@/stores/schedule-store"
@@ -21,7 +22,8 @@ import type {
  * and says so on the island.
  */
 
-function added(title: string, before: number) {
+/** Say that something was added, or that the schedule, `before` rows long, had it already. */
+export function sayAdded(title: string, before: number) {
   const grew = useScheduleStore.getState().items.length > before
   island.notify({
     id: "search-added",
@@ -51,7 +53,7 @@ export function addVerses(verses: Verse[]) {
   const before = count()
   const reference = formatPassageReference(verses)
   useScheduleStore.getState().addScripture(verses, reference, { source: "manual", confidence: 1 })
-  added(reference, before)
+  sayAdded(reference, before)
 }
 
 /**
@@ -59,24 +61,26 @@ export function addVerses(verses: Verse[]) {
  * paired. The Songs selection is left alone: the action may go stale while
  * this loads, and a stale one must not change what the Songs tab shows. The
  * sibling needs the hymnal list, which the Songs tab may not have loaded yet.
+ * `oneLanguage` is true when the hymn was wanted in another language and there
+ * may be a sibling, but it couldn't be read.
  */
 async function loadForSending(
   hit: SongSummary,
-): Promise<{ song: Song | null; sibling: Song | null }> {
+): Promise<{ song: Song | null; sibling: Song | null; oneLanguage: boolean }> {
   if (useSongStore.getState().hymnals.length === 0) {
-    const hymnals = await invoke<HymnalInfo[]>("list_hymnals").catch(() => [])
+    const hymnals = await invoke<HymnalInfo[]>("list_hymnals").catch((e) => {
+      console.error("[search] the hymnals were not read", e)
+      return []
+    })
     if (useSongStore.getState().hymnals.length === 0) useSongStore.getState().setHymnals(hymnals)
   }
   const song = await invoke<Song | null>("get_song", { hymnal: hit.hymnalSlug, id: hit.id }).catch(
     () => null,
   )
-  const family = useSongStore.getState().hymnals.find((h) => h.slug === hit.hymnalSlug)?.family
-  if (!song || song.number == null || family == null) return { song, sibling: null }
-  const sibling = await invoke<Song | null>("get_family_sibling", {
-    hymnal: hit.hymnalSlug,
-    number: song.number,
-  }).catch(() => null)
-  return { song, sibling: sibling ?? null }
+  const sibling = song && (await readSibling(hit.hymnalSlug, song))
+  const { hymnals, displayMode } = useSongStore.getState()
+  const unread = sibling === undefined || (hymnals.length === 0 && song?.number != null)
+  return { song, sibling: sibling ?? null, oneLanguage: unread && displayMode !== "primary" }
 }
 
 function sameStanzas(a: Song, b: Song): boolean {
@@ -88,7 +92,7 @@ function sameStanzas(a: Song, b: Song): boolean {
 
 /** The action is current, so the Songs tab shows the song it sends or adds. */
 function select(song: Song, sibling: Song | null) {
-  useSongStore.getState().setSelectedSong(song)
+  showSong(song)
   useSongStore.getState().setFamilySibling(sibling)
 }
 
@@ -105,7 +109,7 @@ export async function sendSong(
   live: () => boolean = () => true,
   shown?: Song | null,
 ): Promise<boolean> {
-  const { song, sibling } = await loadForSending(hit)
+  const { song, sibling, oneLanguage } = await loadForSending(hit)
   if (!live()) return false
   if (!song || song.sections.length === 0) {
     island.notify({ tone: "error", title: "Couldn't open that song", detail: hit.title })
@@ -134,6 +138,7 @@ export async function sendSong(
   const all = songSlides(song, { displayMode, sibling })
   const first = all[0]?.section === -1 ? 0 : slideOfSection(all, picked?.[0] ?? 0)
   useSongStore.getState().setActiveSectionIndex(first)
+  if (oneLanguage) sayOneLanguage(song)
   return true
 }
 
@@ -142,7 +147,7 @@ export async function addSong(
   again = false,
   live: () => boolean = () => true,
 ): Promise<void> {
-  const { song, sibling } = await loadForSending(hit)
+  const { song, sibling, oneLanguage } = await loadForSending(hit)
   if (!live()) return
   if (!song) {
     island.notify({ tone: "error", title: "Couldn't open that song", detail: hit.title })
@@ -152,7 +157,8 @@ export async function addSong(
   const { displayMode } = useSongStore.getState()
   const before = count()
   useScheduleStore.getState().addSong(song, { displayMode, sibling, again })
-  added(song.title, before)
+  sayAdded(song.title, before)
+  if (oneLanguage) sayOneLanguage(song)
 }
 
 export function sendMedia(item: MediaItem) {
@@ -162,7 +168,7 @@ export function sendMedia(item: MediaItem) {
 export function addMedia(item: MediaItem) {
   const before = count()
   useScheduleStore.getState().addMedia(item)
-  added(item.name, before)
+  sayAdded(item.name, before)
 }
 
 export function sendDeck(deck: Presentation) {
@@ -172,7 +178,7 @@ export function sendDeck(deck: Presentation) {
 export function addDeck(deck: Presentation) {
   const before = count()
   useScheduleStore.getState().addPresentation(deck)
-  added(deck.title, before)
+  sayAdded(deck.title, before)
 }
 
 /** Whether a song is already in the schedule. */

@@ -2,8 +2,7 @@
 
 use serde_json::{json, Value};
 
-use crate::color::color_child;
-use crate::ctx::{n1, num, put, Obj, Walker};
+use crate::ctx::{num, put, Obj, Walker};
 use crate::shape::Cx;
 use crate::xform::{place, read_xfrm, Frame};
 use crate::xml::XmlNode;
@@ -57,8 +56,9 @@ fn blip_effects(blip: &XmlNode) -> (Option<f64>, Option<Value>, Option<Value>) {
     for c in &blip.children {
         match c.name.as_str() {
             "a:alphaModFix" => alpha = c.attr_f("amt").map(|v| v / 100_000.0),
-            "a:grayscl" => filter = Some(json!({"type": "mono", "strength": 100})),
-            "a:biLevel" => filter = Some(json!({"type": "mono", "strength": 100})),
+            "a:grayscl" | "a:biLevel" => {
+                filter = Some(json!({"type": "mono", "strength": 100}));
+            }
             "a:lum" => {
                 bright = c.attr_f("bright").unwrap_or(0.0) / 1000.0;
                 contrast = c.attr_f("contrast").unwrap_or(0.0) / 1000.0;
@@ -92,54 +92,76 @@ fn blip_effects(blip: &XmlNode) -> (Option<f64>, Option<Value>, Option<Value>) {
 
 impl Walker<'_> {
     pub(crate) fn pic_element(&mut self, pic: &XmlNode, cx: &Cx) -> Option<Obj> {
-        let sppr = pic.child("p:spPr")?;
-        let xf = read_xfrm(sppr.child("a:xfrm")?)?;
-        let mut frame = place(&cx.m, &xf, self.deck.k);
-        let bf = pic.child("p:blipFill");
-        let blip = bf.and_then(|b| b.child("a:blip"));
-        let embed = blip.and_then(crate::fill::blip_embed);
-        let poster = embed.and_then(|e| self.rels.path(e)).map(str::to_string);
+        let props = pic.child("p:spPr");
+        let place_of = |p: &XmlNode| p.child("a:xfrm").and_then(read_xfrm);
+        let Some((sppr, xf)) = props.and_then(|p| Some((p, place_of(p)?))) else {
+            return self.leave_out("A picture with no place on the slide was left out.");
+        };
+        let frame = place(&cx.m, &xf, self.deck.k);
 
-        let video = media_node(pic, "a:videoFile");
-        let audio = media_node(pic, "a:audioFile");
-        let p14 = media_node(pic, "p14:media");
-        if video.is_some() || audio.is_some() {
-            let link = video.or(audio).and_then(|n| n.attr("r:link"));
-            let target = p14
-                .and_then(|n| n.attr("r:embed"))
-                .and_then(|id| self.rels.path(id))
-                .or_else(|| link.and_then(|id| self.rels.path(id)))
-                .map(str::to_string);
-            let kind = if video.is_some() { "video" } else { "audio" };
-            let Some(t) = target else {
-                let linked = link
-                    .and_then(|id| self.rels.external_target(id))
-                    .unwrap_or("");
-                self.issue(
-                    "linked-media",
-                    None,
-                    &format!("The {kind} is linked to {linked} and isn't inside the file, so only its picture is kept."),
-                );
-                return self.image_from(pic, bf, blip, poster.as_deref(), &mut frame, cx, None);
-            };
-            let file = self.deck.media.raw(&t);
-            let mut o = self.base_obj(kind, &frame, pic, cx, None);
-            // Hark plays a video from `path`. A deck-media ref there works on
-            // any computer, and `src` is only ever a URL made for this session.
-            put(&mut o, "path", file);
-            if kind == "video" {
-                put(&mut o, "fit", "contain");
-                put(&mut o, "loop", false);
-                put(&mut o, "mute", false);
+        if let Some(n) = media_node(pic, "a:videoFile") {
+            return self.media_element("video", pic, n, frame, cx);
+        }
+        if let Some(n) = media_node(pic, "a:audioFile") {
+            return self.media_element("audio", pic, n, frame, cx);
+        }
+        if cx.what.is_none() && cut_to_outline(sppr) && self.picture_path(pic).is_some() {
+            return self.outlined_pic(pic, pic.child("p:blipFill")?, cx);
+        }
+        self.image_from(pic, frame, cx, cx.what)
+    }
+
+    /// The part that holds a picture's image. `None` when the deck doesn't have it.
+    fn picture_path(&self, pic: &XmlNode) -> Option<String> {
+        let blip = pic.path(&["p:blipFill", "a:blip"])?;
+        let picture = self.rels().picture(crate::fill::blip_embed(blip)?);
+        self.held(&picture).map(str::to_string)
+    }
+
+    /// A video or a sound. One that isn't inside the file keeps only its picture, if it has one.
+    fn media_element(
+        &mut self,
+        kind: &'static str,
+        pic: &XmlNode,
+        file: &XmlNode,
+        frame: Frame,
+        cx: &Cx,
+    ) -> Option<Obj> {
+        let link = file.attr("r:link");
+        let rels = self.rels();
+        let target = media_node(pic, "p14:media")
+            .and_then(|n| n.attr("r:embed"))
+            .and_then(|id| rels.path(id))
+            .or_else(|| link.and_then(|id| rels.path(id)));
+        let Some(target) = target else {
+            let linked = link.and_then(|id| rels.external_target(id)).unwrap_or("");
+            let still = self.picture_path(pic).is_some();
+            let left = if still {
+                "only its picture is kept"
             } else {
-                put(&mut o, "visible", false);
+                "it was left out"
+            };
+            let words =
+                format!("The {kind} is linked to {linked} and isn't inside the file, so {left}.");
+            self.issue("linked-media", None, &words);
+            if !still {
+                return None;
             }
-            return Some(o);
+            return self.image_from(pic, frame, cx, None);
+        };
+        let file = self.deck.media.raw(target);
+        let mut o = self.base_obj(kind, &frame, pic, cx, None);
+        // Hark plays a video from `path`. A deck-media ref there works on
+        // any computer, and `src` is only ever a URL made for this session.
+        put(&mut o, "path", file);
+        if kind == "video" {
+            put(&mut o, "fit", "contain");
+            put(&mut o, "loop", false);
+            put(&mut o, "mute", false);
+        } else {
+            put(&mut o, "visible", false);
         }
-        if cx.what.is_none() && poster.is_some() && cut_to_outline(sppr) {
-            return self.outlined_pic(pic, bf?, cx);
-        }
-        self.image_from(pic, bf, blip, poster.as_deref(), &mut frame, cx, cx.what)
+        Some(o)
     }
 
     /// A picture cut to an outline of its own draws as a shape filled with
@@ -159,18 +181,15 @@ impl Walker<'_> {
         self.sp_element(&sp, cx, crate::shape::PhInfo::default())
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// A picture as an image, or as a preview of `what` when it stands in for something else.
     fn image_from(
         &mut self,
         pic: &XmlNode,
-        bf: Option<&XmlNode>,
-        blip: Option<&XmlNode>,
-        path: Option<&str>,
-        frame: &mut Frame,
+        mut frame: Frame,
         cx: &Cx,
         what: Option<&'static str>,
     ) -> Option<Obj> {
-        let Some(path) = path else {
+        let Some(path) = self.picture_path(pic) else {
             self.issue(
                 "image-missing",
                 None,
@@ -178,37 +197,31 @@ impl Walker<'_> {
             );
             return None;
         };
-        let (crop, fill) = bf.and_then(src_rect).unwrap_or((None, [0.0, 0.0, 1.0, 1.0]));
+        let bf = pic.child("p:blipFill");
+        let (crop, fill) = bf
+            .and_then(src_rect)
+            .unwrap_or((None, [0.0, 0.0, 1.0, 1.0]));
         if what.is_none() {
-            fill_frame(frame, fill);
+            fill_frame(&mut frame, fill);
         }
-        let removed = crop.map_or(0.0, |c| 1.0 - c[2] * c[3]);
-        // A vector picture can't be cut down to pixels, so it keeps its crop.
-        let vector = matches!(
-            path.rsplit('.').next().map(str::to_ascii_lowercase).as_deref(),
-            Some("svg" | "svgz" | "emf" | "wmf")
-        );
-        let bake = removed > 0.10 && !vector;
-        let src = self
-            .deck
-            .media
-            .image(path, if bake { crop } else { None }, frame.w, frame.h);
-        let (alpha, filter, adjust) = blip.map_or((None, None, None), blip_effects);
+        let (baked, kept) = split_crop(crop, &path);
+        let src = self.deck.media.image(&path, baked, frame.w, frame.h);
+        let (alpha, filter, adjust) = bf
+            .and_then(|b| b.child("a:blip"))
+            .map_or((None, None, None), blip_effects);
         let kind = if what.is_some() { "preview" } else { "image" };
-        let mut o = self.base_obj(kind, frame, pic, cx, None);
+        let mut o = self.base_obj(kind, &frame, pic, cx, None);
         put(&mut o, "src", src);
         if let Some(w) = what {
             put(&mut o, "what", w);
         } else {
             put(&mut o, "fit", "stretch");
-            if !bake {
-                if let Some(c) = crop {
-                    put(
-                        &mut o,
-                        "crop",
-                        json!({"x": num(c[0], 4), "y": num(c[1], 4), "w": num(c[2], 4), "h": num(c[3], 4)}),
-                    );
-                }
+            if let Some(c) = kept {
+                put(
+                    &mut o,
+                    "crop",
+                    json!({"x": num(c[0], 4), "y": num(c[1], 4), "w": num(c[2], 4), "h": num(c[3], 4)}),
+                );
             }
             if let Some(f) = filter {
                 put(&mut o, "filter", f);
@@ -222,22 +235,43 @@ impl Walker<'_> {
             if frame.flip_y {
                 put(&mut o, "flipY", true);
             }
-            let geom = pic
-                .path(&["p:spPr", "a:prstGeom"])
-                .and_then(|g| g.attr("prst"));
-            match geom {
-                Some("ellipse") => put(&mut o, "frame", "circle"),
-                Some("roundRect" | "round2SameRect" | "round1Rect") => {
-                    put(&mut o, "frame", "rounded");
-                }
-                _ => {}
+            if let Some(cut) = cut_of(pic) {
+                put(&mut o, "frame", cut);
             }
         }
         if let Some(a) = alpha {
             put(&mut o, "opacity", num(a, 3));
         }
-        let _ = (color_child, n1);
         Some(o)
+    }
+}
+
+/// The crop to cut into the file, and the crop for Hark to draw. Only one is ever set.
+///
+/// A big crop is cut into the file, so its hidden part isn't kept. A vector picture can't be
+/// cut down to pixels, so it keeps its crop.
+fn split_crop(crop: Option<[f64; 4]>, path: &str) -> (Option<[f64; 4]>, Option<[f64; 4]>) {
+    let removed = crop.map_or(0.0, |c| 1.0 - c[2] * c[3]);
+    let vector = matches!(
+        path.rsplit('.')
+            .next()
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("svg" | "svgz" | "emf" | "wmf")
+    );
+    if removed > 0.10 && !vector {
+        (crop, None)
+    } else {
+        (None, crop)
+    }
+}
+
+/// Hark's name for the picture's outline, when its image frame can draw it.
+fn cut_of(pic: &XmlNode) -> Option<&'static str> {
+    match pic.path(&["p:spPr", "a:prstGeom"])?.attr("prst")? {
+        "ellipse" => Some("circle"),
+        "roundRect" | "round2SameRect" | "round1Rect" => Some("rounded"),
+        _ => None,
     }
 }
 
@@ -257,6 +291,7 @@ fn cut_to_outline(sppr: &XmlNode) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fill::Paint;
     use crate::text::tests::with_walker;
     use crate::xform::Affine;
     use crate::xml::parse_xml;
@@ -265,6 +300,7 @@ mod tests {
         Cx {
             m: Affine::IDENTITY,
             group: None,
+            fill: Paint::None,
             decor: false,
             what: None,
         }
@@ -305,13 +341,32 @@ mod tests {
         let c = crop.unwrap();
         assert!((c[0] - 0.00656).abs() < 1e-9 && (c[1] - 0.43734).abs() < 1e-9);
         assert!((c[2] - 0.99344).abs() < 1e-9);
-        assert!((fill[2] - 0.99344).abs() < 1e-9, "right edge of the frame stays empty");
+        assert!(
+            (fill[2] - 0.99344).abs() < 1e-9,
+            "right edge of the frame stays empty"
+        );
         assert_eq!((fill[0], fill[1], fill[3]), (0.0, 0.0, 1.0));
 
-        let mut f = Frame { x: 100.0, y: 50.0, w: 200.0, h: 100.0, rotation: 0.0, flip_x: false, flip_y: false };
+        let mut f = Frame {
+            x: 100.0,
+            y: 50.0,
+            w: 200.0,
+            h: 100.0,
+            rotation: 0.0,
+            flip_x: false,
+            flip_y: false,
+        };
         fill_frame(&mut f, [0.0, 0.0, 0.5, 1.0]);
         assert_eq!((f.x, f.y, f.w, f.h), (100.0, 50.0, 100.0, 100.0));
-        let mut f = Frame { x: 100.0, y: 50.0, w: 200.0, h: 100.0, rotation: 0.0, flip_x: true, flip_y: false };
+        let mut f = Frame {
+            x: 100.0,
+            y: 50.0,
+            w: 200.0,
+            h: 100.0,
+            rotation: 0.0,
+            flip_x: true,
+            flip_y: false,
+        };
         fill_frame(&mut f, [0.0, 0.0, 0.5, 1.0]);
         assert_eq!(f.x, 200.0, "a flipped picture shows its left on the right");
 
@@ -321,7 +376,7 @@ mod tests {
         assert!(crop.is_none());
         assert!((fill[0] - 1.0 / 6.0).abs() < 1e-9 && (fill[2] - 2.0 / 3.0).abs() < 1e-9);
         // No crop at all.
-        assert!(src_rect(pic(r#"<a:srcRect/>"#, "").child("p:blipFill").unwrap()).is_none());
+        assert!(src_rect(pic(r"<a:srcRect/>", "").child("p:blipFill").unwrap()).is_none());
     }
 
     #[test]
@@ -336,5 +391,57 @@ mod tests {
         let adj = adj.unwrap();
         assert_eq!(adj["brightness"], 20);
         assert_eq!(adj["contrast"], -10);
+    }
+
+    #[test]
+    fn every_picture_effect_becomes_the_nearest_one_hark_has() {
+        let filter = |inside: &str| {
+            let b = parse_xml(format!("<a:blip>{inside}</a:blip>").as_bytes()).unwrap();
+            blip_effects(&b).1
+        };
+        assert_eq!(filter(r#"<a:biLevel thresh="50000"/>"#), Some(json!({"type": "mono", "strength": 100})));
+        assert_eq!(filter("<a:duotone/>"), Some(json!({"type": "dusk", "strength": 70})));
+        assert_eq!(filter("<a:clrChange/>"), None);
+        // PowerPoint 2010 and later keep brightness somewhere else.
+        let newer = parse_xml(
+            br#"<a:blip><a:extLst><a:ext><a14:imgProps><a14:imgLayer><a14:imgEffect>
+            <a14:brightnessContrast bright="-30000" contrast="25000"/>
+            </a14:imgEffect></a14:imgLayer></a14:imgProps></a:ext></a:extLst></a:blip>"#,
+        )
+        .unwrap();
+        let adjust = blip_effects(&newer).2.unwrap();
+        assert_eq!((&adjust["brightness"], &adjust["contrast"]), (&json!(-30), &json!(25)));
+    }
+
+    #[test]
+    fn a_picture_is_framed_when_hark_can_and_cut_out_when_it_cannot() {
+        for (outline, framed, cut) in [
+            (r#"<a:prstGeom prst="rect"/>"#, None, false),
+            (r#"<a:prstGeom prst="ellipse"/>"#, Some("circle"), false),
+            (r#"<a:prstGeom prst="roundRect"/>"#, Some("rounded"), false),
+            (r#"<a:prstGeom prst="round2SameRect"/>"#, Some("rounded"), false),
+            (r#"<a:prstGeom prst="round1Rect"/>"#, Some("rounded"), false),
+            (r#"<a:prstGeom prst="star5"/>"#, None, true),
+            ("<a:custGeom/>", None, true),
+            ("", None, false),
+        ] {
+            let p = parse_xml(format!("<p:pic><p:spPr>{outline}</p:spPr></p:pic>").as_bytes()).unwrap();
+            assert_eq!(cut_of(&p), framed, "{outline}");
+            assert_eq!(cut_to_outline(p.child("p:spPr").unwrap()), cut, "{outline}");
+        }
+    }
+
+    #[test]
+    fn a_turned_or_upturned_picture_keeps_its_visible_part_in_place() {
+        let shrunk = |rotation: f64, flip_y: bool| {
+            let mut f = Frame { x: 100.0, y: 50.0, w: 200.0, h: 100.0, rotation, flip_x: false, flip_y };
+            // Only the top left quarter shows.
+            fill_frame(&mut f, [0.0, 0.0, 0.5, 0.5]);
+            [f.x, f.y, f.w, f.h].map(f64::round)
+        };
+        assert_eq!(shrunk(0.0, false), [100.0, 50.0, 100.0, 50.0]);
+        assert_eq!(shrunk(0.0, true), [100.0, 100.0, 100.0, 50.0]);
+        // A quarter turn to the right takes the top left corner to the top right.
+        assert_eq!(shrunk(90.0, false), [175.0, 25.0, 100.0, 50.0]);
     }
 }

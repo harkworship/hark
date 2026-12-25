@@ -1,8 +1,9 @@
 import { invoke } from "@tauri-apps/api/core"
-import { open, save } from "@tauri-apps/plugin-dialog"
+import { save } from "@tauri-apps/plugin-dialog"
 import { notify } from "@/engine/notify"
 import type { Presentation } from "@/types"
 import { PRESENTATION_VERSION } from "@/types/presentation"
+import { fileBytes } from "@/lib/file-bytes"
 import { moveMedia } from "@/lib/media-move"
 import { migratePresentation } from "@/lib/presentation-migrate"
 import { isPresentation } from "@/lib/saved-shape"
@@ -36,6 +37,8 @@ interface Opened {
   deck: string
   fonts: string[]
   newFonts: number
+  /** Pictures with more pixels than Hark draws, which stayed out. */
+  leftOut: number
 }
 
 /** Drop fields that don't travel with a shared file (local render paths). */
@@ -51,11 +54,6 @@ function adoptDeck(parsed: Presentation): Presentation {
   const rest = { ...parsed }
   delete rest.source
   return { ...rest, id: crypto.randomUUID(), createdAt: now, updatedAt: now }
-}
-
-/** The words for an error from this file, without a type name in front. */
-export function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
 }
 
 /**
@@ -79,34 +77,29 @@ async function toLibraryDeck(text: string): Promise<Presentation> {
   return (await moveMedia(adoptDeck(current))).value
 }
 
-/** Show the island's working message until `work` ends. */
-async function whileBusy<T>(title: string, work: () => Promise<T>): Promise<T> {
-  const busy = notify.busy(title)
-  try {
-    return await work()
-  } finally {
-    busy.done()
-  }
+/** What to tell the operator about pictures that were too big, if any were. */
+function tooBigNote(pictures: number): string | undefined {
+  if (!pictures) return undefined
+  const said =
+    pictures === 1
+      ? "1 picture was too big to show, so it was"
+      : `${pictures} pictures were too big to show, so they were`
+  return `${said} left out. Check the deck before the service.`
 }
 
 /**
- * Open `.harkpres` bytes into a fresh library deck (drag-drop path, which has
- * no file path). The pictures, videos and fonts in it go where Hark keeps them.
+ * Open a `.harkpres` file into a fresh library deck, from its path or, for a
+ * dropped file, which has none, its bytes. The pictures, videos and fonts in it
+ * go where Hark keeps them. `leftOut` says what didn't come in.
  */
-export async function parseHarkpresBytes(bytes: Uint8Array): Promise<Presentation> {
-  const opened = await invoke<Opened>("harkpres_import_bytes", bytes)
-  return toLibraryDeck(opened.deck)
-}
-
-/** Open dropped `.harkpres` files, with a working message while they unpack. */
-export async function importHarkpresFiles(files: File[]): Promise<Presentation[]> {
-  return whileBusy("Opening the deck…", async () => {
-    const decks: Presentation[] = []
-    for (const file of files) {
-      decks.push(await parseHarkpresBytes(new Uint8Array(await file.arrayBuffer())))
-    }
-    return decks
-  })
+export async function openHarkpres(
+  file: string | File,
+): Promise<{ deck: Presentation; leftOut?: string }> {
+  const opened =
+    typeof file === "string"
+      ? await invoke<Opened>("harkpres_import", { path: file })
+      : await invoke<Opened>("harkpres_import_bytes", await fileBytes(file))
+  return { deck: await toLibraryDeck(opened.deck), leftOut: tooBigNote(opened.leftOut) }
 }
 
 function list(names: string[]): string {
@@ -163,29 +156,13 @@ export async function exportPresentation(deck: Presentation): Promise<ExportResu
     filters: [HARKPRES_FILTER],
   })
   if (!path) return null
-  return whileBusy(`Saving “${deck.title}”…`, () =>
-    invoke<ExportResult>("harkpres_export", {
+  const busy = notify.busy(`Saving “${deck.title}”…`)
+  try {
+    return await invoke<ExportResult>("harkpres_export", {
       path,
       deck: JSON.stringify(portableDeck(deck)),
-    }),
-  )
-}
-
-/** Read `.harkpres` files at the given paths into fresh library decks. */
-export async function importHarkpresPaths(paths: string[]): Promise<Presentation[]> {
-  return whileBusy("Opening the deck…", async () => {
-    const decks: Presentation[] = []
-    for (const path of paths) {
-      const opened = await invoke<Opened>("harkpres_import", { path })
-      decks.push(await toLibraryDeck(opened.deck))
-    }
-    return decks
-  })
-}
-
-/** Open one or more `.harkpres` files and return them as fresh library decks. */
-export async function importHarkpresFromDisk(): Promise<Presentation[]> {
-  const selected = await open({ multiple: true, filters: [HARKPRES_FILTER] })
-  if (!selected) return []
-  return importHarkpresPaths(Array.isArray(selected) ? selected : [selected])
+    })
+  } finally {
+    busy.done()
+  }
 }

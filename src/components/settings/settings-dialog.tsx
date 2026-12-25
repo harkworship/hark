@@ -78,8 +78,7 @@ export function SettingsDialog() {
     >
       <DialogContent
         showCloseButton={false}
-        // The notices row sits under the footer. The body gives up the height.
-        noticesClassName="m-2"
+        flush
         onCloseAutoFocus={(e) => {
           if (restoreSettingsFocus()) e.preventDefault()
         }}
@@ -92,12 +91,11 @@ export function SettingsDialog() {
           e.preventDefault()
           serviceKeys.cancel(service as KeyService)
         }}
-        className="grid h-[min(680px,calc(100vh-2rem))] w-[960px] grid-rows-[auto_minmax(0,1fr)_auto_auto] gap-0 overflow-hidden bg-ink p-0 sm:max-w-[min(960px,calc(100%-2rem))] short:h-[min(680px,calc(100vh-1rem))]"
+        // The notices row sits under the footer. The body gives up the height.
+        className="grid h-[min(680px,calc(100vh-2rem))] w-[960px] grid-rows-[auto_minmax(0,1fr)_auto_auto] bg-ink sm:max-w-[min(960px,calc(100%-2rem))] short:h-[min(680px,calc(100vh-1rem))]"
       >
         <header className="flex h-16 items-center justify-between border-b border-hairline pr-3 pl-6 tight:h-14">
-          <DialogTitle className="font-display text-2xl font-semibold text-text">
-            Settings
-          </DialogTitle>
+          <DialogTitle>Settings</DialogTitle>
           <DialogDescription className="sr-only">
             Microphone, speech, Bible, detection, words on screen, remote control, video feed, Hark
             Cloud, keys, shortcuts and help.
@@ -111,7 +109,9 @@ export function SettingsDialog() {
 
         <div className="grid min-h-0 grid-cols-[232px_minmax(0,1fr)]">
           <Nav active={active} />
+          {/* A section of its own each time, so the next one starts at its top. */}
           <section
+            key={active}
             aria-labelledby={SECTION_TITLE}
             className="flex min-h-0 flex-col gap-5 overflow-y-auto px-7 pt-6 pb-8 short:gap-3 short:pt-4 short:pb-5 tight:pb-4"
           >

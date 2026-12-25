@@ -226,6 +226,9 @@ pub struct BibleDb {
     /// Held by a hymnal write for its whole transaction, so writers queue here
     /// instead of timing out on `SQLite`'s own busy wait.
     write: Mutex<()>,
+    /// Writers that have asked for `write`, so a test knows when one stands in line.
+    #[cfg(test)]
+    pub(crate) writers: std::sync::atomic::AtomicUsize,
     /// The paths to open a replacement connection from. `None` for
     /// [`Self::open`], whose in-memory user database exists on one connection only.
     reopen: Option<(PathBuf, String)>,
@@ -327,6 +330,8 @@ impl BibleDb {
             pool: Mutex::new(Pool { free: conns, live: 0, long: 0, next_ticket: 0, serving: 0 }),
             freed: Condvar::new(),
             write: Mutex::new(()),
+            #[cfg(test)]
+            writers: std::sync::atomic::AtomicUsize::new(0),
             reopen,
             off: RwLock::default(),
         }
@@ -368,9 +373,9 @@ impl BibleDb {
         }
     }
 
-    /// A free connection for a point read: a chapter, verse, hymn, list or
-    /// cross reference. The two other lanes together leave a connection free,
-    /// so this waits only for other point reads.
+    /// A free connection for a point read: a chapter, verse, hymn or list. The
+    /// two other lanes together leave a connection free, so this waits only
+    /// for other point reads.
     pub(crate) fn point_conn(&self) -> Conn<'_> {
         self.checkout(Lane::Point)
     }
@@ -390,6 +395,8 @@ impl BibleDb {
     /// The write lock. Take it before [`Self::long_conn`] and keep it until
     /// the transaction ends.
     pub(crate) fn write_lock(&self) -> MutexGuard<'_, ()> {
+        #[cfg(test)]
+        self.writers.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.write.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -603,23 +610,29 @@ mod pool_tests {
         let order = std::sync::Mutex::new(Vec::new());
         std::thread::scope(|s| {
             for n in 0..4 {
+                let queued = || db.pool.lock().unwrap().next_ticket;
+                let before = queued();
                 s.spawn({
                     let order = &order;
                     move || {
                         let _conn = db.long_conn();
                         order.lock().unwrap().push(n);
-                        std::thread::sleep(Duration::from_millis(120));
                     }
                 });
-                // Let each thread join the queue before the next one starts.
-                std::thread::sleep(Duration::from_millis(30));
+                // Each thread is in the queue before the next one starts.
+                let asked = std::time::Instant::now();
+                while queued() == before {
+                    assert!(asked.elapsed().as_secs() < 30, "thread {n} never joined the queue");
+                    std::thread::yield_now();
+                }
             }
-            // Free one slot at a time, spaced out, so the order is observable.
+            // One slot between them, so they go one at a time. This asks the moment it frees,
+            // before anyone waiting has woken, and still goes last.
             held.pop();
-            std::thread::sleep(Duration::from_millis(30));
-            held.pop();
+            let _conn = db.long_conn();
+            order.lock().unwrap().push(4);
         });
-        assert_eq!(*order.lock().unwrap(), [0, 1, 2, 3]);
+        assert_eq!(*order.lock().unwrap(), [0, 1, 2, 3, 4]);
     }
 
     #[test]

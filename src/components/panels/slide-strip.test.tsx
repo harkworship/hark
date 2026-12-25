@@ -30,6 +30,7 @@ vi.mock("@/components/presentation/slide-view", async () => {
 
 import { invoke } from "@tauri-apps/api/core"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useOutputStore } from "@/stores/output-store"
 import { blankPresentation, usePresentationStore } from "@/stores/presentation-store"
 import {
   scheduleActions,
@@ -44,6 +45,8 @@ import { fetchChapter, forgetChapters } from "@/lib/chapters"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { songDesignOf } from "@/lib/song-style"
 import { SAMPLE_PRESENTATION } from "@/lib/sample-presentation"
+import { cutText } from "@/test/cut-text"
+import { doubleClick } from "@/test/keys"
 import type { Presentation, ScheduleItem, Slide, TextElement, Verse } from "@/types"
 import { startKeymap } from "@/engine/keymap"
 import { setProgress } from "@/engine/program-progress"
@@ -107,6 +110,9 @@ const press = (k: string, target: EventTarget = document.body) =>
 
 // Pages split by the no-canvas estimate, not by whichever fonts this machine has.
 vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null)
+
+// The marks for what the room sees need a screen that is on.
+beforeEach(() => useOutputStore.setState({ outputOpen: true }))
 
 describe("slide strip", () => {
   let root: Root
@@ -176,6 +182,13 @@ describe("slide strip", () => {
     expect(states("screen")).toEqual(["default", "on-screen"])
   })
 
+  it("keeps the chapter in a half's title when the book's name is cut", async () => {
+    scheduleActions.showPassage(PASSAGE, "John 3:16–18")
+    await act(async () => root.render(<SlideStrip />))
+    expect(titleOfHalf("screen")).toMatch(/^John 3/)
+    expect(cutText(half("screen")!)[0]).toBe("John")
+  })
+
   it("lists Preview on the left and the screen on the right, each with its place", async () => {
     const hymn = song("h1", "Holy")
     useScheduleStore.setState({ items: [hymn] })
@@ -192,6 +205,9 @@ describe("slide strip", () => {
     expect(headerText("screen", "slide-place")).toBe("Verse 1 of 3")
     expect(half("preview")!.querySelector("[data-dot]")!.getAttribute("data-dot")).toBe("preview")
     expect(half("screen")!.querySelector("[data-dot]")!.getAttribute("data-dot")).toBe("screen")
+    // The smallest piece has room for one side, and keeps what the room sees.
+    expect(half("preview")!.className).toContain("piece-mini:hidden")
+    expect(half("screen")!.className).not.toContain("piece-mini:hidden")
 
     expect(states("preview")).toEqual(["default", "in-preview", "default"])
     expect(states("screen")).toEqual(["on-screen", "default", "default"])
@@ -282,9 +298,7 @@ describe("slide strip", () => {
     expect(onAirWords()).toBeUndefined()
 
     await act(async () => {
-      rows("preview")[1].click()
-      rows("preview")[1].click()
-      rows("preview")[1].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))
+      doubleClick(rows("preview")[1])
     })
     expect(onAirWords()).toBe("Holy 2")
     expect(states("screen")).toEqual(["default", "on-screen", "default"])
@@ -463,6 +477,18 @@ describe("slide strip", () => {
     expect(half("screen")!.className).not.toContain("split-animate-in")
   })
 
+  it("slides neither side in when both come in at once", async () => {
+    const hymn = song("h1", "Holy")
+    useScheduleStore.setState({ items: [hymn, song("h2", "Amazing Grace")] })
+    await act(async () => root.render(<SlideStrip />))
+    expect(half("screen")).toBeNull()
+
+    // Shown straight from its row, and Preview moves on to the next one.
+    await act(async () => scheduleActions.takeItem(hymn.id))
+    expect(half("preview")!.className).not.toContain("split-animate-in")
+    expect(half("screen")!.className).not.toContain("split-animate-in")
+  })
+
   it("lets the screen's side shrink away when B blanks it, so Preview widens instead of jumping", async () => {
     vi.useFakeTimers()
     try {
@@ -604,6 +630,24 @@ describe("slide strip", () => {
       expect(new Set(widths)).toEqual(new Set(["2ch"]))
     })
 
+    it("says so when the rest of the chapter can't be read, until it can", async () => {
+      vi.mocked(invoke).mockImplementation(((cmd: string) =>
+        cmd === "get_chapter" ? Promise.reject("locked") : Promise.resolve()) as typeof invoke)
+      scheduleActions.cueVerse(CHAPTER[2], "John 3:3")
+      await act(async () => root.render(<SlideStrip />))
+      await flush()
+      expect(rows("preview")).toHaveLength(1)
+      expect(ending()).toBe("Couldn't load the rest of John 3. Step on to try again.")
+
+      vi.mocked(invoke).mockImplementation(((cmd: string) =>
+        Promise.resolve(cmd === "get_chapter" ? CHAPTER : undefined)) as typeof invoke)
+      await act(async () => scheduleActions.previewAdvance(1))
+      await flush()
+      expect(rows("preview")).toHaveLength(5)
+      expect(states("preview")[3]).toBe("in-preview")
+      expect(ending()).toBeUndefined()
+    })
+
     it("opens a cued verse into its chapter and steps through it, on both sides", async () => {
       const stop = startKeymap()
       try {
@@ -714,12 +758,13 @@ describe("slide strip scroll", () => {
 
   beforeEach(() => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-    // Rows 30 tall in a list that shows three.
+    // Rows 30 tall in a list that shows three and starts 40 down the page.
     Object.defineProperties(HTMLElement.prototype, {
       offsetTop: {
         configurable: true,
         get(this: HTMLElement) {
-          return this.tagName === "LI" ? [...this.parentElement!.children].indexOf(this) * 30 : 0
+          const row = this.tagName === "LI" ? [...this.parentElement!.children].indexOf(this) : 0
+          return 40 + row * 30
         },
       },
       offsetHeight: { configurable: true, get: () => 30 },
@@ -761,6 +806,13 @@ describe("slide strip scroll", () => {
 
   const list = () => document.querySelector<HTMLElement>('[data-slot="slide-list"]')!
 
+  it("leaves room round the rows for the focus ring, which the list would cut", async () => {
+    // jsdom draws nothing, so this checks the classes. The ring is 4px outside the row.
+    await act(async () => root.render(<SlideStrip />))
+    expect(list().querySelector("button")!.classList).toContain("focus-visible:shadow-focus")
+    expect([...list().classList]).toEqual(expect.arrayContaining(["-m-1", "p-1"]))
+  })
+
   it("keeps the outlined row in view, with one row above it", async () => {
     await act(async () => root.render(<SlideStrip />))
     expect(list().scrollTop).toBe(0)
@@ -773,6 +825,43 @@ describe("slide strip scroll", () => {
     // Row 6 is still in view, so nothing moves.
     await act(async () => scheduleActions.previewSlide(5))
     expect(list().scrollTop).toBe(90)
+    // Once the last row in view is faded, the outline stops short of it.
+    list().toggleAttribute("data-more-below", true)
+    await act(async () => scheduleActions.previewSlide(4))
+    expect(list().scrollTop).toBe(90)
+    await act(async () => scheduleActions.previewSlide(5))
+    expect(list().scrollTop).toBe(120)
+  })
+
+  it.each(["preview", "screen"] as const)(
+    "keeps the rows still between the two presses of a double click (%s)",
+    async (side) => {
+      if (side === "screen") scheduleActions.commitLive()
+      await act(async () => root.render(<SlideStrip />))
+      vi.useFakeTimers()
+      try {
+        const list = document.querySelector<HTMLElement>(`ul[data-side="${side}"]`)!
+        const row = list.querySelectorAll("button")[3]!
+        act(() => void row.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })))
+        expect(row.dataset.state).not.toBe("default")
+        act(() => vi.advanceTimersByTime(490))
+        expect(list.scrollTop).toBe(0)
+        act(() => vi.advanceTimersByTime(20))
+        expect(list.scrollTop).toBe(60)
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  it("shows nothing when the second press of a double click lands on another row", async () => {
+    await act(async () => root.render(<SlideStrip />))
+    const [first, second] = [...list().querySelectorAll("button")]
+    await act(async () => doubleClick(second!, first))
+    expect(useScheduleStore.getState().liveItem).toBeNull()
+
+    await act(async () => doubleClick(second!))
+    expect(useScheduleStore.getState().liveSlideIndex).toBe(1)
   })
 })
 
@@ -859,6 +948,8 @@ describe("slide strip with a deck edited in the Studio", () => {
     stopFollow()
     act(() => root.unmount())
     host.remove()
+    // An open Studio takes the arrow keys.
+    usePresentationStore.setState({ isEditorOpen: false })
   })
 
   const tiles = () => [
@@ -1479,8 +1570,6 @@ describe("slide strip media", () => {
     scheduleActions.clearCue()
     useBroadcastStore.getState().clearProgram()
     useScheduleStore.setState({ items: [], liveItem: null, cuedItem: null, liveSlideIndex: 0 })
-    // The deck tests above leave the Studio open, and it takes the arrow keys.
-    usePresentationStore.setState({ isEditorOpen: false })
     root = createRoot(document.body.appendChild(document.createElement("div")))
   })
 
@@ -1507,6 +1596,19 @@ describe("slide strip media", () => {
     expect(document.querySelector('[data-slot="frame-controls"]')).toBeNull()
     await act(async () => bars()[0].querySelector<HTMLElement>('[title="All controls"]')!.click())
     expect(document.querySelector('[data-slot="frame-controls"]')).not.toBeNull()
+  })
+
+  it("names the picture Enter shows next, and the one B brings back", async () => {
+    const hymn = song("h", "Holy")
+    useScheduleStore.setState({ items: [hymn, photoItem] })
+    scheduleActions.takeItem(hymn.id)
+    scheduleActions.selectSlide(2)
+    await act(async () => root.render(<SlideStrip />))
+    expect(ending()).toBe("End of the song. Enter shows Harvest banner.")
+
+    await act(async () => scheduleActions.takeItem(photoItem.id))
+    await act(async () => useBroadcastStore.getState().toggleBlack())
+    expect(document.body.textContent).toContain("B brings Harvest banner back.")
   })
 
   it("keeps the bar in place when Preview takes another item", async () => {

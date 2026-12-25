@@ -27,7 +27,7 @@ const SANS = "Inter Variable"
 const GEIST = "Geist Variable"
 const CONDENSED = "Barlow Condensed"
 
-const base = BUILTIN_THEMES[0]
+const base = BUILTIN_THEMES[0]!
 
 function preset(id: string, name: string, patch: Partial<BroadcastTheme>): BroadcastTheme {
   return { ...base, id: `look-${id}`, name, builtin: true, ...patch }
@@ -161,10 +161,10 @@ export const STOCK_LOOKS: Look[] = [
   })),
 ]
 
-/** The operator's saved themes as looks, leaving out the one being edited. */
-export function ownLooks(themes: BroadcastTheme[], editingId: string | null): Look[] {
+/** The operator's saved themes as looks, the one being edited among them. */
+export function ownLooks(themes: BroadcastTheme[]): Look[] {
   return themes
-    .filter((t) => !t.builtin && t.id !== editingId)
+    .filter((t) => !t.builtin)
     .map((t) => ({ id: t.id, name: t.name, feel: "Your theme", tags: [], source: t, own: true }))
 }
 

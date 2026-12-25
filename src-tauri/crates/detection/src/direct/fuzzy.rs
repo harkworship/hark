@@ -85,12 +85,12 @@ fn closest(candidate: &str, context_book: Option<i32>) -> Option<(i32, &'static 
         if name.as_bytes()[0].is_ascii_digit() != numbered {
             continue;
         }
-        let limit = if name.len() <= 4 {
-            1
-        } else if name.len() <= 8 {
-            2
-        } else {
-            3
+        // Two letters off a short name is everyday talk: "those two" is no Hosea, "that month 3" no
+        // Jonah, and "a generation, 3" is three off Revelation.
+        let limit = match name.len() {
+            ..=6 => 1,
+            7..=10 => 2,
+            _ => 3,
         };
         let threshold = limit.min(distance);
         if candidate.len().abs_diff(name.len()) > threshold {

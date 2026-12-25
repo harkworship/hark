@@ -37,6 +37,12 @@ export interface MediaItem {
   seekToken?: number
   /** Target time (seconds) for the pending `seekToken`. Transient. */
   seekTime?: number
+  /**
+   * Blank held the clip after it had ended, so it comes back paused on its last
+   * frame and its end behavior doesn't run again. The next seek or restart, or
+   * turning Loop on, drops it. Transient.
+   */
+  ended?: boolean
 }
 
 /** How the picture is framed on the output, on top of the fit. Saved with the item. */

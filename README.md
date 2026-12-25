@@ -16,7 +16,7 @@ Everything goes through Preview first. You pick an item from the schedule, a sea
 
 When Hark hears "John 3:16" or "turn to hymn 250", a card opens in the island at the top of the window. Shift+Enter shows it straight away, Preview queues it, and Not now dismisses it. Automatic showing is off by default and lives in Settings.
 
-The main window is made of pieces: Schedule, Transcript, Live captions, Preview, On screen, Search, Slides and Heard today. You can move, resize, add and remove them, and save arrangements as desks that you switch with Alt+1 to Alt+9.
+The main window is made of pieces: Schedule, Transcript, Live captions, Preview, On screen, Search, Slides, Heard today, Sermon timer and Sermon summary. You can move, resize, add and remove them, and save arrangements as desks that you switch with Alt+1 to Alt+9.
 
 B blanks the room without losing what was up. Press it again to bring the same item back.
 
@@ -27,21 +27,21 @@ B blanks the room without losing what was up. Press it again to bring the same i
 - Detect verses from direct references ("Romans 8:28"), from quoted text, and from paraphrase, using local embeddings over every KJV verse. Reading mode follows along once a chapter is announced ("next verse", "chapter 5").
 - Switch translation by voice ("read that in the ASV").
 - Catch hymn numbers in the church's chosen hymnal and song titles after a cue like "let's sing".
-- Search the Bible by reference or by full text, search songs by title or first line, and browse media and presentations.
+- Search the Bible by reference or by full text, search songs by number, title or words, and browse media and presentations.
 - Import PowerPoint decks and hymnals. [documentation/hymnal-import-format.md](documentation/hymnal-import-format.md) lists the hymnal formats.
 - Summarise the sermon into points you can edit and show as slides. This needs a free Hark Cloud account.
-- Send output to a second screen, a stage display and NDI at 24, 30 or 60 fps, with or without alpha.
+- Send output to a second screen, a stage display and NDI at 24, 25, 29.97, 30, 50, 59.94 or 60 fps, with or without alpha.
 - Design scripture and song themes with backgrounds, type, shadows and outlines.
 - Run from a phone with a 6-digit code, on the same Wi-Fi or through a relay from anywhere, with a pulpit view for the preacher. Stream Deck, TouchOSC and scripts work over OSC and HTTP. See [documentation/remote-control.md](documentation/remote-control.md).
 
-The installer comes with the King James Version, the SDA Hymnal and 173 public domain hymns. More Bibles (BSB, ASV, YLT, Reina-Valera, Darby French, Bíblia Livre, Elberfelder, Chinese Union) and hymnals (Presbyterian Hymnal in English and Twi, New Catholic Hymnal, Catholic Hymnal) are one press of Add away in the Library. They come from [harkworship/hark-packs](https://github.com/harkworship/hark-packs).
+The installer comes with the King James Version, the SDA Hymnal and 173 public domain hymns. More Bibles (BSB, ASV, YLT, Reina-Valera, Darby French, Bíblia Livre, Elberfelder, Chinese Union) and hymnals (Presbyterian Hymnal in English and Twi, New Catholic Hymnal, Catholic Hymnal) are one press of Add away: Bibles in Settings > Bible version, hymnals in Manage hymnals in the Library. They come from [harkworship/hark-packs](https://github.com/harkworship/hark-packs).
 
 ## Building from source
 
 You need:
 
 - [Bun](https://bun.sh/) for packages and the setup scripts
-- [Rust](https://rustup.rs/) 1.77.2 or newer
+- [Rust](https://rustup.rs/) 1.89 or newer
 - the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform
 - CMake and libclang, because the Whisper build compiles whisper.cpp
 
@@ -49,7 +49,7 @@ Install CMake and libclang:
 
 ```bash
 brew install cmake                                # macOS
-sudo apt install cmake clang libclang-dev patchelf # Debian, Ubuntu (patchelf for AppImage)
+sudo apt install cmake clang libclang-dev libasound2-dev patchelf # Debian, Ubuntu (patchelf for AppImage)
 sudo pacman -S llvm clang cmake patchelf          # Arch (patchelf for AppImage)
 ```
 
@@ -95,7 +95,7 @@ The first Rust build takes several minutes. Later ones are incremental. `build:i
 
 ### Speech recognition
 
-Whisper works with no account and no internet once the model is downloaded. It needs a fast computer, so setup and Settings > Speech time this computer first and point a slow one at Deepgram. Deepgram needs an API key. Enter the key in Settings, or put it in a `.env` file at the repo root:
+Whisper works with no account and no internet once the model is downloaded. It needs a fast computer, so setup and Settings > Speech to text time this computer first and point a slow one at Deepgram. Deepgram needs an API key. Enter the key in Settings. While you work on Hark, `tauri dev` also reads it from a `.env` file at the repo root:
 
 ```
 DEEPGRAM_API_KEY=your_key
@@ -115,7 +115,9 @@ The NDI SDK isn't in this repo, because NDI's licence doesn't allow it. `bun run
 
 After reviewing the NDI SDK licence, a maintainer who accepts it can set the repository variable `NDI_ACCEPT_LICENSE=yes`. Configure the release token and Apple credentials listed in [.github/workflows/release.yml](.github/workflows/release.yml).
 
-Push a version tag such as `v0.1.0-rc.8` on the reviewed commit to build a candidate. The workflow checks the version and runs tests. It verifies the pinned inputs against [scripts/bundle-inputs.txt](scripts/bundle-inputs.txt). Before packaging, Hark checks that the starter database contains both hymnals, a working search index and the KJV verse IDs the bundled model expects.
+To find out whether all five installers still build, open the Release workflow on the Actions page and press Run workflow. It builds and checks them, keeps them on the run for 3 days and makes no release. The same trial runs by itself each night that `main` has changed.
+
+Push a version tag such as `v0.1.0-rc.8` on the reviewed commit to build a candidate. The workflow checks the version, runs the tests and looks for known security holes and unread licences in the packages that ship. It verifies the pinned inputs against [scripts/bundle-inputs.txt](scripts/bundle-inputs.txt). Before packaging, Hark checks that the starter database contains both hymnals, a working search index and the KJV verse IDs the bundled model expects.
 
 Once all five installers pass the build checks, the workflow creates a draft in [harkworship/hark-releases](https://github.com/harkworship/hark-releases) with SHA-256 checksums. Test those downloads on clean machines and rehearse with all three outputs before publishing.
 
@@ -125,7 +127,7 @@ Once all five installers pass the build checks, the workflow creates a draft in 
 bun run typecheck      # TypeScript 7, the native compiler
 bun run lint
 bun run test           # vitest
-cd src-tauri && cargo clippy --all-targets && cargo test
+cd src-tauri && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 ```
 
 TypeScript 7 checks types. TypeScript 6 is installed too, because typescript-eslint does not support 7 yet. Drop it once that changes.
@@ -137,11 +139,14 @@ src/                 React app: components, hooks, zustand stores, lib
 src-tauri/           Tauri shell and Rust workspace
   crates/audio       mic capture and levels (cpal)
   crates/stt         Whisper and Deepgram
-  crates/bible       SQLite Bible, full-text search, cross references, hymnals
+  crates/bible       SQLite Bible, full-text search, hymnals
   crates/detection   reference parsing, embeddings search, reading mode, songs
   crates/broadcast   NDI output
   crates/api         phone server, relay client, OSC and HTTP remote control
   crates/notes       the Hark Cloud client: sign-in and sermon summaries
+  crates/decks       deck files, safe saving and finding media nothing uses
+  crates/pptx        turns PowerPoint files into Hark slides
+  crates/claude      the client for the service behind Hark Builder
 relay/               Cloudflare Worker that lets phones reach Hark from any network
 data/                setup scripts for Bibles, hymnals, models and embeddings
 documentation/       product and integration docs

@@ -28,12 +28,9 @@ export interface NdiStatus {
   seeThrough: boolean
 }
 
-export async function getNdiStatus(outputId: string): Promise<NdiStatus | null> {
-  try {
-    return await invoke<NdiStatus | null>("get_ndi_status", { outputId })
-  } catch {
-    return null
-  }
+/** An output's session, or null when none is running. Rejects when it can't be read. */
+export function getNdiStatus(outputId: string): Promise<NdiStatus | null> {
+  return invoke<NdiStatus | null>("get_ndi_status", { outputId })
 }
 
 /**

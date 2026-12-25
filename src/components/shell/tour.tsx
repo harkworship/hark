@@ -10,7 +10,8 @@ import {
   type Placement,
   type TourKeys,
   type TourStep,
-} from "@/lib/tour"
+} from "@/engine/tour"
+import { isTab } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 
 /**
@@ -22,7 +23,7 @@ export function Tour() {
   const steps = useTour((s) => s.steps)
   const at = useTour((s) => s.at)
   if (!steps) return null
-  const step = steps[at]
+  const step = steps[at]!
   return (
     <>
       <p role="status" className="sr-only">
@@ -88,7 +89,7 @@ function TourStepView({ step, at, count }: { step: TourStep; at: number; count: 
         if (e.key === "Escape") tour.end(true)
         else if (e.key === "ArrowRight") tour.next(true)
         else if (e.key === "ArrowLeft") tour.back()
-        else if (e.key === "Tab") {
+        else if (isTab(e)) {
           // Tab goes round the card's buttons and never leaves it.
           const all = Array.from(card.querySelectorAll<HTMLElement>(FOCUSABLE))
           const i = all.indexOf(document.activeElement as HTMLElement)

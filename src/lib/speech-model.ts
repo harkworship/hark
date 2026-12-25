@@ -5,9 +5,9 @@ import { notify } from "@/engine/notify"
 
 /**
  * Speech on this computer needs Whisper's model, which installers don't
- * carry. Setup and Settings > Speech download it on request. Before that, a
- * speed check says how late the words would be on this computer, so one that
- * can't keep up is pointed at Deepgram instead of an 874 MB download.
+ * carry. Setup and Settings > Speech to text download it on request. Before
+ * that, a speed check says how late the words would be on this computer, so one
+ * that can't keep up is pointed at Deepgram instead of an 874 MB download.
  */
 
 /** How well speech on this computer would go, from the backend's speed check. */
@@ -25,7 +25,8 @@ interface ModelStatus {
   removable: boolean
   downloading: boolean
   bytes: number
-  /** Bytes of a download that stopped part way. The next one picks up from there. */
+  /** Bytes of a download that stopped part way, which the next one picks up from, or of a
+   *  model damaged since. */
   partial: number
 }
 

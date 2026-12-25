@@ -5,7 +5,7 @@ use std::io::{Cursor, Write};
 
 use serde_json::Value;
 use zip::write::SimpleFileOptions;
-use zip::{ZipArchive, ZipWriter};
+use zip::ZipWriter;
 
 use crate::{convert, ConvertError, ConvertOptions};
 
@@ -16,159 +16,130 @@ fn conv(bytes: &[u8]) -> Result<Value, ConvertError> {
         &ConvertOptions {
             source_name: "talk.pptx",
             media_dir: &dir.join("media"),
-            fonts_dir: Some(&dir.join("fonts")),
             media_prefix: "media",
         },
     )
 }
 
-fn sample_pptx() -> Vec<u8> {
-    let mut buf = Vec::new();
-    {
-        let mut zip = ZipWriter::new(Cursor::new(&mut buf));
-        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-        let add = |zip: &mut ZipWriter<Cursor<&mut Vec<u8>>>, name: &str, data: &[u8]| {
-            zip.start_file(name, opts).unwrap();
-            zip.write_all(data).unwrap();
-        };
+/// Theme with scheme colors, dk1 set through sysClr, and a font scheme.
+const SAMPLE_THEME: &[u8] = br#"<a:theme xmlns:a="a"><a:themeElements>
+  <a:clrScheme name="x">
+    <a:dk1><a:sysClr val="windowText" lastClr="1F1F1F"/></a:dk1>
+    <a:lt1><a:sysClr val="window" lastClr="FFFFFF"/></a:lt1>
+    <a:dk2><a:srgbClr val="333333"/></a:dk2>
+    <a:lt2><a:srgbClr val="EEEEEE"/></a:lt2>
+    <a:accent1><a:srgbClr val="4472C4"/></a:accent1>
+    <a:accent2><a:srgbClr val="ED7D31"/></a:accent2>
+    <a:accent3><a:srgbClr val="A5A5A5"/></a:accent3>
+    <a:accent4><a:srgbClr val="FFC000"/></a:accent4>
+    <a:accent5><a:srgbClr val="5B9BD5"/></a:accent5>
+    <a:accent6><a:srgbClr val="70AD47"/></a:accent6>
+    <a:hlink><a:srgbClr val="0563C1"/></a:hlink>
+    <a:folHlink><a:srgbClr val="954F72"/></a:folHlink>
+  </a:clrScheme>
+  <a:fontScheme name="x">
+    <a:majorFont><a:latin typeface="Georgia"/></a:majorFont>
+    <a:minorFont><a:latin typeface="Verdana"/></a:minorFont>
+  </a:fontScheme>
+</a:themeElements></a:theme>"#;
 
-        add(
-            &mut zip,
+/// Master with clrMap, txStyles and one placeholder geometry. Title is
+/// 40pt tx1 and body is 18pt.
+const SAMPLE_MASTER: &[u8] = br#"<p:sldMaster xmlns:p="p" xmlns:a="a">
+  <p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1"
+    accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5"
+    accent6="accent6" hlink="hlink" folHlink="folHlink"/>
+  <p:cSld><p:spTree>
+    <p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+      <p:spPr><a:xfrm><a:off x="838200" y="365125"/>
+        <a:ext cx="10515600" cy="1325563"/></a:xfrm></p:spPr></p:sp>
+  </p:spTree></p:cSld>
+  <p:txStyles>
+    <p:titleStyle><a:lvl1pPr algn="ctr"><a:defRPr sz="4000">
+      <a:solidFill><a:schemeClr val="tx1"/></a:solidFill>
+      <a:latin typeface="+mj-lt"/></a:defRPr></a:lvl1pPr></p:titleStyle>
+    <p:bodyStyle><a:lvl1pPr><a:defRPr sz="1800"/></a:lvl1pPr></p:bodyStyle>
+    <p:otherStyle/>
+  </p:txStyles></p:sldMaster>"#;
+
+/// Slide with a title placeholder that has no geometry or size and so
+/// inherits them, a body with mixed runs, an ellipse filled with the
+/// accent1 scheme color and a grouped rectangle.
+const SAMPLE_SLIDE: &[u8] = br#"<p:sld xmlns:p="p" xmlns:a="a" xmlns:r="r"><p:cSld>
+  <p:bg><p:bgPr><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></p:bgPr></p:bg>
+  <p:spTree>
+    <p:sp>
+      <p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+      <p:spPr/>
+      <p:txBody><a:bodyPr anchor="ctr"/><a:p><a:r><a:t>Welcome</a:t></a:r></a:p></p:txBody>
+    </p:sp>
+    <p:sp>
+      <p:nvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+      <p:spPr><a:xfrm><a:off x="838200" y="2000000"/>
+        <a:ext cx="10515600" cy="2000000"/></a:xfrm></p:spPr>
+      <p:txBody><a:p>
+        <a:r><a:t>Give thanks to </a:t></a:r>
+        <a:r><a:rPr b="1"><a:solidFill><a:srgbClr val="D4AF37"/></a:solidFill></a:rPr><a:t>the LORD</a:t></a:r>
+      </a:p></p:txBody>
+    </p:sp>
+    <p:sp>
+      <p:spPr><a:xfrm><a:off x="914400" y="4572000"/>
+        <a:ext cx="1828800" cy="1828800"/></a:xfrm>
+        <a:prstGeom prst="ellipse"/>
+        <a:solidFill><a:schemeClr val="accent1"/></a:solidFill></p:spPr>
+      <p:txBody><a:p/></p:txBody>
+    </p:sp>
+    <p:grpSp>
+      <p:grpSpPr><a:xfrm><a:off x="6000000" y="4000000"/><a:ext cx="2000000" cy="1000000"/>
+        <a:chOff x="0" y="0"/><a:chExt cx="2000000" cy="1000000"/></a:xfrm></p:grpSpPr>
+      <p:sp>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000000" cy="1000000"/></a:xfrm>
+          <a:prstGeom prst="rect"/>
+          <a:solidFill><a:srgbClr val="00B050"/></a:solidFill></p:spPr>
+        <p:txBody><a:p/></p:txBody>
+      </p:sp>
+    </p:grpSp>
+  </p:spTree></p:cSld></p:sld>"#;
+
+fn sample_pptx() -> Vec<u8> {
+    zip_of(&[
+        (
             "ppt/presentation.xml",
             br#"<p:presentation xmlns:p="p" xmlns:r="r">
               <p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst>
               <p:sldSz cx="12192000" cy="6858000"/></p:presentation>"#,
-        );
-        add(
-            &mut zip,
+        ),
+        (
             "ppt/_rels/presentation.xml.rels",
             br#"<Relationships xmlns="rel"><Relationship Id="rId1"
               Type="http://x/slide" Target="slides/slide1.xml"/></Relationships>"#,
-        );
-
-        // Theme with scheme colors, dk1 set through sysClr, and a font scheme.
-        add(
-            &mut zip,
-            "ppt/theme/theme1.xml",
-            br#"<a:theme xmlns:a="a"><a:themeElements>
-              <a:clrScheme name="x">
-                <a:dk1><a:sysClr val="windowText" lastClr="1F1F1F"/></a:dk1>
-                <a:lt1><a:sysClr val="window" lastClr="FFFFFF"/></a:lt1>
-                <a:dk2><a:srgbClr val="333333"/></a:dk2>
-                <a:lt2><a:srgbClr val="EEEEEE"/></a:lt2>
-                <a:accent1><a:srgbClr val="4472C4"/></a:accent1>
-                <a:accent2><a:srgbClr val="ED7D31"/></a:accent2>
-                <a:accent3><a:srgbClr val="A5A5A5"/></a:accent3>
-                <a:accent4><a:srgbClr val="FFC000"/></a:accent4>
-                <a:accent5><a:srgbClr val="5B9BD5"/></a:accent5>
-                <a:accent6><a:srgbClr val="70AD47"/></a:accent6>
-                <a:hlink><a:srgbClr val="0563C1"/></a:hlink>
-                <a:folHlink><a:srgbClr val="954F72"/></a:folHlink>
-              </a:clrScheme>
-              <a:fontScheme name="x">
-                <a:majorFont><a:latin typeface="Georgia"/></a:majorFont>
-                <a:minorFont><a:latin typeface="Verdana"/></a:minorFont>
-              </a:fontScheme>
-            </a:themeElements></a:theme>"#,
-        );
-
-        // Master with clrMap, txStyles and one placeholder geometry. Title is
-        // 40pt tx1 and body is 18pt.
-        add(
-            &mut zip,
-            "ppt/slideMasters/slideMaster1.xml",
-            br#"<p:sldMaster xmlns:p="p" xmlns:a="a">
-              <p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1"
-                accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5"
-                accent6="accent6" hlink="hlink" folHlink="folHlink"/>
-              <p:cSld><p:spTree>
-                <p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
-                  <p:spPr><a:xfrm><a:off x="838200" y="365125"/>
-                    <a:ext cx="10515600" cy="1325563"/></a:xfrm></p:spPr></p:sp>
-              </p:spTree></p:cSld>
-              <p:txStyles>
-                <p:titleStyle><a:lvl1pPr algn="ctr"><a:defRPr sz="4000">
-                  <a:solidFill><a:schemeClr val="tx1"/></a:solidFill>
-                  <a:latin typeface="+mj-lt"/></a:defRPr></a:lvl1pPr></p:titleStyle>
-                <p:bodyStyle><a:lvl1pPr><a:defRPr sz="1800"/></a:lvl1pPr></p:bodyStyle>
-                <p:otherStyle/>
-              </p:txStyles></p:sldMaster>"#,
-        );
-        add(
-            &mut zip,
+        ),
+        ("ppt/theme/theme1.xml", SAMPLE_THEME),
+        ("ppt/slideMasters/slideMaster1.xml", SAMPLE_MASTER),
+        (
             "ppt/slideMasters/_rels/slideMaster1.xml.rels",
             br#"<Relationships xmlns="rel"><Relationship Id="rId1"
               Type="http://x/theme" Target="../theme/theme1.xml"/></Relationships>"#,
-        );
-
+        ),
         // Layout that points to the master.
-        add(
-            &mut zip,
+        (
             "ppt/slideLayouts/slideLayout1.xml",
             br#"<p:sldLayout xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree/></p:cSld></p:sldLayout>"#,
-        );
-        add(
-            &mut zip,
+        ),
+        (
             "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
             br#"<Relationships xmlns="rel"><Relationship Id="rId1"
               Type="http://x/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>"#,
-        );
-
-        // Slide with a title placeholder that has no geometry or size and so
-        // inherits them, a body with mixed runs, an ellipse filled with the
-        // accent1 scheme color and a grouped rectangle.
-        add(
-            &mut zip,
-            "ppt/slides/slide1.xml",
-            br#"<p:sld xmlns:p="p" xmlns:a="a" xmlns:r="r"><p:cSld>
-              <p:bg><p:bgPr><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></p:bgPr></p:bg>
-              <p:spTree>
-                <p:sp>
-                  <p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
-                  <p:spPr/>
-                  <p:txBody><a:bodyPr anchor="ctr"/><a:p><a:r><a:t>Welcome</a:t></a:r></a:p></p:txBody>
-                </p:sp>
-                <p:sp>
-                  <p:nvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
-                  <p:spPr><a:xfrm><a:off x="838200" y="2000000"/>
-                    <a:ext cx="10515600" cy="2000000"/></a:xfrm></p:spPr>
-                  <p:txBody><a:p>
-                    <a:r><a:t>Give thanks to </a:t></a:r>
-                    <a:r><a:rPr b="1"><a:solidFill><a:srgbClr val="D4AF37"/></a:solidFill></a:rPr><a:t>the LORD</a:t></a:r>
-                  </a:p></p:txBody>
-                </p:sp>
-                <p:sp>
-                  <p:spPr><a:xfrm><a:off x="914400" y="4572000"/>
-                    <a:ext cx="1828800" cy="1828800"/></a:xfrm>
-                    <a:prstGeom prst="ellipse"/>
-                    <a:solidFill><a:schemeClr val="accent1"/></a:solidFill></p:spPr>
-                  <p:txBody><a:p/></p:txBody>
-                </p:sp>
-                <p:grpSp>
-                  <p:grpSpPr><a:xfrm><a:off x="6000000" y="4000000"/><a:ext cx="2000000" cy="1000000"/>
-                    <a:chOff x="0" y="0"/><a:chExt cx="2000000" cy="1000000"/></a:xfrm></p:grpSpPr>
-                  <p:sp>
-                    <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000000" cy="1000000"/></a:xfrm>
-                      <a:prstGeom prst="rect"/>
-                      <a:solidFill><a:srgbClr val="00B050"/></a:solidFill></p:spPr>
-                    <p:txBody><a:p/></p:txBody>
-                  </p:sp>
-                </p:grpSp>
-              </p:spTree></p:cSld></p:sld>"#,
-        );
-        add(
-            &mut zip,
+        ),
+        ("ppt/slides/slide1.xml", SAMPLE_SLIDE),
+        (
             "ppt/slides/_rels/slide1.xml.rels",
             br#"<Relationships xmlns="rel"><Relationship Id="rId1"
               Type="http://x/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>"#,
-        );
-
-        zip.finish().unwrap();
-    }
-    buf
+        ),
+    ])
 }
 
-/// Build a minimal valid single-slide `.pptx` ZIP from raw XML strings.
 /// A one-slide deck. `parts` replaces the default part of the same name or adds a new one.
 fn pptx_with(parts: &[(&str, &[u8])]) -> Vec<u8> {
     let mut all: Vec<(&str, &[u8])> = vec![
@@ -554,11 +525,11 @@ fn zip_of(parts: &[(&str, &[u8])]) -> Vec<u8> {
     buf
 }
 
-#[test]
-fn root_relative_rels_bom_bgref_and_zero_stroke() {
-    // OpenXML SDK / Walnut-style package: UTF-8 BOM on .rels and leading-slash targets.
+/// A package the way the `OpenXML` SDK and Walnut write one: a byte order mark on the `.rels`
+/// files, and targets that start with a slash.
+fn root_relative_deck() -> Vec<u8> {
     let png = crate::tests::png();
-    let buf = zip_of(&[
+    zip_of(&[
         (
             "_rels/.rels",
             b"\xEF\xBB\xBF<?xml version=\"1.0\" encoding=\"utf-8\"?><Relationships xmlns=\"rel\">\
@@ -643,8 +614,12 @@ fn root_relative_rels_bom_bgref_and_zero_stroke() {
               </p:sp>
             </p:spTree></p:cSld></p:sld>"#,
         ),
-    ]);
-    let deck = conv(&buf).unwrap();
+    ])
+}
+
+#[test]
+fn root_relative_rels_bom_bgref_and_zero_stroke() {
+    let deck = conv(&root_relative_deck()).unwrap();
     assert_eq!(deck["slides"].as_array().unwrap().len(), 1);
     assert_eq!(deck["slides"][0]["background"]["color"], "#f5f7fc");
     let img = els(&deck, 0)
@@ -713,7 +688,9 @@ fn strict_ooxml_default_namespace_4x3_and_unsupported_media() {
         ("ppt/media/vector.emf", b"not-a-web-image"),
     ]);
     let deck = conv(&buf).unwrap();
-    assert_eq!(deck["slides"].as_array().unwrap().len(), 1);
+    // The slide the file can't find stays, blank.
+    assert_eq!(deck["slides"].as_array().unwrap().len(), 2);
+    assert!(els(&deck, 1).is_empty());
     let t = text_of(&deck, "Strict 4:3");
     // A 4:3 deck keeps its shape at 1440 by 1080, so screens can bar it like PowerPoint.
     assert_eq!(deck["size"], serde_json::json!({"w": 1440, "h": 1080}));
@@ -988,28 +965,31 @@ fn master_placeholders_match_by_type_not_index() {
 }
 
 #[test]
-fn font_reads_count_against_the_budget_even_when_too_big() {
-    let data = vec![7u8; 4096];
+fn a_font_bigger_than_it_claims_is_refused_at_what_it_claimed() {
     let mut buf = Vec::new();
     {
         let mut zip = ZipWriter::new(Cursor::new(&mut buf));
         let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-        zip.start_file("f.fntdata", opts).unwrap();
-        zip.write_all(&data).unwrap();
+        zip.start_file("lying.fntdata", opts).unwrap();
+        zip.write_all(&[7u8; 4096]).unwrap();
+        zip.start_file("honest.fntdata", opts).unwrap();
+        zip.write_all(&[8u8; 800]).unwrap();
         zip.finish().unwrap();
     }
-    // Make the headers claim the part is empty, as a hostile file could.
+    // Make the first part's headers claim 100 bytes, as a hostile file could.
     for sig in [&b"PK\x03\x04"[..], &b"PK\x01\x02"[..]] {
         let at = buf.windows(4).position(|w| w == sig).unwrap();
         let size_at = at + if sig[2] == 3 { 22 } else { 24 };
-        buf[size_at..size_at + 4].copy_from_slice(&0u32.to_le_bytes());
+        buf[size_at..size_at + 4].copy_from_slice(&100u32.to_le_bytes());
     }
-    assert!(ZipArchive::new(Cursor::new(buf.as_slice())).is_ok());
     let pkg = crate::pkg::Package::open(&buf).unwrap();
     let mut budget = 1000;
-    assert!(pkg.read_capped("f.fntdata", budget, &mut budget).is_none());
-    assert_eq!(budget, 0, "the bytes unpacked before giving up are spent");
-    assert!(pkg.read_capped("f.fntdata", budget, &mut budget).is_none());
+    assert!(pkg.read_capped("lying.fntdata", budget, &mut budget).is_none());
+    assert!(budget >= 900, "it can't spend more than it claimed: {budget} left");
+    let honest = pkg.read_capped("honest.fntdata", budget, &mut budget).unwrap();
+    assert_eq!(honest, [8u8; 800]);
+    assert!(budget <= 200, "what was read is spent: {budget} left");
+    assert!(pkg.read_capped("honest.fntdata", budget, &mut budget).is_none());
 }
 
 /// An EOT wrapper around `font`, the way PowerPoint stores `.fntdata`.

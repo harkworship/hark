@@ -33,7 +33,8 @@ describe("niceScale", () => {
 
   it("handles a single value and negative data", () => {
     const flat = niceScale(5, 5)
-    expect(flat.min).toBeLessThan(flat.max)
+    expect(flat.min).toBe(0)
+    expect(flat.max).toBe(5)
     const neg = niceScale(-30, 40)
     expect(neg.ticks).toContain(0)
     expect(neg.min).toBeLessThanOrEqual(-30)
@@ -151,6 +152,44 @@ describe("layoutChart", () => {
     expect(ring.marks.filter((m) => m.kind === "slice").length).toBeGreaterThan(0)
   })
 
+  it("draws a slice in its own colour when it has one, and names it so in the legend", () => {
+    const ring = layoutChart({
+      ...base,
+      kind: "doughnut",
+      legend: "right",
+      series: [
+        {
+          name: "S",
+          values: [1, 2, 3],
+          color: "#4472C4",
+          labels: true,
+          pointColors: ["#ffffff", null, "#112233"],
+        },
+      ],
+    })
+    const colors = ["#ffffff", "#ED7D31", "#112233"]
+    expect(ring.marks.map((m) => m.color)).toEqual(colors)
+    expect(ring.legend.map((l) => l.color)).toEqual(colors)
+    expect(ring.dataLabels.map((l) => l.color)).toEqual(["#000000", "#ffffff", "#ffffff"])
+  })
+
+  it("draws a bar in its own colour when it has one", () => {
+    const series = [
+      {
+        name: "S",
+        values: [1, 2, 3],
+        color: "#111111",
+        labels: true,
+        pointColors: [null, "#ffffff"],
+      },
+    ]
+    for (const kind of ["bar", "column"] as const) {
+      const l = layoutChart({ ...base, kind, series, stacked: "stacked" })
+      expect(l.marks.map((m) => m.color)).toEqual(["#111111", "#ffffff", "#111111"])
+      expect(l.dataLabels.map((t) => t.color)).toEqual(["#ffffff", "#000000", "#ffffff"])
+    }
+  })
+
   it("draws a line per series and skips gaps", () => {
     const l = layoutChart({
       ...base,
@@ -183,6 +222,113 @@ describe("layoutChart", () => {
   })
 })
 
+describe("a chart's axes and legend", () => {
+  const ends = (l: ReturnType<typeof layoutChart>) => ({
+    left: Math.min(...l.grid.map((g) => g.x1)),
+    right: Math.max(...l.grid.map((g) => g.x2)),
+    top: Math.min(...l.grid.map((g) => g.y1)),
+    bottom: Math.max(...l.grid.map((g) => g.y2)),
+  })
+  // Money in and out, so zero is part way along.
+  const series = [{ name: "Net", values: [-20, 10, 40], color: "#4472C4" }]
+  const rects = (l: ReturnType<typeof layoutChart>) =>
+    l.marks.flatMap((m) => (m.kind === "rect" ? [m] : []))
+
+  it("stands a bar chart's axis upright at zero, where the bars start", () => {
+    const l = layoutChart({ ...base, kind: "bar", series })
+    const { left, right, top, bottom } = ends(l)
+    expect(l.axes).toHaveLength(1)
+    const [axis] = l.axes
+    expect([axis.y1, axis.y2]).toEqual([top, bottom])
+    expect(axis.x1).toBe(axis.x2)
+    expect(axis.x1).toBeGreaterThan(left)
+    expect(axis.x1).toBeLessThan(right)
+    const [out, ...ins] = rects(l)
+    expect(out.x + out.w).toBeCloseTo(axis.x1)
+    for (const bar of ins) expect(bar.x).toBeCloseTo(axis.x1)
+  })
+
+  it("lays a column chart's axis across at zero, with a loss hanging below it", () => {
+    const l = layoutChart({ ...base, series })
+    const { left, right, top, bottom } = ends(l)
+    expect(l.axes).toHaveLength(1)
+    const [axis] = l.axes
+    expect([axis.x1, axis.x2]).toEqual([left, right])
+    expect(axis.y1).toBe(axis.y2)
+    expect(axis.y1).toBeGreaterThan(top)
+    expect(axis.y1).toBeLessThan(bottom)
+    const [out, ...ins] = rects(l)
+    expect(out.y).toBeCloseTo(axis.y1)
+    for (const bar of ins) expect(bar.y + bar.h).toBeCloseTo(axis.y1)
+  })
+
+  it("gives a scatter chart an axis along the bottom and one up the left", () => {
+    const l = layoutChart({
+      ...base,
+      kind: "scatter",
+      series: [{ name: "S", values: [1, 4], x: [10, 20], color: "#4472C4" }],
+    })
+    const { left, right, top, bottom } = ends(l)
+    expect(l.axes).toEqual([
+      { x1: left, y1: bottom, x2: right, y2: bottom },
+      { x1: left, y1: top, x2: left, y2: bottom },
+    ])
+  })
+
+  it.each(["top", "bottom"] as const)("runs a legend at the %s in one row, clear of it", (at) => {
+    const l = layoutChart({ ...base, legend: at })
+    const { top, bottom } = ends(l)
+    const [one, two] = l.legend
+    expect([one.name, two.name]).toEqual(["One", "Two"])
+    expect(two.y).toBe(one.y)
+    expect(two.x).toBeGreaterThan(one.x)
+    if (at === "top") expect(one.y + one.size / 2).toBeLessThan(top)
+    else expect(one.y - one.size / 2).toBeGreaterThan(bottom)
+  })
+
+  it.each(["left", "right"] as const)("stacks a legend on the %s beside the plot", (at) => {
+    const l = layoutChart({ ...base, legend: at })
+    const { left, right } = ends(l)
+    const [one, two] = l.legend
+    expect(two.x).toBe(one.x)
+    expect(two.y).toBeGreaterThan(one.y)
+    if (at === "left") expect(one.x).toBeLessThan(left)
+    else expect(one.x).toBeGreaterThanOrEqual(right)
+  })
+
+  it("wraps a legend too long for one row, and keeps every name on the chart", () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({
+      name: `Sunday school class ${i + 1}`,
+      values: [1, 2, 3],
+      color: "#4472C4",
+    }))
+    const l = layoutChart({ ...base, series: many, legend: "bottom" })
+    expect(l.legend).toHaveLength(12)
+    expect(new Set(l.legend.map((i) => i.y)).size).toBeGreaterThan(1)
+    for (const item of l.legend) {
+      expect(item.x).toBeGreaterThanOrEqual(0)
+      expect(item.y).toBeGreaterThan(ends(l).bottom)
+      expect(item.y).toBeLessThan(base.h)
+    }
+  })
+
+  it("draws each bar of a bar chart level with its category's name", () => {
+    const l = layoutChart({ ...base, kind: "bar", series })
+    const names = base.categories.map((name) => l.texts.find((t) => t.text === name)!.y)
+    rects(l).forEach((bar, i) => expect(bar.y + bar.h / 2).toBeCloseTo(names[i]))
+  })
+
+  it("starts bars at zero, but a line near the top of its range close to its values", () => {
+    // Attendance from 90 to 100: from zero, the line would look flat.
+    const near = [{ name: "Attendance", values: [90, 95, 100], color: "#4472C4" }]
+    const labels = (kind: ChartInput["kind"]) =>
+      layoutChart({ ...base, kind, series: near }).texts.map((t) => t.text)
+    for (const kind of ["bar", "column", "area"] as const) expect(labels(kind)).toContain("0")
+    expect(labels("line")).toContain("100")
+    expect(labels("line")).not.toContain("0")
+  })
+})
+
 describe("odd chart files", () => {
   it("caps a format with too many decimal places instead of throwing", () => {
     expect(formatValue(1.5, "0." + "0".repeat(105))).toBe("1." + "5" + "0".repeat(19))
@@ -194,6 +340,7 @@ describe("odd chart files", () => {
       { valueMin: 50, valueMax: 0 },
     ]) {
       const s = niceScale(0, 30, { fixedMin: axes.valueMin, fixedMax: axes.valueMax })
+      expect(s.min).toBe(Math.min(axes.valueMin, axes.valueMax))
       expect(s.max).toBeGreaterThan(s.min)
       const l = layoutChart({ ...base, axes })
       for (const m of l.marks) {

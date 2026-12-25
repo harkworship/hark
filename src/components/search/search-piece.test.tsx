@@ -111,15 +111,20 @@ describe("Search piece", () => {
   })
 
   it.each([
-    ["Browse slides", "Slides"],
-    ["Browse songs", "Songs"],
-    ["Browse media", "Media"],
-  ])("%s opens the library window on that tab", async (item, tab) => {
+    ["Browse slides", "Slides", "Import a deck"],
+    ["Browse songs", "Songs", "No songs"],
+    ["Browse media", "Media", "No media"],
+  ])("%s opens the library window on that tab", async (item, tab, own) => {
     await more(item)
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
     expect(dialog.textContent).toContain("Library")
     const picked = dialog.querySelector('[role="radio"][aria-checked="true"]')
     expect(picked?.textContent).toBe(tab)
+    // Its own library is under the tabs, and only that one.
+    const shown = ["Import a deck", "No songs", "No media"].filter((t) =>
+      dialog.querySelector('[data-slot="search-library"]')!.textContent.includes(t),
+    )
+    expect(shown).toEqual([own])
     // One library at a time: the one under the field leaves while the window is up.
     expect(piece().querySelector('[data-slot="search-library"]')).toBeNull()
   })

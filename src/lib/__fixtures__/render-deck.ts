@@ -295,10 +295,10 @@ export const FIXTURE_DECK: Presentation = {
     shapeDefaults: {},
   },
   slides: [
-    plain("fx-text", FIXTURE_ELEMENTS.text),
-    plain("fx-shapes", FIXTURE_ELEMENTS.shapes),
-    plain("fx-table", FIXTURE_ELEMENTS.table),
-    plain("fx-charts", FIXTURE_ELEMENTS.charts),
-    plain("fx-media", FIXTURE_ELEMENTS.media),
+    plain("fx-text", FIXTURE_ELEMENTS.text!),
+    plain("fx-shapes", FIXTURE_ELEMENTS.shapes!),
+    plain("fx-table", FIXTURE_ELEMENTS.table!),
+    plain("fx-charts", FIXTURE_ELEMENTS.charts!),
+    plain("fx-media", FIXTURE_ELEMENTS.media!),
   ],
 }

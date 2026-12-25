@@ -50,7 +50,7 @@ export function mixHex(a: string, b: string, t: number): string {
   const [aa, ba] = [alphaOf(a), alphaOf(b)]
   const alpha = aa + (ba - aa) * t
   const [x, y] = [rgb(a), rgb(b)]
-  const ch = (i: number) => hex2(alpha === 0 ? 0 : (x[i] * aa * (1 - t) + y[i] * ba * t) / alpha)
+  const ch = (i: number) => hex2(alpha === 0 ? 0 : (x[i]! * aa * (1 - t) + y[i]! * ba * t) / alpha)
   const solid = `#${ch(0)}${ch(1)}${ch(2)}`
   const end = Math.round(alpha * 255)
   return end === 255 ? solid : `${solid}${hex2(end)}`
@@ -59,12 +59,12 @@ export function mixHex(a: string, b: string, t: number): string {
 /** The gradient's colour at `position`, from the stops either side of it. */
 export function colourAt(g: SlideGradient, position: number): string {
   const stops = sorted(g, 0).gradient.stops
-  if (position <= stops[0].position) return stops[0].color
-  const last = stops[stops.length - 1]
+  if (position <= stops[0]!.position) return stops[0]!.color
+  const last = stops[stops.length - 1]!
   if (position >= last.position) return last.color
   const hi = stops.findIndex((s) => s.position >= position)
-  const a = stops[hi - 1]
-  const b = stops[hi]
+  const a = stops[hi - 1]!
+  const b = stops[hi]!
   const span = b.position - a.position
   return mixHex(a.color, b.color, span === 0 ? 0 : (position - a.position) / span)
 }
@@ -146,7 +146,7 @@ export function sameGradient(a: SlideGradient, b: SlideGradient): boolean {
     as.length === bs.length &&
     as.every(
       (s, i) =>
-        s.position === bs[i].position && s.color.toLowerCase() === bs[i].color.toLowerCase(),
+        s.position === bs[i]!.position && s.color.toLowerCase() === bs[i]!.color.toLowerCase(),
     )
   )
 }

@@ -67,9 +67,9 @@ function WordSize() {
         max={WORD_SIZE_MAX}
         step={WORD_SIZE_STEP}
         value={[shown]}
-        onValueChange={([v]) => setMoving(v === wordSize ? null : v)}
+        onValueChange={([v]) => setMoving(v === wordSize ? null : v!)}
         onValueCommit={([v]) => {
-          setWordSize(v)
+          setWordSize(v!)
           setMoving(null)
         }}
       />

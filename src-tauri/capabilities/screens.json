@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "screens",
+  "description": "the room's screen and the stage display only follow the main window",
+  "windows": ["live-output", "stage-display"],
+  "permissions": ["core:event:default"]
+}

@@ -18,6 +18,13 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DEST="$ROOT/sdk/ndi"
 BASE="https://downloads.ndi.tv/SDK"
 
+# What NDI's three downloads held on 23 December 2026. These files go into every
+# installer, so anything else stops here. When NDI puts out a new SDK, check it is
+# theirs and that Hark works with it, then change the sum.
+LINUX_SUM=1b066cca076d3e8b49a5f1dc7fbf77065967256807e3cb5ea387c574176eace6
+WINDOWS_SUM=f37604ee01cb788ccb954b5b4e5888328ea391d9610e9a8eab65ac68191784ba
+MACOS_SUM=4e0781be36a46d50224e2af6c483db8e26c1606870d18e80b906ab3b0f6fbb30
+
 [ "$#" -gt 0 ] || set -- linux windows macos
 want_linux=no want_windows=no want_macos=no
 tools="curl tar"
@@ -39,21 +46,38 @@ fi
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
+download() {
+  curl -fsSL --retry 3 -o "$WORK/$1" "$BASE/$2"
+}
+
+# macOS has shasum and no sha256sum.
+check_sum() {
+  if command -v sha256sum > /dev/null; then sum=$(sha256sum "$WORK/$1"); else sum=$(shasum -a 256 "$WORK/$1"); fi
+  [ "${sum%% *}" = "$2" ] && return
+  echo "fetch-ndi-sdk: $1 isn't the file this script was checked with (it is ${sum%% *})." >&2
+  echo "NDI may have put out a new SDK. Check it, then change the sum in scripts/fetch-ndi-sdk.sh." >&2
+  exit 1
+}
+
 # The Linux SDK is always fetched: it carries the license, notices and headers.
 echo "Downloading the NDI SDK from downloads.ndi.tv..."
-curl -fsSL -o "$WORK/linux.tar.gz" "$BASE/NDI_SDK_Linux/Install_NDI_SDK_v6_Linux.tar.gz" &
+download linux.tar.gz NDI_SDK_Linux/Install_NDI_SDK_v6_Linux.tar.gz &
 pids=$!
 if [ "$want_windows" = yes ]; then
-  curl -fsSL -o "$WORK/windows.exe" "$BASE/NDI_SDK/NDI%206%20SDK.exe" &
+  download windows.exe NDI_SDK/NDI%206%20SDK.exe &
   pids="$pids $!"
 fi
 if [ "$want_macos" = yes ]; then
-  curl -fsSL -o "$WORK/apple.pkg" "$BASE/NDI_SDK_Mac/Install_NDI_SDK_v6_Apple.pkg" &
+  download apple.pkg NDI_SDK_Mac/Install_NDI_SDK_v6_Apple.pkg &
   pids="$pids $!"
 fi
 for pid in $pids; do
   wait "$pid" || { echo "fetch-ndi-sdk: a download from downloads.ndi.tv failed" >&2; exit 1; }
 done
+
+check_sum linux.tar.gz "$LINUX_SUM"
+[ "$want_windows" = no ] || check_sum windows.exe "$WINDOWS_SUM"
+[ "$want_macos" = no ] || check_sum apple.pkg "$MACOS_SUM"
 
 # Linux: a self-extracting script with the tarball after a marker line.
 mkdir "$WORK/linux"
@@ -88,7 +112,8 @@ if [ "$want_linux" = yes ]; then
 fi
 
 if [ "$want_windows" = yes ]; then
-  innoextract -q -d "$WORK/windows" -I app/Bin/x64 "$WORK/windows.exe" > /dev/null
+  # A folder's name alone: innoextract on Windows wants "\" in a longer path, and "/" elsewhere.
+  innoextract -q -d "$WORK/windows" -I x64 "$WORK/windows.exe" > /dev/null
   mkdir -p "$DEST/windows"
   cp "$WORK/windows/app/Bin/x64/Processing.NDI.Lib.x64.dll" "$DEST/windows/"
 fi

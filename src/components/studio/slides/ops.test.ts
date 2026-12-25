@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { FIXTURE_ELEMENTS } from "@/lib/__fixtures__/render-deck"
 import type { SlideElement, TextElement } from "@/types/presentation"
 import {
   alignEls,
@@ -10,7 +11,6 @@ import {
   moveLayer,
   pasteStyleEls,
   restackEls,
-  slideTitle,
   toggleLockEls,
   ungroupEls,
   withGroups,
@@ -121,7 +121,8 @@ describe("copy and paste style", () => {
       paragraphs: [{ runs: [{ text: "Small", fontWeight: 800, fontSize: 20 }], fontSize: 20 }],
     })
     const shape = shapeEl({ id: "u", shape: "rect", x: 0, y: 0, w: 10, h: 10 })
-    const out = pasteStyleEls([target, shape], ["t", "u"], copyStyle(source))
+    const plain = textEl({ id: "p", text: "Plain", x: 0, y: 0, w: 10, h: 10 })
+    const out = pasteStyleEls([target, shape, plain], ["t", "u", "p"], copyStyle(source))
     const t = out[0] as TextElement
     expect(t.fontSize).toBe(120)
     expect(t.text).toBe("Small")
@@ -130,6 +131,8 @@ describe("copy and paste style", () => {
     expect(t.paragraphs![0].fontSize).toBeUndefined()
     expect(out[1].opacity).toBe(0.5)
     expect(out[1].type).toBe("shape")
+    // Text that was never styled by the word takes it too.
+    expect(out[2]).toMatchObject({ text: "Plain", fontSize: 120 })
   })
 })
 
@@ -140,35 +143,8 @@ describe("labels", () => {
     expect(
       elementLabel({ ...shapeEl({ shape: "rect", x: 0, y: 0, w: 1, h: 1 }), name: "Bar" }),
     ).toBe("Bar")
-  })
-
-  it("titles a slide by its biggest text", () => {
-    const els = [
-      textEl({ text: "small print", x: 0, y: 0, w: 1, h: 1, fontSize: 20 }),
-      textEl({ text: "Welcome home", x: 0, y: 500, w: 1, h: 1, fontSize: 120 }),
-    ]
-    expect(slideTitle(els)).toBe("Welcome home")
-    expect(slideTitle([])).toBe("Untitled")
-    expect(slideTitle([textEl({ text: "x".repeat(40), x: 0, y: 0, w: 1, h: 1 })])).toHaveLength(24)
-    const lockup = [
-      {
-        ...textEl({ text: "the", x: 158, y: 200, w: 100, h: 60, fontSize: 64 }),
-        name: "Series title connector",
-      },
-      {
-        ...textEl({ text: "Lantern", x: 134, y: 260, w: 500, h: 160, fontSize: 160 }),
-        name: "Series title",
-      },
-      {
-        ...textEl({ text: "on the", x: 158, y: 420, w: 140, h: 60, fontSize: 64 }),
-        name: "Series title connector",
-      },
-      {
-        ...textEl({ text: "Path", x: 134, y: 480, w: 400, h: 160, fontSize: 160 }),
-        name: "Series title",
-      },
-    ]
-    expect(slideTitle(lockup)).toBe("The Lantern on the Path")
+    // An equation or other PowerPoint item, kept as a picture of itself.
+    expect(elementLabel(FIXTURE_ELEMENTS.media.find((e) => e.type === "preview")!)).toBe("Object")
   })
 })
 

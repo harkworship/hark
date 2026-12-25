@@ -4,8 +4,13 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 // The hymnal the operator has, for the tests that read one. Empty means no
-// hymnal. While `gate` is set, searches wait for it.
-const hymnal = vi.hoisted(() => ({ songs: [] as Song[], gate: null as Promise<void> | null }))
+// hymnal. While `gate` is set, searches wait for it, and `read` can hold up or
+// fail the reading of one hymn.
+const hymnal = vi.hoisted(() => ({
+  songs: [] as Song[],
+  gate: null as Promise<void> | null,
+  read: null as ((id: number) => Promise<void>) | null,
+}))
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn((cmd: string, args?: { id?: number; query?: string }) => {
     if (cmd === "list_system_fonts") return Promise.resolve([])
@@ -17,8 +22,10 @@ vi.mock("@tauri-apps/api/core", () => ({
       )
       return (hymnal.gate ?? Promise.resolve()).then(() => found)
     }
-    if (cmd === "get_song")
-      return Promise.resolve(hymnal.songs.find((s) => s.id === args?.id) ?? null)
+    if (cmd === "get_song") {
+      const song = hymnal.songs.find((s) => s.id === args?.id) ?? null
+      return (hymnal.read?.(args!.id!) ?? Promise.resolve()).then(() => song)
+    }
     return Promise.resolve(undefined)
   }),
   convertFileSrc: (p: string) => p,
@@ -38,6 +45,8 @@ import type { BroadcastTheme, VerseRenderData } from "@/types/broadcast"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { ThemeDesigner } from "@/components/broadcast/theme-designer"
 import { useBroadcastStore, useSongStore } from "@/stores"
+import { island } from "@/engine/island"
+import { forgetSongs } from "@/search/data"
 import { renderVerse } from "@/lib/verse-renderer"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { songDesignOf } from "@/lib/song-style"
@@ -54,15 +63,13 @@ import {
 } from "./tiles"
 import { BUNDLED_FONTS } from "./fonts"
 import { colourLuminance, contrastRatio } from "@/lib/readability"
-import { HOVER_DELAY_MS, setPhoto } from "./actions"
+import { HOVER_DELAY_MS, setPhoto, showHymn } from "./actions"
+import { pass } from "@/test/clock"
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
 }
 
-// Each test mounts the whole studio and draws real canvases, which takes a
-// few seconds when the full suite shares the machine.
-vi.setConfig({ testTimeout: 15_000 })
 // Those at 1200 pt get 45 s. The sample hymn splits into many more slides
 // there, each with its own thumbnail and readability check.
 
@@ -70,19 +77,32 @@ const bs = () => useBroadcastStore.getState()
 const d = () => bs().draftTheme!
 
 class SizedObserver {
+  /** Every element being watched, and how to tell its watcher it has a new size. */
+  static watched = new Map<Element, Set<() => void>>()
+  private stops: (() => void)[] = []
   private cb: ResizeObserverCallback
   constructor(cb: ResizeObserverCallback) {
     this.cb = cb
   }
   observe(target: Element) {
-    this.cb(
-      [{ target, contentRect: { width: 1280, height: 720 } } as unknown as ResizeObserverEntry],
-      this as unknown as ResizeObserver,
-    )
+    const tell = () =>
+      this.cb(
+        [{ target, contentRect: { width: 1280, height: 720 } } as unknown as ResizeObserverEntry],
+        this as unknown as ResizeObserver,
+      )
+    const told = SizedObserver.watched.get(target) ?? new Set()
+    SizedObserver.watched.set(target, told.add(tell))
+    this.stops.push(() => told.delete(tell))
+    tell()
   }
   unobserve() {}
-  disconnect() {}
+  disconnect() {
+    this.stops.forEach((stop) => stop())
+  }
 }
+/** Say these elements have a new size, as the browser does after it lays them out. */
+const resized = (...els: Element[]) =>
+  act(() => els.forEach((el) => SizedObserver.watched.get(el)?.forEach((tell) => tell())))
 
 beforeAll(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -99,7 +119,7 @@ beforeAll(() => {
   })) as unknown as typeof window.matchMedia
 })
 
-let root: Root
+let root: Root | undefined
 let host: HTMLElement
 
 /** Open the designer on the Song tab, the way the Themes button does. */
@@ -107,9 +127,10 @@ function open() {
   bs().setDesignerOpen(true)
   host = document.createElement("div")
   document.body.appendChild(host)
-  root = createRoot(host)
+  const shown = createRoot(host)
+  root = shown
   act(() =>
-    root.render(
+    shown.render(
       <TooltipProvider>
         <ThemeDesigner />
       </TooltipProvider>,
@@ -118,8 +139,12 @@ function open() {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers()
   hymnal.songs = []
   hymnal.gate = null
+  hymnal.read = null
+  forgetSongs()
+  island.reset()
   useSongStore.setState({ selectedSong: null, selectedHymnal: "sda" })
   useBroadcastStore.setState({
     themes: [...BUILTIN_THEMES],
@@ -134,9 +159,14 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  act(() => root.unmount())
-  host.remove()
+  // The looks drawer's own tests never open the designer.
+  if (root) {
+    act(() => root?.unmount())
+    host.remove()
+    root = undefined
+  }
   bs().setDesignerOpen(false)
+  vi.useRealTimers()
 })
 
 function nameOf(el: Element): string {
@@ -196,19 +226,11 @@ function click(el: HTMLElement) {
   })
 }
 
-async function frames(n = 2) {
-  for (let i = 0; i < n; i++)
-    await act(() => new Promise<void>((r) => requestAnimationFrame(() => r())))
-}
-
-function wait(ms: number) {
-  return act(() => new Promise<void>((r) => setTimeout(r, ms)))
-}
+/** Let `n` animation frames be drawn. */
+const frames = (n = 2) => pass(n * 16)
 
 /** Let async loads and the readability check run. */
-async function settle() {
-  await wait(200)
-}
+const settle = () => pass(200)
 
 const studio = () => get("dialog", "Song theme studio")
 const stageCanvas = () =>
@@ -339,6 +361,80 @@ describe("Song theme studio", () => {
     expect(slideButtons()[1].textContent).toContain("Chorus")
   })
 
+  it("shows the strip's arrows as soon as a longer hymn is drawn", async () => {
+    useSongStore.setState({ selectedSong: HYMN })
+    // jsdom lays nothing out: tiles 128 px wide, in 600 px.
+    const layout = [
+      vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(600),
+      vi
+        .spyOn(Element.prototype, "scrollWidth", "get")
+        .mockImplementation(() => slideButtons().length * 128),
+    ]
+    try {
+      open()
+      await settle()
+      expect(slideButtons()).toHaveLength(3)
+      const later = document.querySelector<HTMLElement>('[aria-label="Later slides"]')!
+      expect(later.hidden).toBe(true)
+      act(() => showHymn({ ...HYMN, sections: Array(9).fill(HYMN.sections[0]) }))
+      expect(slideButtons()).toHaveLength(9)
+      expect(later.hidden).toBe(false)
+      act(() => showHymn(HYMN))
+      expect(later.hidden).toBe(true)
+    } finally {
+      layout.forEach((spy) => spy.mockRestore())
+    }
+  })
+
+  it("keeps the picked slide in view when a drawer takes room from the strip", async () => {
+    useSongStore.setState({ selectedSong: HYMN })
+    const brought: (string | null)[] = []
+    const scrolls = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (
+      this: Element,
+    ) {
+      brought.push(this.getAttribute("aria-label"))
+    })
+    try {
+      open()
+      await settle()
+      click(slideButtons()[2])
+      brought.length = 0
+      resized(document.querySelector("[data-strip-list]")!)
+      expect(brought).toEqual([slideButtons()[2].getAttribute("aria-label")])
+    } finally {
+      scrolls.mockRestore()
+    }
+  })
+
+  it("greys the strip's arrow at the end it has been scrolled to", async () => {
+    useSongStore.setState({ selectedSong: HYMN })
+    // jsdom lays nothing out: three tiles of 400 px, in 600 px.
+    const layout = [
+      vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(600),
+      vi.spyOn(Element.prototype, "scrollWidth", "get").mockReturnValue(1200),
+    ]
+    try {
+      open()
+      await settle()
+      const strip = document.querySelector<HTMLElement>("[data-strip-list]")!
+      const greyed = () =>
+        ["Earlier slides", "Later slides"].map((n) => get("button", n).matches(":disabled"))
+      expect(greyed()).toEqual([true, false])
+      const scrollTo = (x: number) => {
+        strip.scrollLeft = x
+        act(() => void strip.dispatchEvent(new Event("scroll")))
+      }
+      scrollTo(300)
+      expect(greyed()).toEqual([false, false])
+      scrollTo(600)
+      expect(greyed()).toEqual([false, true])
+      scrollTo(0)
+      expect(greyed()).toEqual([true, false])
+    } finally {
+      layout.forEach((spy) => spy.mockRestore())
+    }
+  })
+
   it("reads the first hymn of the chosen hymnal when none is open", async () => {
     hymnal.songs = [HYMN]
     open()
@@ -405,7 +501,7 @@ describe("Song theme studio", () => {
       const before = d()
       const tile = lookTile("Paper")
       act(() => tile.focus())
-      await wait(HOVER_DELAY_MS + 20)
+      await pass(HOVER_DELAY_MS + 20)
       click(tile)
       expect(themeUi.get().trial).not.toBeNull()
       key(stageCanvas(), "Escape")
@@ -440,6 +536,14 @@ describe("Song theme studio", () => {
       expect(songDesignOf(d()).layout).not.toBe("split-title")
     })
 
+    it("says which layout the choruses keep, while they keep one", () => {
+      click(get("button", "Layouts"))
+      click(get("button", "Two columns"))
+      expect(studio().textContent).toContain("Choruses keep Centred.")
+      click(get("switch", "Include choruses"))
+      expect(studio().textContent).not.toContain("Choruses keep")
+    })
+
     it("turns Include choruses on and off again, and choruses follow while on", () => {
       click(get("button", "Layouts"))
       click(get("switch", "Include choruses"))
@@ -472,7 +576,7 @@ describe("Song theme studio", () => {
       click(get("button", "Layouts"))
       expect(row.contains(get("group", "Layout"))).toBe(true)
       expect(get("group", "Slide").contains(chip)).toBe(false)
-    }, 45_000)
+    })
   })
 
   describe("a theme with its own text area", () => {
@@ -500,6 +604,12 @@ describe("Song theme studio", () => {
       expect(d().song?.ownArea).toBeUndefined()
       expect(pressed().map((b) => b.getAttribute("aria-label"))).toEqual(["Centred"])
       expect(studio().textContent).not.toContain("Hymns use this theme's own text area.")
+
+      // The layout in use, picked again, is no change to undo or save.
+      const [was, steps] = [d(), themeUi.get().past.length]
+      click(get("button", "Centred"))
+      expect(themeUi.get().past).toHaveLength(steps)
+      expect(d()).toBe(was)
     })
   })
 
@@ -531,6 +641,29 @@ describe("Song theme studio", () => {
       await frames()
       const verse = shownVerse()
       expect(diff(outputRender(d(), verse, canvas), outputRender(asVerse, verse, canvas))).toBe(0)
+    })
+
+    it("puts the chorus back to the verses' look, still styled apart", () => {
+      click(get("button", "Sections"))
+      click(get("button", "Chorus"))
+      click(get("switch", "Same as verses"))
+      click(get("button", "Chorus colour #f2c86b"))
+      click(get("button", "Reset chorus style"))
+      expect(d().song?.chorus?.text.color).toBe(d().verseText.color)
+      expect(get("switch", "Same as verses").getAttribute("aria-checked")).toBe("false")
+      click(get("button", "Chorus colour #f2c86b"))
+      expect(d().song?.chorus?.text.color).toBe("#f2c86b")
+    })
+
+    it("says choruses use the verses' darkness only while they do", () => {
+      act(() => setPhoto("data:image/png;base64,c2VjdGlvbnM="))
+      click(get("button", "Sections"))
+      const says = () => studio().textContent!.includes("Choruses use the verse darkness")
+      expect(says()).toBe(false)
+      click(get("button", "Chorus"))
+      expect(says()).toBe(true)
+      click(get("switch", "Same as verses"))
+      expect(says()).toBe(false)
     })
 
     it("sets the letter case of verses, the chorus and the title", () => {
@@ -572,6 +705,35 @@ describe("Song theme studio", () => {
       expect(studio().textContent).toContain("Song theme · Used for all hymns")
     })
 
+    it("puts the hymn theme back when the disk refuses the save, then saves on a second press", async () => {
+      click(get("button", "Layouts"))
+      click(get("button", "Left aligned"))
+      disk.save.mockImplementationOnce(() => Promise.reject(new Error("No space left on device")))
+      click(saveButton())
+      await settle()
+      expect(bs().themes).toEqual(BUILTIN_THEMES)
+      expect(bs().songThemeId).toBe(BUILTIN_THEMES[1].id)
+      expect(studio().textContent).toContain("Not saved")
+      expect(d().song?.layout).toBe("left-aligned")
+      click(saveButton())
+      await settle()
+      expect(
+        bs()
+          .themes.filter((t) => !t.builtin)
+          .map((t) => t.id),
+      ).toEqual([bs().songThemeId])
+      expect(studio().textContent).toContain("All changes saved")
+      act(() => island.reset())
+    })
+
+    it("puts a song theme you made to use for all hymns while it is open", () => {
+      click(get("button", "New theme"))
+      expect(bs().songThemeId).toBe(BUILTIN_THEMES[1].id)
+      key(get("button", `${d().name} options`), "Enter")
+      click(get("menuitem", "Use for all hymns"))
+      expect(bs().songThemeId).toBe(d().id)
+    })
+
     it("never saves a look on trial", () => {
       click(lookTile("Bold"))
       key(stageCanvas(), "s", { ctrlKey: true })
@@ -601,6 +763,24 @@ describe("Song theme studio", () => {
       expect(d().id).toBe(BUILTIN_THEMES[0].id)
       expect(themeUi.get().mode).toBe("scripture")
       await settle()
+    })
+
+    it("keeps the Scripture Studio's own verses when a hymn read before the switch arrives late", async () => {
+      let arrive = () => {}
+      const slow = new Promise<void>((r) => (arrive = r))
+      act(() => root!.unmount())
+      host.remove()
+      hymnal.songs = [HYMN]
+      hymnal.read = () => slow
+      open()
+      await settle()
+      key(get("button", /^Song/), "Enter")
+      click(get("menuitem", "Scripture"))
+      const verses = themeUi.get().samples
+      arrive()
+      await settle()
+      expect(themeUi.get().samples).toBe(verses)
+      expect(themeUi.get().hymn).toBeNull()
     })
 
     it("asks before dropping unsaved changes", () => {
@@ -758,7 +938,7 @@ describe("Song theme studio stage in a small window", () => {
     const fit = Math.min((stage.width - PAD * 2) / 1920, (stage.height - PAD * 2 - 64 - 32) / 1080)
     expect(themeUi.get().fitScale).toBeCloseTo(fit, 6)
     expect(px(get("group", "Slide").style.width)).toBe(Math.round(1920 * fit))
-  }, 45_000)
+  })
 
   it("gives no line to a fit chip that is not showing", async () => {
     // The row is 480 px: room for the 472 px bar, not for the bar and a gap.
@@ -790,7 +970,7 @@ describe("Song theme studio stage in a small window", () => {
     const [left, right] = [...row.querySelectorAll<HTMLElement>("span[style]")]
     expect(left.style.flex).toBe(`0 1 ${side}px`)
     expect(right.style.flex).toBe(`0 1000 ${side}px`)
-  }, 45_000)
+  })
 })
 
 describe("Song theme studio hymns and slides", () => {
@@ -872,6 +1052,94 @@ describe("Song theme studio hymns and slides", () => {
     expect(hymnName()).toBe("Amazing Grace")
   })
 
+  /** Open the picker and click the hymn with this title. */
+  async function pickHymn(title: string) {
+    click(picker())
+    await settle()
+    click(get("option", new RegExp(title)))
+  }
+
+  it("says a picked hymn couldn't be read, and reads it when picked again", async () => {
+    hymnal.songs = [HYMN, GRACE]
+    open()
+    await settle()
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    hymnal.read = () => Promise.reject(new Error("database is locked"))
+    await pickHymn("Amazing Grace")
+    await settle()
+    expect(hymnName()).toBe("Great Is Thy Faithfulness")
+    expect(island.get().notice?.title).toBe("Hark couldn't read Amazing Grace. Try again.")
+    hymnal.read = null
+    await pickHymn("Amazing Grace")
+    await settle()
+    expect(hymnName()).toBe("Amazing Grace")
+    expect(island.get().notice).toBeNull()
+  })
+
+  it("keeps the hymn it had when the Studio starts again and no hymnal can be read", async () => {
+    hymnal.songs = [HYMN, GRACE]
+    open()
+    await settle()
+    await pickHymn("Amazing Grace")
+    await settle()
+    // The crash card takes the studio away, and Try again draws a new one.
+    act(() => root!.unmount())
+    host.remove()
+    hymnal.songs = []
+    open()
+    await settle()
+    expect(hymnName()).toBe("Amazing Grace")
+  })
+
+  it("says a picked hymn has no verses to show", async () => {
+    hymnal.songs = [HYMN, { ...GRACE, sections: [] }]
+    open()
+    await settle()
+    await pickHymn("Amazing Grace")
+    await settle()
+    expect(hymnName()).toBe("Great Is Thy Faithfulness")
+    expect(island.get().notice?.title).toBe("Amazing Grace has no verses to show")
+  })
+
+  it("shows the hymn picked last when an earlier one is slower to read", async () => {
+    const OLD: Song = { ...GRACE, id: 9, number: 9, title: "Old Hundredth" }
+    hymnal.songs = [HYMN, GRACE, OLD]
+    open()
+    await settle()
+    let read = () => {}
+    const slow = new Promise<void>((done) => (read = done))
+    hymnal.read = (id) => (id === OLD.id ? slow : Promise.resolve())
+    await pickHymn("Old Hundredth")
+    await pickHymn("Amazing Grace")
+    await settle()
+    expect(hymnName()).toBe("Amazing Grace")
+    read()
+    await settle()
+    expect(hymnName()).toBe("Amazing Grace")
+  })
+
+  it.each([
+    ["can't be read", () => Promise.reject(new Error("database is locked"))],
+    ["is read", () => Promise.resolve()],
+  ])("lets go of a picked hymn that %s after the Studio closed", async (_, answer) => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    hymnal.songs = [HYMN, GRACE]
+    open()
+    await settle()
+    let read = () => {}
+    const slow = new Promise<void>((done) => (read = done))
+    hymnal.read = () => slow.then(answer)
+    await pickHymn("Amazing Grace")
+    act(() => bs().setDesignerOpen(false))
+    await settle()
+    expect(picker()).toBeNull()
+    const shown = themeUi.get().hymn
+    read()
+    await settle()
+    expect(island.get().notice).toBeNull()
+    expect(themeUi.get().hymn).toBe(shown)
+  })
+
   it("drops the rows for old words at once, and a late answer for them", async () => {
     hymnal.songs = [HYMN, GRACE]
     open()
@@ -895,7 +1163,7 @@ describe("Song theme studio hymns and slides", () => {
     hymnal.gate = null
     type(search, "great")
     release()
-    await wait(10)
+    await pass(10)
     expect(options()).toEqual([])
     await settle()
     expect(options()).toEqual(["100Great Is Thy FaithfulnessSDA Hymnal"])
@@ -958,6 +1226,23 @@ describe("Song theme studio hymns and slides", () => {
     click(get("button", "Undo"))
     click(get("button", "Undo"))
     expect(slideNames()).toEqual(["Slide 1 · Verse 1", "Slide 2 · Verse 2"])
+  })
+
+  it("stays on the same slide, or its section, when the slide settings change", async () => {
+    useSongStore.setState({ selectedSong: LONG })
+    open()
+    await settle()
+    const shown = () => themeUi.get().samples[themeUi.get().sample].chip
+    click(get("button", "Layouts"))
+    click(get("button", /^Slide settings/))
+    click(get("button", "2 lines"))
+    click(get("button", /Verse 2b$/))
+    click(get("switch", "Title slide"))
+    expect(shown()).toBe("Verse 2b")
+    // Whole again, so there is no b to stay on.
+    click(get("button", "Auto"))
+    expect(slideNames()).toHaveLength(7)
+    expect(shown()).toBe("Verse 2")
   })
 
   it("redraws only the thumbs whose slide changed, at most once a frame", async () => {
@@ -1056,6 +1341,8 @@ describe("Song theme studio looks drawer", () => {
       expect(lookNames()).toEqual(
         SONG_LOOKS.filter((l) => l.tags.includes(feel)).map((l) => l.name),
       )
+      const on = [...chips.querySelectorAll('[aria-pressed="true"]')]
+      expect(on.map((c) => c.textContent?.toLowerCase())).toEqual([feel])
     }
     click(within(chips, "button", "All"))
     expect(lookNames()).toHaveLength(SONG_LOOKS.length)
@@ -1134,14 +1421,14 @@ describe("Song theme studio looks drawer", () => {
       })!
       const a = main.verseRect!
       const b = chorus.verseRect!
-      const mainText = main.scaledTheme.verseText
-      const text = chorus.scaledTheme.verseText
+      const mainText = main.theme.verseText
+      const text = chorus.theme.verseText
       // Under the lyric, with no overlap, and inside the tile.
       expect(a.y + a.height, l.name).toBeLessThanOrEqual(b.y)
       expect(b.y + b.height, l.name).toBeLessThanOrEqual(77)
       // Smaller, on one line.
       expect(text.fontSize, l.name).toBeLessThan(mainText.fontSize)
-      expect(b.height, l.name).toBeLessThan(text.fontSize * text.lineHeight * 1.5)
+      expect(b.height, l.name).toBeLessThan(text.fontSize * scale * text.lineHeight * 1.5)
       // In the look's chorus colour, weight and case.
       const style = songDesignOf(l.source).chorus?.text ?? l.source.verseText
       expect(text.color, l.name).toBe(style.color)
@@ -1194,13 +1481,14 @@ describe("Song theme studio looks drawer", () => {
       const t = lookTileTheme(l.source)
       expect(t.background).toEqual(l.source.background)
       expect(t.verseText.fontFamily).toBe(l.source.verseText.fontFamily)
-      const m = renderVerse(ctx, t, TILE_ONE, { scale: 136 / t.resolution.width })!
+      const scale = 136 / t.resolution.width
+      const m = renderVerse(ctx, t, TILE_ONE, { scale })!
       // At least 12 px on the tile, where the full slide drew about 4 px.
-      expect(m.scaledTheme.verseText.fontSize).toBeGreaterThanOrEqual(12)
+      expect(m.theme.verseText.fontSize * scale).toBeGreaterThanOrEqual(12)
     }
   })
 
-  it("marks the picked look with a ring and one check badge", async () => {
+  it("rings the look being tried, and gives the one in use one check badge", async () => {
     open()
     await settle()
     expect(
@@ -1211,9 +1499,24 @@ describe("Song theme studio looks drawer", () => {
     click(lookTile("Paper"))
     const picked = lookTile("Paper")
     expect(picked.getAttribute("aria-pressed")).toBe("true")
-    expect(picked.querySelector("[data-testid=look-check]")).not.toBeNull()
     expect(picked.querySelector(".ring-chalk")).not.toBeNull()
+    expect(picked.querySelector("[data-testid=look-check]")).toBeNull()
+    click(get("button", "Use this look"))
+    expect(lookTile("Paper").querySelector("[data-testid=look-check]")).not.toBeNull()
     expect(lookTile("Bold").querySelector("[data-testid=look-check]")).toBeNull()
+  })
+
+  it("marks the theme all hymns use, not the one Scripture uses", async () => {
+    const mine = (id: string, name: string) => ({ ...BUILTIN_THEMES[1]!, id, name, builtin: false })
+    useBroadcastStore.setState({
+      themes: [...BUILTIN_THEMES, mine("own-1", "Sunday words"), mine("own-2", "Sunday hymns")],
+      scriptureThemeId: "own-1",
+      songThemeId: "own-2",
+    })
+    open()
+    await settle()
+    expect(lookTile("Sunday hymns").textContent).toContain("Default")
+    expect(lookTile("Sunday words").textContent).not.toContain("Default")
   })
 })
 

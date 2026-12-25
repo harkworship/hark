@@ -92,7 +92,7 @@ function Threshold() {
         max={100}
         step={1}
         value={[percent]}
-        onValueChange={([v]) => setThreshold(v / 100)}
+        onValueChange={([v]) => setThreshold(v! / 100)}
       />
       <div className="flex justify-between text-compact text-text-2">
         <span>Recommended</span>

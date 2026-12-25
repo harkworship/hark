@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use hark_api::{Found, Hit, HitKind, SearchError, SearchKind, SearchProvider};
 use hark_bible::{parse_typed_reference, BibleDb, SongSummary, Verse};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Runtime};
 
 use crate::state::{bible_db, lock_or_recover, AppState};
 
@@ -16,11 +16,11 @@ const NEXT_VERSES: i32 = 3;
 
 /// Looks up what the phone asks for in the app's databases, in the Bible the
 /// operator has chosen.
-pub struct AppSearch {
-    pub app: AppHandle,
+pub struct AppSearch<R: Runtime> {
+    pub app: AppHandle<R>,
 }
 
-impl SearchProvider for AppSearch {
+impl<R: Runtime> SearchProvider for AppSearch<R> {
     fn search(&self, kind: SearchKind, query: &str) -> Result<Found, SearchError> {
         let state = self.app.state::<Mutex<AppState>>();
         let db = bible_db(&state).map_err(SearchError)?;
@@ -91,7 +91,7 @@ fn bible(db: &BibleDb, translation: i64, query: &str) -> Result<Found, SearchErr
         .get_verse_range(translation, place.book.book_number, place.chapter, start, end)
         .map_err(|e| SearchError(e.to_string()))?;
     // A range has to begin on a verse the translation has.
-    if asked.first().map_or(true, |v| v.verse != start) {
+    if asked.first().is_none_or(|v| v.verse != start) {
         return Ok(Found::default());
     }
     let after = db

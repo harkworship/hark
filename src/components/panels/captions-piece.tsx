@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react"
 import { PIECE_SHELL } from "@/components/ui/piece"
+import { useAudioStore } from "@/stores/audio-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { cn } from "@/lib/utils"
 import { splitVerseRefs } from "@/lib/verse-refs"
@@ -7,10 +9,19 @@ import { splitVerseRefs } from "@/lib/verse-refs"
 /** Listening this long with no words counts as not hearing. */
 export const SILENT_MS = 20_000
 
+/**
+ * Unless Whisper has heard a voice since. A phrase can take it over 20 seconds
+ * on an old laptop, so its words get this long to come.
+ */
+export const BEHIND_MS = 60_000
+
+/** The level Whisper counts as a voice, WHISPER_VOICE_RMS in the stt crate. */
+const VOICE_RMS = 0.01
+
 /** The caption keeps this much of the tail, which is more than one line holds. */
 const TAIL = 400
 
-type State = "hearing" | "silent" | "off"
+type State = "hearing" | "waiting" | "silent" | "off"
 
 /**
  * When Hark last heard words, or started listening if it has heard none since.
@@ -32,19 +43,46 @@ function useHeardAt(): number {
   return heardAt
 }
 
-/** Hearing, quiet for {@link SILENT_MS} while listening, or the mic is off. */
+/** When a voice first reached Whisper after the last words, or null if none has. */
+function useVoiceAt(heardAt: number): number | null {
+  const whisper = useSettingsStore((s) => s.sttProvider === "whisper")
+  const [voice, setVoice] = useState<{ after: number; at: number } | null>(null)
+  const voiceAt = whisper && voice?.after === heardAt ? voice.at : null
+  // Levels come many times a second, so this stops listening at the first voice.
+  const watching = whisper && voiceAt === null
+  useEffect(() => {
+    if (!watching) return
+    return useAudioStore.subscribe((s) => {
+      if (s.level.rms >= VOICE_RMS) setVoice({ after: heardAt, at: Date.now() })
+    })
+  }, [watching, heardAt])
+  return voiceAt
+}
+
+/** True once `ms` has gone by since `at`. A new `at` starts the count over. */
+function usePassed(at: number | null, ms: number): boolean {
+  const [passed, setPassed] = useState<number | null>(null)
+  useEffect(() => {
+    if (at === null) return
+    const t = setTimeout(() => setPassed(at), at + ms - Date.now())
+    return () => clearTimeout(t)
+  }, [at, ms])
+  return at !== null && passed === at
+}
+
+/**
+ * Hearing, waiting for words Whisper is late with, quiet for {@link SILENT_MS}
+ * while listening, or the mic is off.
+ */
 function useCaptionState(heardAt: number): State {
   const listening = useTranscriptStore((s) => s.isTranscribing || s.isStarting)
-  // The heardAt the silence timer last ran out on. Words arriving move heardAt
-  // on, so the piece is hearing again without a reset.
-  const [silentAt, setSilentAt] = useState<number | null>(null)
-  useEffect(() => {
-    if (!listening) return
-    const t = setTimeout(() => setSilentAt(heardAt), heardAt + SILENT_MS - Date.now())
-    return () => clearTimeout(t)
-  }, [listening, heardAt])
+  const failed = useTranscriptStore((s) => s.connectionStatus === "error")
+  const voiceAt = useVoiceAt(heardAt)
+  const quiet = usePassed(listening ? heardAt : null, SILENT_MS)
+  const givenUp = usePassed(listening ? voiceAt : null, BEHIND_MS)
   if (!listening) return "off"
-  return silentAt === heardAt ? "silent" : "hearing"
+  if (!quiet) return "hearing"
+  return voiceAt !== null && !givenUp && !failed ? "waiting" : "silent"
 }
 
 /** The latest words: the last final line and what is still coming in. */
@@ -61,6 +99,7 @@ function clock(at: number): string {
 
 const STATUS: Record<State, string> = {
   hearing: "Hearing",
+  waiting: "Waiting for words",
   silent: "Not hearing",
   off: "Mic is off",
 }
@@ -80,7 +119,7 @@ export function CaptionsPiece() {
 
   const quiet =
     state === "off"
-      ? "Turn the mic on to see what Hark hears."
+      ? "Press Start listening to see what Hark hears."
       : state === "silent"
         ? `Nothing heard since ${clock(heardAt)}`
         : words

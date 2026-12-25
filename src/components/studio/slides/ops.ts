@@ -2,6 +2,7 @@
  * Pure element-list operations for the Slides designer. The store applies
  * them through `commitElements`, so every one is a single undo step.
  */
+import { GAP } from "@/stores/presentation/new-parts"
 import type { SlideElement, TextElement } from "@/types/presentation"
 import { SLIDE_H, SLIDE_W } from "@/types/presentation"
 import { align, distribute, normalizeDeg, type AlignMode } from "../geometry"
@@ -104,14 +105,14 @@ export function restackEls(els: SlideElement[], ids: string[], move: StackMove):
   const next = [...order]
   if (move === "forward") {
     for (let i = next.length - 2; i >= 0; i--) {
-      if (want.has(next[i].id) && !want.has(next[i + 1].id)) {
-        ;[next[i], next[i + 1]] = [next[i + 1], next[i]]
+      if (want.has(next[i]!.id) && !want.has(next[i + 1]!.id)) {
+        ;[next[i], next[i + 1]] = [next[i + 1]!, next[i]!]
       }
     }
   } else {
     for (let i = 1; i < next.length; i++) {
-      if (want.has(next[i].id) && !want.has(next[i - 1].id)) {
-        ;[next[i], next[i - 1]] = [next[i - 1], next[i]]
+      if (want.has(next[i]!.id) && !want.has(next[i - 1]!.id)) {
+        ;[next[i], next[i - 1]] = [next[i - 1]!, next[i]!]
       }
     }
   }
@@ -124,7 +125,7 @@ export function moveLayer(els: SlideElement[], id: string, toTopIndex: number): 
   const from = topFirst.findIndex((e) => e.id === id)
   if (from === -1) return els
   const [moved] = topFirst.splice(from, 1)
-  topFirst.splice(Math.max(0, Math.min(toTopIndex, topFirst.length)), 0, moved)
+  topFirst.splice(Math.max(0, Math.min(toTopIndex, topFirst.length)), 0, moved!)
   return renumber(els, topFirst.reverse())
 }
 
@@ -133,10 +134,14 @@ function renumber(els: SlideElement[], bottomFirst: SlideElement[]): SlideElemen
   return els.map((e) => (e.zIndex === z.get(e.id) ? e : { ...e, zIndex: z.get(e.id)! }))
 }
 
-/** Copies with new ids, shifted by `offset`. Groups stay together under new group ids. */
+/**
+ * Copies with new ids, shifted by `offset`, back to front, so they stack as
+ * the originals do. Groups stay together under new group ids.
+ */
 export function cloneEls(source: SlideElement[], offset: number): SlideElement[] {
   const groups = new Map<string, string>()
-  return source.map((e) => {
+  const backToFront = [...source].sort((a, b) => a.zIndex - b.zIndex)
+  return backToFront.map((e) => {
     const copy = structuredClone(e)
     copy.id = newId()
     copy.x += offset
@@ -148,6 +153,27 @@ export function cloneEls(source: SlideElement[], offset: number): SlideElement[]
     delete copy.locked
     return copy
   })
+}
+
+/**
+ * A new text box where its words don't cover others: in its own place, or else
+ * below the boxes in the way. With no room there it sits a step to the side, as a copy does.
+ */
+export function clearOfText(
+  el: TextElement,
+  there: SlideElement[],
+  size: { w: number; h: number },
+): TextElement {
+  const text = there.filter((e) => e.type === "text" && !e.hidden).sort((a, b) => a.y - b.y)
+  let y = el.y
+  for (const t of text)
+    if (t.x < el.x + el.w && t.x + t.w > el.x && t.y < y + el.h && t.y + t.h > y)
+      y = t.y + t.h + GAP
+  if (y === el.y) return el
+  if (y + el.h <= size.h) return { ...el, y }
+  let step = GAP
+  while (text.some((t) => t.x === el.x + step && t.y === el.y + step)) step += GAP
+  return { ...el, x: el.x + step, y: el.y + step }
 }
 
 export function nudgeEls(
@@ -287,26 +313,4 @@ export function elementLabel(el: SlideElement): string {
   if (el.shape === "ellipse") return "Circle"
   if (el.shape === "line") return "Line"
   return "Shape"
-}
-
-/** Kit text boxes that together make one series title, read as one caption. */
-const LOCKUP_NAMES = new Set(["Series title", "Series title connector"])
-
-/** The caption for a slide in the strip and grid: its first line of text. */
-export function slideTitle(elements: SlideElement[]): string {
-  const texts = elements
-    .filter((e): e is TextElement => e.type === "text" && e.text.trim().length > 0)
-    .sort((a, b) => a.y - b.y || b.fontSize - a.fontSize)
-  const lockup = texts.filter((e) => e.name && LOCKUP_NAMES.has(e.name))
-  if (lockup.length > 1) {
-    const ordered = [...lockup].sort((a, b) => (Math.abs(a.y - b.y) < 30 ? a.x - b.x : a.y - b.y))
-    const raw = ordered.map((e) => e.text.trim()).join(" ")
-    const titled = raw.replace(/^[a-z]/, (c) => c.toUpperCase())
-    return titled.length > 24 ? `${titled.slice(0, 23)}…` : titled
-  }
-  // The biggest text near the top usually names the slide.
-  const best = [...texts].sort((a, b) => b.fontSize - a.fontSize)[0] ?? texts[0]
-  if (!best) return "Untitled"
-  const line = best.text.trim().split("\n")[0]
-  return line.length > 24 ? `${line.slice(0, 23)}…` : line
 }

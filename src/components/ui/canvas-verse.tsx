@@ -1,10 +1,10 @@
 import { useRef, useEffect, useState, useCallback, memo } from "react"
 import { useReducedMotion } from "motion/react"
-import { animate } from "motion"
 import { renderVerse } from "@/lib/verse-renderer"
 import { ensureThemeImages } from "@/lib/theme-images"
 import { ensureThemeFonts } from "@/lib/theme-fonts"
 import { ThemeVideoBackground } from "@/components/broadcast/theme-video-background"
+import { useTextReveal } from "@/components/broadcast/use-text-reveal"
 import type { BroadcastTheme, VerseRenderData } from "@/types"
 import { cn } from "@/lib/utils"
 
@@ -80,39 +80,26 @@ export const CanvasVerse = memo(function CanvasVerse({
   }, [theme, verse, containerWidth, layer, revealActive])
 
   // Preload background and overlay images so the renderer finds them in the
-  // cache, and paint again once the theme's web fonts load.
+  // cache, and paint again once the theme's web fonts load. One that comes in
+  // after the theme or verse has changed must not paint the old one back.
   useEffect(() => {
-    ensureThemeImages(theme, imageCacheRef.current, draw)
     let alive = true
-    ensureThemeFonts(theme, () => {
+    const repaint = () => {
       if (alive) draw()
-    })
+    }
+    ensureThemeImages(theme, imageCacheRef.current, repaint)
+    ensureThemeFonts(theme, repaint)
     return () => {
       alive = false
     }
   }, [theme, draw])
 
-  // Redraw when the theme, verse or container size changes. During a text
-  // reveal, a motion tween drives the progress instead of a single paint.
-  useEffect(() => {
-    if (!revealActive) {
-      progressRef.current = 1
-      draw()
-      return
-    }
-    progressRef.current = 0
-    draw()
-    const controls = animate(0, 1, {
-      duration: (theme.textReveal?.durationMs ?? 1200) / 1000,
-      ease: "linear",
-      delay: revealDelaySeconds,
-      onUpdate: (p) => {
-        progressRef.current = p
-        draw()
-      },
-    })
-    return () => controls.stop()
-  }, [draw, theme, revealActive, revealDelaySeconds])
+  // Redraws when the theme, verse or container size changes.
+  useTextReveal(draw, progressRef, {
+    active: revealActive,
+    seconds: (theme.textReveal?.durationMs ?? 1200) / 1000,
+    delaySeconds: revealDelaySeconds,
+  })
 
   return (
     <div ref={containerRef} className={cn("relative w-full overflow-hidden rounded-md", className)}>

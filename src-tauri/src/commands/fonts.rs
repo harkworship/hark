@@ -5,11 +5,19 @@
 //! Fonts that came with decks are listed too: Hark loads them into every window.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
-/// All unique font-family names installed on the system, sorted.
+use crate::state::off_main;
+
+/// All unique font-family names installed on the system, sorted. Reading them
+/// opens every font file on the computer, so it runs off the main thread.
 #[tauri::command]
-#[expect(clippy::needless_pass_by_value, reason = "Tauri command extractors require pass-by-value")]
-pub fn list_system_fonts(app: tauri::AppHandle) -> Vec<String> {
+pub async fn list_system_fonts<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Result<Vec<String>, String> {
+    let root = super::decks::root(&app).ok();
+    off_main("Hark couldn't read this computer's fonts.", move || Ok(families(root))).await
+}
+
+fn families(root: Option<PathBuf>) -> Vec<String> {
     let mut db = fontdb::Database::new();
     db.load_system_fonts();
 
@@ -22,7 +30,7 @@ pub fn list_system_fonts(app: tauri::AppHandle) -> Vec<String> {
             }
         }
     }
-    if let Ok(root) = super::decks::root(&app) {
+    if let Some(root) = root {
         for (entry, _) in hark_decks::app_fonts(&root) {
             families.insert(entry.family);
         }
