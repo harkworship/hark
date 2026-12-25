@@ -536,6 +536,19 @@ describe("schedule live flow", () => {
       expect(snapshot().live?.text).toBe("twi c")
     })
 
+    it("follows a part in the second language alone to the slide that starts with it", () => {
+      useSettingsStore.setState({ wordSize: 200 })
+      useBroadcastStore.setState({
+        themes: [{ ...plain, song: { ...plain.song, linesPerSlide: 2 } }],
+      })
+      scheduleActions.cueSong(short, 2, { displayMode: "both", sibling: twi })
+      scheduleActions.commitLive()
+      expect(snapshot().live?.text).toBe("twi c")
+      // Two lines a slide: Twi c and d are the second of three slides now.
+      useSettingsStore.setState({ wordSize: 100 })
+      expect(useScheduleStore.getState().liveSlideIndex).toBe(1)
+    })
+
     it("goes on from the top of a fixed-size hymn the square screen cuts off", () => {
       useBroadcastStore.setState({
         themes: [{ ...plain, song: { ...plain.song, autoFit: false } }],
@@ -1017,6 +1030,17 @@ describe("scripture passages", () => {
     useScheduleStore.getState().addScripture([v(16), v(17), v(18)], "John 3:16–18")
     expect(useScheduleStore.getState().findDuplicateScripture(43, 3, 17)).toBe(0)
     expect(useScheduleStore.getState().findDuplicateScripture(43, 3, 99)).toBe(-1)
+  })
+
+  it("gives a chapter's row the verse heard next, and says when there is no such row", () => {
+    const schedule = () => useScheduleStore.getState()
+    schedule().addScripture([v(1)], "John 3", { isChapterOnly: true })
+    expect(schedule().updateEarlyRef([{ ...v(1), book_number: 41 }], "Mark 3:1")).toBe(false)
+    expect(schedule().updateEarlyRef([v(16)], "John 3:16")).toBe(true)
+    expect(schedule().items).toMatchObject([{ reference: "John 3:16", verses: [{ verse: 16 }] }])
+    // The row names its verse now, so the next one heard doesn't take its place.
+    expect(schedule().updateEarlyRef([v(17)], "John 3:17")).toBe(false)
+    expect(schedule().items).toHaveLength(1)
   })
 })
 

@@ -96,6 +96,10 @@ describe("program video", () => {
     expect(el().getAttribute("src")).toBe("asset://clip.mp4")
     playTo(3)
     expect(getProgress()).toEqual({ currentTime: 3, duration: 10 })
+    // The next clip starts at nothing, not at the last one's place.
+    useBroadcastStore.setState({ programMedia: clip({ id: "v2", src: "asset://two.mp4" }) })
+    expect(getProgress()).toEqual({ currentTime: 0, duration: 0 })
+    playTo(4)
     useBroadcastStore.setState({ programMedia: null })
     expect(getProgress()).toEqual({ currentTime: 0, duration: 0 })
   })
@@ -532,6 +536,32 @@ describe("program video", () => {
       vi.advanceTimersByTime(9_999)
       expect(advance).not.toHaveBeenCalled()
       vi.advanceTimersByTime(1)
+      expect(advance).toHaveBeenCalledTimes(1)
+    })
+
+    it("still ends when Mute is pressed while it waits for the output's end", () => {
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
+      outputStarted()
+      el().dispatchEvent(new Event("ended"))
+      useBroadcastStore.getState().setProgramMedia({ mute: true })
+      expect(advance).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(10_000)
+      expect(advance).toHaveBeenCalledTimes(1)
+    })
+
+    it("lets the next clip play through when it airs while the last one waits for its end", () => {
+      const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
+      useBroadcastStore.getState().setProgram(null, clip({ onEnd: "next" }))
+      outputStarted()
+      el().dispatchEvent(new Event("ended"))
+      useBroadcastStore
+        .getState()
+        .setProgram(null, clip({ id: "v2", src: "asset://two.mp4", onEnd: "next" }))
+      outputStarted("v2")
+      vi.advanceTimersByTime(20_000)
+      expect(advance).not.toHaveBeenCalled()
+      outputEnded("v2")
       expect(advance).toHaveBeenCalledTimes(1)
     })
 

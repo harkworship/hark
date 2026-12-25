@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type {
   MediaItem,
+  Presentation,
   PresentationScheduleItem,
   Slide,
   Song,
@@ -100,6 +101,15 @@ describe("Page Down and Page Up in the schedule", () => {
     expect(rows).toEqual([0, 1, 2, 2, 1, 0, 0])
   })
 
+  it("puts the only row in Preview when there is just one", () => {
+    useScheduleStore.setState({ items: schedule().items.slice(0, 1) })
+    scheduleActions.nextItem()
+    expect(words("preview")).toBe("hymn 1 verse 1")
+    scheduleActions.clearCue()
+    scheduleActions.prevItem()
+    expect(words("preview")).toBe("hymn 1 verse 1")
+  })
+
   it("only change Preview", () => {
     scheduleActions.nextItem()
     scheduleActions.nextItem()
@@ -173,6 +183,13 @@ describe("a row dragged in the schedule", () => {
     for (const id of [1, 2, 3]) schedule().addSong(hymn(id))
     schedule().moveItem(schedule().items[from].id, to)
     expect(schedule().items.map((i) => (i as SongScheduleItem).songId)).toEqual(order)
+  })
+
+  it("changes nothing when the row went while it was held", () => {
+    for (const id of [1, 2]) schedule().addSong(hymn(id))
+    const before = schedule().items
+    schedule().moveItem("gone", 0)
+    expect(schedule().items).toEqual(before)
   })
 })
 
@@ -346,6 +363,18 @@ describe("removing the row that is on screen", () => {
     expect(words("program")).toBe("hymn 1 verse 1")
   })
 
+  it("keeps the row that is picked when another one goes", () => {
+    for (const id of [1, 2, 3]) schedule().addSong(hymn(id))
+    const [first, second, third] = schedule().items
+    scheduleActions.selectItem(second.id)
+    schedule().removeItem(first.id)
+    expect(schedule().activeItemId).toBe(second.id)
+    scheduleActions.nextItem()
+    expect(schedule().activeItemId).toBe(third.id)
+    schedule().removeItem(third.id)
+    expect(schedule().activeItemId).toBeNull()
+  })
+
   it("holds a video's last frame, and says its row is gone, not that the rest are", () => {
     const clip = { id: "m1", name: "Welcome", kind: "video", src: "/w.mp4" } as unknown as MediaItem
     schedule().addMedia(clip)
@@ -363,6 +392,18 @@ describe("removing the row that is on screen", () => {
       }),
     )
     said.mockRestore()
+  })
+})
+
+describe("a picture or deck added by hand", () => {
+  it("isn't marked as added by Hark", () => {
+    schedule().addMedia({ id: "p1", kind: "image", name: "p1" } as MediaItem)
+    schedule().addPresentation({
+      id: "d1",
+      title: "Notices",
+      slides: [] as Slide[],
+    } as Presentation)
+    expect(schedule().items.map((i) => i.source)).toEqual(["manual", "manual"])
   })
 })
 

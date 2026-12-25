@@ -230,6 +230,20 @@ describe("a step that waits for its chapter", () => {
     expect(programWords()).toEqual([verse(4).text])
   })
 
+  it("keeps the steps pressed before and after a Heard show when the last one is newest", async () => {
+    const answer = deferBoth()
+    scheduleActions.showVerse(verse(1), "John 3:1")
+    scheduleActions.liveAdvance(1)
+    void showHeardVerse(HEARD)
+    scheduleActions.liveAdvance(1)
+    answer.chapter(CHAPTER)
+    await flush()
+    expect(programWords()).toEqual([verse(3).text])
+    answer.heard(HEARD_VERSE)
+    await flush()
+    expect(programWords()).toEqual([verse(3).text])
+  })
+
   it("lets a Heard show still loading air when a later step goes nowhere", async () => {
     let heard!: (v: Verse) => void
     invokeMock.mockImplementation((cmd: string) =>

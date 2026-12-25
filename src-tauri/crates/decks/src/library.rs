@@ -193,6 +193,18 @@ mod tests {
         assert_eq!(fs::read_dir(media_dir(dir.path())).unwrap().count(), 1);
     }
 
+    /// One of two decks with the same id would write over the other.
+    #[test]
+    fn two_decks_with_one_id_stop_the_move_before_either_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("presentations-library.json");
+        write_legacy(&legacy, &[deck("a", PNG), deck("b", PNG), deck("a", PNG)]);
+        let why = move_library(dir.path(), &legacy).unwrap_err();
+        assert!(matches!(&why, DeckError::BadLibrary(told) if told.ends_with("id a")), "{why:?}");
+        assert!(legacy.is_file() && !has_index(dir.path()));
+        assert!(!dir.path().join("decks").exists());
+    }
+
     #[test]
     fn nothing_to_move_leaves_everything_alone() {
         let dir = tempfile::tempdir().unwrap();

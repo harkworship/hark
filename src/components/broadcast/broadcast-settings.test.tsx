@@ -500,6 +500,25 @@ describe("the Set up screens window", () => {
     expect(onOpenChange).not.toHaveBeenCalledWith(false)
   })
 
+  it("doesn't ask again when it opens after being closed with the question up", async () => {
+    useOutputStore.setState({ outputOpen: true })
+    await openScreens()
+    await act(async () => paneSwitch().click())
+    expect(document.body.textContent).toContain("Turn off the main screen?")
+    await act(async () => root.render(<div />))
+    await openScreens()
+    expect(document.body.textContent).not.toContain("Turn off the main screen?")
+  })
+
+  it("drops the question when Main goes off another way", async () => {
+    useOutputStore.setState({ outputOpen: true })
+    await openScreens()
+    await act(async () => paneSwitch().click())
+    await act(async () => useOutputStore.setState({ outputOpen: false }))
+    expect(document.body.textContent).not.toContain("Turn off the main screen?")
+    expect(mainSwitch.isAsking()).toBe(false)
+  })
+
   it("turns Main off from Turn off", async () => {
     useOutputStore.setState({ outputOpen: true })
     await openScreens()

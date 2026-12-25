@@ -172,6 +172,24 @@ describe("output visibility", () => {
     expect(useOutputStore.getState().outputOpen).toBe(false)
   })
 
+  it("keeps a hide that lands while it is still asking which display the screen is on", async () => {
+    const stop = startOutputEvents()
+    replies.get("live_output_is_open")!(true)
+    await flush()
+    handlers.get("screen-hidden")!({ payload: "live" })
+    replies.get("live_output_shown_on")!({
+      display: projector,
+      chosen: true,
+      checked: true,
+      on: projector,
+    })
+    await flush()
+    stop()
+
+    expect(useOutputStore.getState().outputOpen).toBe(false)
+    expect(useOutputStore.getState().shownOn.live).toBeNull()
+  })
+
   it("keeps a screen closed when it is hidden on its own while a show waits", async () => {
     const stop = startOutputEvents()
     replies.get("live_output_is_open")!(false)
@@ -589,6 +607,9 @@ describe("a screen window that can't keep up", () => {
     island.reset()
     trouble("stage", "content")
     expect(said()).toEqual(["The stage screen may be behind"])
+    expect(island.get().errors[0].detail).toBe(
+      "Check what it shows. If it's wrong, press Show again, or close Hark and open it again.",
+    )
   })
 
   it("says it once however often it comes in", () => {

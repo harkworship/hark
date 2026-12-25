@@ -128,6 +128,33 @@ describe("a deck whose slide on screen was deleted", () => {
   })
 })
 
+describe("a deck whose slide on screen was hidden and moved in one save", () => {
+  it("goes on from where the slide is now, not from where it was", () => {
+    scheduleActions.takeItem(scheduled().id)
+    // The first slide goes to the end, hidden. Nothing comes after it there.
+    library().upsert(deck("Notices", [TWO, THREE, { ...ONE, hidden: true }]))
+    expect(onScreen()).toBe("s1")
+    scheduleActions.liveAdvance(1)
+    expect(onScreen()).toBe("s1")
+    scheduleActions.liveAdvance(-1)
+    expect(onScreen()).toBe("s3")
+  })
+})
+
+describe("two decks in the schedule when one is saved", () => {
+  it("copies the saved one into its row and leaves the other row as it was", () => {
+    const other = { ...deck("Welcome", [ONE]), id: "d2" }
+    library().upsert(other)
+    scheduled()
+    schedule().addPresentation(other)
+    const [, untouched] = schedule().items
+    library().upsert(deck("Renamed", [ONE, TWO]))
+    const [saved, kept] = schedule().items
+    expect(saved).toMatchObject({ title: "Renamed", slides: [{ id: "s1" }, { id: "s2" }] })
+    expect(kept).toBe(untouched)
+  })
+})
+
 describe("a deck saved twice while Blank holds its slide", () => {
   const onAir = () =>
     programShows(useBroadcastStore.getState(), schedule().liveItem, schedule().liveSlideIndex)
@@ -143,6 +170,17 @@ describe("a deck saved twice while Blank holds its slide", () => {
     useBroadcastStore.getState().toggleBlack()
 
     expect(onScreen()).toBe("s2")
+    expect(onAir()).toBe(true)
+  })
+
+  it("marks the deck's first slide on air again too", () => {
+    scheduleActions.takeItem(scheduled().id)
+    useBroadcastStore.getState().toggleBlack()
+    library().upsert(deck("Notices", [{ ...ONE, hidden: true }, TWO, THREE]))
+    library().upsert(deck("Renamed", [ONE, TWO, THREE]))
+    useBroadcastStore.getState().toggleBlack()
+
+    expect(onScreen()).toBe("s1")
     expect(onAir()).toBe(true)
   })
 

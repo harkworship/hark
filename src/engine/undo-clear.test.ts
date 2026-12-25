@@ -57,6 +57,16 @@ describe("clearing the schedule", () => {
     expect(useBroadcastStore.getState().previewMedia).toBe(previewMedia)
   })
 
+  it("puts the first row back in Preview too", () => {
+    add("a", "b")
+    scheduleActions.selectItem(rowId(0))
+    clearSchedule()
+    expect(useBroadcastStore.getState().previewMedia).toBeNull()
+    undo()
+    expect(useBroadcastStore.getState().previewMedia).toMatchObject({ id: "a" })
+    expect(useScheduleStore.getState().cuedItem).toMatchObject({ media: { id: "a" } })
+  })
+
   it("keeps what was added since, after the rows that came back", () => {
     add("a", "b")
     clearSchedule()
@@ -78,6 +88,17 @@ describe("clearing the schedule", () => {
     expect(useBroadcastStore.getState().programSource).toBe(air)
     expect(useBroadcastStore.getState().previewMedia).toBe(previewMedia)
     expect(useScheduleStore.getState().cuedItem).toMatchObject({ media: { id: "new" } })
+  })
+
+  it("puts a deck back next to another one added since", () => {
+    useScheduleStore.getState().addPresentation(deck("first"))
+    clearSchedule()
+    useScheduleStore.getState().addPresentation(deck("second"))
+    undo()
+    expect(useScheduleStore.getState().items).toMatchObject([
+      { presentationId: "first" },
+      { presentationId: "second" },
+    ])
   })
 
   it("leaves out a deck deleted since the clear", () => {
@@ -129,5 +150,17 @@ describe("clearing Heard today", () => {
     expect(songs()).toEqual([8, 7])
     expect(useDetectionStore.getState().heardAt).toEqual({ ...heardAt, "Mark 1:1": again })
     expect(useDetectionStore.getState().shownAt).toEqual(shownAt)
+  })
+
+  it.each([
+    ["verse", () => useDetectionStore.getState().addDetections([verse("John 3:16")])],
+    ["song", () => useSongDetectionStore.getState().addSongDetections([song(7)])],
+  ])("clears a single %s", (_, hear) => {
+    hear()
+    expect([...verses(), ...songs()]).toHaveLength(1)
+    clearHeardToday()
+    expect([...verses(), ...songs()]).toEqual([])
+    undo()
+    expect([...verses(), ...songs()]).toHaveLength(1)
   })
 })
