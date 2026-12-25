@@ -164,6 +164,28 @@ describe("Shortcuts section", () => {
     expect(host.textContent).not.toContain("already does")
   })
 
+  it("never leaves two actions on one key when one of a swapped pair is reset", () => {
+    act(() => useSettingsStore.setState({ hotkeys: { blank: "Mod+KeyK", findSong: "KeyB" } }))
+    act(() => button("Reset Find a hymn or song").click())
+    expect(useSettingsStore.getState().hotkeys).toEqual({})
+    expect(host.textContent).toContain("“Blank screen” is back on B too.")
+    press({ code: "KeyK", key: "k", ctrlKey: true })
+    expect(black).not.toHaveBeenCalled()
+  })
+
+  it("puts back only the keys a reset has to, however many had moved round", () => {
+    act(() =>
+      useSettingsStore.setState({
+        hotkeys: { blank: "Mod+KeyK", findSong: "Mod+KeyL", openLibrary: "KeyB", help: "KeyG" },
+      }),
+    )
+    act(() => button("Reset Find a hymn or song").click())
+    expect(useSettingsStore.getState().hotkeys).toEqual({ help: "KeyG" })
+    expect(host.textContent).toMatch(
+      /“Blank screen” is back on B too\. “Open the library.*” is back on Ctrl ?L too\./,
+    )
+  })
+
   it("resets one key, and all of them", () => {
     act(() => useSettingsStore.setState({ hotkeys: { blank: "KeyH", help: "KeyG" } }))
     expect(button("Reset all").disabled).toBe(false)
