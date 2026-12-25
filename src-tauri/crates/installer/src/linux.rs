@@ -122,18 +122,29 @@ impl Place {
         copy::clear(&new)?;
         copy::copy(&self.image, &new, tell)?;
         tell(Progress { percent: 99, part: Part::Finishing });
-        fs::set_permissions(&new, fs::Permissions::from_mode(0o755))?;
-        // The biggest icon it has. Menus draw it smaller themselves.
-        write_whole(&icon, &fs::read(self.mounted.join("usr/share/icons/hicolor/256x256@2/apps/Hark.png"))?)?;
-        fs::rename(&new, &image)?;
+        self.finish(&new, &image, &icon).inspect_err(|_| {
+            copy::clear(&new).ok();
+        })?;
         write_whole(&self.folders.menu, menu_entry(&image, &icon, version).as_bytes())?;
         fs::remove_file(&self.folders.in_place).ok();
         Ok(())
     }
 
+    fn finish(&self, new: &Path, image: &Path, icon: &Path) -> io::Result<()> {
+        fs::set_permissions(new, fs::Permissions::from_mode(0o755))?;
+        // The biggest icon it has. Menus draw it smaller themselves.
+        write_whole(icon, &fs::read(self.mounted.join("usr/share/icons/hicolor/256x256@2/apps/Hark.png"))?)?;
+        fs::rename(new, image)
+    }
+
     pub fn remove(&self) -> Result<(), Fault> {
-        copy::clear(&self.folders.menu)?;
-        for file in [self.folders.image(), beside(&self.folders.image()), self.folders.icon()] {
+        // The menu entry goes last. Until then it's the way back to this window.
+        for file in [
+            self.folders.image(),
+            beside(&self.folders.image()),
+            self.folders.icon(),
+            self.folders.menu.clone(),
+        ] {
             copy::clear(&file)?;
         }
         // Stays if someone keeps something of their own in it.
@@ -173,8 +184,10 @@ fn start(program: &Path, args: &[&Path]) -> Result<(), Fault> {
         command.current_dir(home);
     }
     if let Ok(mounted) = env::var("APPDIR") {
-        for (name, value) in env::vars() {
-            match without(&value, &mounted) {
+        for (name, value) in env::vars_os() {
+            // One that isn't text can't be taken apart, and isn't the AppImage's.
+            let Some(value) = value.to_str() else { continue };
+            match without(value, &mounted) {
                 Some(kept) if kept == value => {}
                 Some(kept) => {
                     command.env(name, kept);
@@ -306,6 +319,27 @@ mod tests {
         assert_eq!(place.install("0.2.0", &mut |_| ()), Err(Fault::NotSaved));
         assert_eq!(place.installed_version().as_deref(), Some("0.1.0"));
         assert_eq!(fs::read_to_string(place.folders.image()).unwrap(), "version two");
+    }
+
+    #[test]
+    fn an_install_that_cant_save_the_icon_leaves_no_half_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path());
+        fs::remove_dir_all(&place.mounted).unwrap();
+        assert_eq!(place.install("0.2.0", &mut |_| ()), Err(Fault::NotSaved));
+        assert_eq!(fs::read_dir(&place.folders.app).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_hark_that_cant_be_removed_stays_in_the_menu() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = place(dir.path());
+        place.install("0.1.0", &mut |_| ()).unwrap();
+        fs::set_permissions(&place.folders.app, fs::Permissions::from_mode(0o555)).unwrap();
+        let removed = place.remove();
+        fs::set_permissions(&place.folders.app, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(removed, Err(Fault::NoFolder));
+        assert_eq!(place.installed_version().as_deref(), Some("0.1.0"));
     }
 
     #[test]

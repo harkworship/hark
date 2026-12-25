@@ -108,25 +108,19 @@ impl Place {
 
     /// Copies beside the Hark that's there, and only then swaps them.
     fn install_in(&self, folder: &Path, tell: &mut dyn FnMut(Progress)) -> Result<(), Fault> {
-        let (app, new, old) = (folder.join(APP), folder.join(".Hark-new"), folder.join(".Hark-old"));
-        copy::clear(&new)?;
+        let new = copy::spare(folder, ".Hark-new");
         copy::copy(&self.app, &new, tell)?;
         tell(Progress { percent: 99, part: Part::Finishing });
-        let swapped = copy::clear(&old).and_then(|()| {
-            if !app.exists() {
-                return fs::rename(&new, &app);
-            }
-            fs::rename(&app, &old)?;
-            fs::rename(&new, &app).inspect_err(|_| {
-                fs::rename(&old, &app).ok();
-            })
-        });
-        if let Err(error) = swapped {
+        // Someone may have opened it while this copied, and it still reads its files.
+        let done = if crate::hark_is_open() {
+            Err(Fault::StillOpen)
+        } else {
+            copy::swap(&new, &folder.join(APP), &copy::spare(folder, ".Hark-old")).map_err(Fault::from)
+        };
+        if done.is_err() {
             copy::clear(&new).ok();
-            return Err(error.into());
         }
-        copy::clear(&old).ok();
-        Ok(())
+        done
     }
 
     #[expect(clippy::unused_self, reason = "Linux can remove Hark, and both are called the same way")]

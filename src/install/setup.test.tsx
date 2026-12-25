@@ -67,7 +67,9 @@ it("offers what fits the copy that's already there", () => {
   expect(host.textContent).toContain("This replaces version 0.1.0.")
   expect(buttons()).toEqual(["NDI terms", "Update"])
   show({ ...MAC, installed: { version: "0.2.0", is: "same" } })
-  expect(buttons()).toEqual(["NDI terms", "Reinstall", "Open Hark"])
+  expect(buttons()).toEqual(["NDI terms", "Open Hark", "Reinstall"])
+  show({ ...LINUX, installed: { version: "0.0.0", is: "older" } })
+  expect(host.textContent).toContain("This replaces the Hark that's here.")
   show({ ...MAC, installed: { version: "0.3.0", is: "newer" } })
   expect(host.textContent).toContain("This computer has 0.3.0, which is newer.")
   expect(buttons()).toEqual(["NDI terms", "Open Hark", "Install"])
@@ -98,6 +100,16 @@ it("says what stopped it, and tries again", async () => {
   expect(host.textContent).toContain("Free up 212 MB")
   await press("Try again")
   expect(scene()).toBe("Hark is ready. It's in your Applications folder.")
+})
+
+it("still opens Hark when it can't be put in the apps menu", async () => {
+  invoke.mockRejectedValueOnce({ kind: "no-folder" })
+  show(LINUX)
+  await press("Install")
+  expect(host.textContent).toContain("~/.local/share")
+  expect(buttons()).toEqual(["Just open it", "Try again"])
+  await press("Just open it")
+  expect(invoke).toHaveBeenLastCalledWith("setup_open_in_place")
 })
 
 it("keeps the operator's files unless they tick the box", async () => {

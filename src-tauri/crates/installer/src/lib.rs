@@ -238,8 +238,12 @@ fn setup_remove(app: AppHandle, setup: State<Setup>, delete_files: bool) -> Resu
         .into_iter()
         .flatten()
         {
+            // Clearing a link leaves the folder it leads to, wherever that is.
+            let linked = folder.is_symlink().then(|| folder.canonicalize().ok()).flatten();
             if copy::clear(&folder).is_err() {
                 left = Some(folder);
+            } else if linked.is_some() {
+                left = linked;
             }
         }
         Ok(left.map_or(Files::Deleted, Files::Left))

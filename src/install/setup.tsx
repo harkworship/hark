@@ -41,7 +41,12 @@ const PARTS = {
   bibles: "Copying the Bibles and hymnals",
   finishing: "Finishing",
 }
+/** What an installed Hark says when nobody can tell its version. */
+const UNKNOWN = "0.0.0"
 const KEPT = "Your songs, schedules, slides and settings are kept."
+
+/** Faults that leave Hark's file as it was, so it can still be opened. */
+const INSTALLING = new Set<Fault["kind"]>(["no-room", "no-folder", "not-saved"])
 
 const close = () => void invoke("setup_close")
 
@@ -77,6 +82,7 @@ export function SetupWindow({ about }: { about: About }) {
       files: await invoke("setup_remove", { deleteFiles }),
     }))
   const open = () => void attempt(() => invoke("setup_open"))
+  const openInPlace = () => void attempt(() => invoke("setup_open_in_place"))
 
   switch (page.at) {
     case "start":
@@ -105,7 +111,13 @@ export function SetupWindow({ about }: { about: About }) {
           main={["Remove Hark", remove]}
         />
       ) : (
-        <Start about={about} attempt={attempt} install={install} open={open} />
+        <Start
+          about={about}
+          attempt={attempt}
+          install={install}
+          open={open}
+          openInPlace={openInPlace}
+        />
       )
     case "working":
       return <Working about={about} now={page.now} />
@@ -136,7 +148,11 @@ export function SetupWindow({ about }: { about: About }) {
         <Shell
           about={about}
           {...explain(page.fault, about)}
-          quiet={["Close", close]}
+          quiet={
+            about.in_place && !about.remove && INSTALLING.has(page.fault.kind)
+              ? ["Just open it", openInPlace]
+              : ["Close", close]
+          }
           main={["Try again", page.retry]}
         />
       )
@@ -184,7 +200,7 @@ function explain(fault: Fault, about: About) {
         : {
             scene: "NO_FOLDER",
             heading: "Check your home folder",
-            line: "Hark goes in ~/.local/lib/hark. Make sure you can save there, then try again.",
+            line: "Hark goes in ~/.local/lib and ~/.local/share. Make sure you can save there, then try again.",
           }
     case "not-opened":
       return {
@@ -212,16 +228,16 @@ function Start({
   attempt,
   install,
   open,
+  openInPlace,
 }: {
   about: About
   attempt: (work: () => Promise<Page | void>) => Promise<void>
   install: () => void
   open: () => void
+  openInPlace: () => void
 }) {
   const { installed } = about
-  const inPlace: Action | undefined = about.in_place
-    ? ["Just open it", () => void attempt(() => invoke("setup_open_in_place"))]
-    : undefined
+  const inPlace: Action | undefined = about.in_place ? ["Just open it", openInPlace] : undefined
   const shown = !installed
     ? {
         heading: "Install Hark",
@@ -233,12 +249,13 @@ function Start({
         same: {
           heading: "Hark is installed",
           line: `This version is in ${place(about)}.`,
-          main: ["Open Hark", open] as Action,
-          quiet: ["Reinstall", install] as Action,
+          // A test version can have the same number as the one before it.
+          main: ["Reinstall", install] as Action,
+          quiet: ["Open Hark", open] as Action,
         },
         older: {
           heading: "Update Hark",
-          line: `This replaces version ${installed.version}. ${KEPT}`,
+          line: `This replaces ${installed.version === UNKNOWN ? "the Hark that's here" : `version ${installed.version}`}. ${KEPT}`,
           main: ["Update", install] as Action,
           quiet: undefined,
         },

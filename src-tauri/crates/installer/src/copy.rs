@@ -3,6 +3,8 @@
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::Path;
+#[cfg(any(target_os = "macos", test))]
+use std::path::PathBuf;
 
 use serde::Serialize;
 
@@ -90,6 +92,31 @@ pub fn clear(path: &Path) -> io::Result<()> {
         Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }
+}
+
+/// A hidden name in `folder` for something that won't stay there. What an
+/// earlier installer left under it goes first. When that won't go, because it
+/// belongs to another account, the next name does.
+#[cfg(any(target_os = "macos", test))]
+pub fn spare(folder: &Path, name: &str) -> PathBuf {
+    let first = folder.join(name);
+    let others = (2..10).map(|n| folder.join(format!("{name}-{n}")));
+    std::iter::once(first.clone()).chain(others).find(|path| clear(path).is_ok()).unwrap_or(first)
+}
+
+/// Puts `new` where `place` is, or leaves what was there as it was. The old one
+/// is deleted after that, and it doesn't matter when it can't be.
+#[cfg(any(target_os = "macos", test))]
+pub fn swap(new: &Path, place: &Path, old: &Path) -> io::Result<()> {
+    if !place.exists() {
+        return fs::rename(new, place);
+    }
+    fs::rename(place, old)?;
+    fs::rename(new, place).inspect_err(|_| {
+        fs::rename(old, place).ok();
+    })?;
+    clear(old).ok();
+    Ok(())
 }
 
 /// Copies a file or folder to `to`, which mustn't exist. When it can't, it
@@ -209,6 +236,44 @@ mod tests {
         }
         assert_eq!(copy(&from, &to, &mut |_| ()), Err(Fault::NoFolder));
         assert!(!to.exists());
+    }
+
+    #[test]
+    fn a_hark_that_cant_be_deleted_never_stops_an_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, app) = (dir.path(), dir.path().join("Hark.app"));
+        let mut locked = Vec::new();
+        for version in ["1", "2", "3"] {
+            let new = spare(folder, ".Hark-new");
+            // Another account's Hark: its files can't be deleted from this one.
+            fs::create_dir_all(new.join("Contents")).unwrap();
+            fs::write(new.join("Contents/version"), version).unwrap();
+            fs::set_permissions(new.join("Contents"), fs::Permissions::from_mode(0o555)).unwrap();
+            let old = spare(folder, ".Hark-old");
+            swap(&new, &app, &old).unwrap();
+            assert_eq!(fs::read_to_string(app.join("Contents/version")).unwrap(), version);
+            assert!(!new.exists());
+            locked.push(old);
+        }
+        assert_eq!(locked[1], folder.join(".Hark-old"));
+        assert_eq!(locked[2], folder.join(".Hark-old-2"));
+
+        // The account they belong to clears them away.
+        for hark in [&locked[1], &locked[2], &app] {
+            fs::set_permissions(hark.join("Contents"), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert_eq!(spare(folder, ".Hark-old"), folder.join(".Hark-old"));
+        assert!(!locked[1].exists());
+    }
+
+    #[test]
+    fn a_swap_that_fails_leaves_the_hark_that_was_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("Hark.app");
+        fs::create_dir(&app).unwrap();
+        swap(&dir.path().join("missing"), &app, &dir.path().join(".Hark-old")).unwrap_err();
+        assert!(app.is_dir());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     /// Linux has a file that is always full.
