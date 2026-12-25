@@ -126,6 +126,9 @@ export const SlideMenuButton = memo(function SlideMenuButton({
   )
 })
 
+/** On a narrow stage the sizes in the menu do the zooming, and the slides get the room. */
+const ZOOM_STEP = "rounded-full @max-[640px]/stage:hidden"
+
 /** − Fit + with a menu of fixed sizes on the middle label. */
 export function ZoomControl({
   label,
@@ -152,7 +155,7 @@ export function ZoomControl({
         <Button
           variant="ghost"
           size="icon-sm"
-          className="rounded-full"
+          className={ZOOM_STEP}
           aria-label="Zoom out"
           onClick={onOut}
           disabled={!canOut}
@@ -168,7 +171,7 @@ export function ZoomControl({
           <button
             type="button"
             aria-label={`Zoom ${label}. Pick a size`}
-            className="h-8 min-w-14 rounded-full px-2 text-[14px] font-medium text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"
+            className="relative z-1 h-8 min-w-14 rounded-full px-2 text-[14px] font-medium text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"
           >
             {label}
           </button>
@@ -178,7 +181,7 @@ export function ZoomControl({
         <Button
           variant="ghost"
           size="icon-sm"
-          className="rounded-full"
+          className={ZOOM_STEP}
           aria-label="Zoom in"
           onClick={onIn}
           disabled={!canIn}
@@ -479,19 +482,21 @@ export function PageStrip() {
           Add slide
         </button>
       </Tip>
-      <Button
-        variant="secondary"
-        size="sm"
-        onClick={() => {
-          // A side panel has nothing to set in the grid. The grid opens on the
-          // slide on the canvas, not on one picked before it.
-          studioUi.set({ view: "grid", panel: null, slideSel: [] })
-          refocusIfLost()
-        }}
-      >
-        <LayoutGridIcon />
-        Grid view
-      </Button>
+      <Tip label="See every slide at once">
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => {
+            // A side panel has nothing to set in the grid. The grid opens on the
+            // slide on the canvas, not on one picked before it.
+            studioUi.set({ view: "grid", panel: null, slideSel: [] })
+            refocusIfLost()
+          }}
+        >
+          <LayoutGridIcon />
+          <span className="@max-[640px]/stage:sr-only">Grid view</span>
+        </Button>
+      </Tip>
       <CanvasZoom />
       <span className="sr-only" role="status">
         {said}

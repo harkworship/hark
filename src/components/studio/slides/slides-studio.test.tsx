@@ -291,6 +291,15 @@ describe("SlidesStudio", () => {
   // jsdom has no layout, so these check the classes that keep the 1024 wide
   // window readable: the stage label and the hint row.
   describe("narrow stage", () => {
+    it("gives the slide strip the room of the zoom steps and Grid view's words", () => {
+      const step = "@max-[640px]/stage:hidden"
+      expect(get("button", "Zoom in").className).toContain(step)
+      expect(get("button", "Zoom out").className).toContain(step)
+      expect(get("button", /^Zoom .*Pick a size/).className).not.toContain(step)
+      const grid = get("button", "Grid view")
+      expect(grid.querySelector("span")!.className).toContain("@max-[640px]/stage:sr-only")
+    })
+
     it("keeps the slide label whole and gives it a short form", () => {
       const stage = get("main", "Slide")
       expect(stage.className).toContain("@container/stage")
