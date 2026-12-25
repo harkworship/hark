@@ -1,5 +1,12 @@
 {
   "bundle": {
-    "licenseFile": "EULA-NDI.txt"
+    "licenseFile": "EULA-NDI.txt",
+    "windows": {
+      "nsis": {
+        "template": "windows/installer.nsi",
+        "installerIcon": "icons/icon.ico",
+        "installerHooks": "windows/hooks.nsh"
+      }
+    }
   }
 }
