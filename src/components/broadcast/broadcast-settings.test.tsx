@@ -446,6 +446,10 @@ describe("the Set up screens window", () => {
     await act(async () => root.render(<BroadcastSettings open onOpenChange={() => {}} tab="ndi" />))
     expect(tabEl("ndi").getAttribute("aria-selected")).toBe("true")
     expect(document.getElementById("screens-pane-title")?.textContent).toBe("NDI stream")
+    // The arrows its foot names work at once.
+    expect(document.activeElement).toBe(tabEl("ndi"))
+    await key(tabEl("ndi"), "ArrowUp")
+    expect(tabEl("stage").getAttribute("aria-selected")).toBe("true")
   })
 
   it("changes the panel with the arrow keys, Home and End", async () => {

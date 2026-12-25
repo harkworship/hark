@@ -77,6 +77,11 @@ export function BroadcastSettings({
         flush
         showCloseButton={false}
         onCloseAutoFocus={onCloseAutoFocus}
+        onOpenAutoFocus={(e) => {
+          // The chosen screen, so the arrows walk the screens at once.
+          e.preventDefault()
+          document.getElementById(`screens-tab-${tab}`)?.focus()
+        }}
         onEscapeKeyDown={(e) => {
           // Esc closes the ask first, and the window on the next press.
           if (mainSwitch.isAsking()) {
@@ -299,7 +304,8 @@ function ScreenPane({
 
       {selected === "main" && <MainOffAsk main={main} />}
 
-      <div className="flex min-h-0 flex-1 gap-6">
+      {/* It never shrinks below its fields, so with the ask up the pane scrolls. */}
+      <div className="flex flex-1 gap-6">
         <div className="flex min-w-0 flex-1 flex-col justify-center">
           <ScreenPicture screen={selected} displays={displays} />
         </div>
