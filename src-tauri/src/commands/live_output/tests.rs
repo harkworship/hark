@@ -164,6 +164,18 @@ fn a_followed_move_is_kept() {
     assert_eq!(slot, Some(shown(&now, Some(now.clone()))));
 }
 
+/// The system put the window on the laptop. The projector moving in the layout
+/// doesn't move it off, or a reload would take the laptop for a covered room.
+#[test]
+fn a_followed_move_leaves_a_window_found_on_another_display_there() {
+    let was = display(Some("Epson"), 1920);
+    let now = display(Some("Epson"), 3840);
+    let laptop = display(Some("Built-in"), 0);
+    let mut slot = Some(shown(&was, Some(laptop.clone())));
+    assert!(follow_move(&mut slot, &was, now.clone()));
+    assert_eq!(slot, Some(shown(&now, Some(laptop))));
+}
+
 #[test]
 fn a_follow_from_an_older_display_loses_to_a_newer_show() {
     let older = display(Some("Epson"), 1920);

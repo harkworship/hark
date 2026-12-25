@@ -638,19 +638,24 @@ mod tests {
     }
 
     #[test]
-    fn oversized_pictures_are_refused() {
-        // A PNG header claiming 10000 x 10000.
-        let mut png = png_of(&photo(2, 2));
-        png[16..20].copy_from_slice(&10_000u32.to_be_bytes());
-        png[20..24].copy_from_slice(&10_000u32.to_be_bytes());
+    fn pictures_over_64_megapixels_are_refused_before_they_are_opened() {
         let req = Req {
-            path: "a.png".into(),
+            path: "a.bmp".into(),
             crop: None,
             duotone: None,
             raw: false,
             max_w: 10.0,
             max_h: 10.0,
         };
-        assert!(prepare_image(&png, "a.png", &req).is_err());
+        // Only the start of a bitmap, so opening it would fail with another reason.
+        let refused = |w: u32| {
+            let mut bmp = b"BM\0\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0".to_vec();
+            bmp.extend([w, 8_000].into_iter().flat_map(u32::to_le_bytes));
+            bmp.extend([1, 0, 24, 0]);
+            bmp.resize(54, 0);
+            prepare_image(&bmp, "a.bmp", &req).err().is_some_and(|why| why.contains("64 megapixels"))
+        };
+        assert!(refused(8_001));
+        assert!(!refused(8_000));
     }
 }

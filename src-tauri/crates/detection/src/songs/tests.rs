@@ -515,6 +515,10 @@ fn an_installed_title_beside_a_hymn_number_is_heard_with_it() {
         ("Hymn 14, not Amazing Grace.", "14"),
         ("Hymn 14, amazing grace is ours in Christ.", "14"),
         ("Hymn 14. Praise the Lord!", "14"),
+        // It goes with the other number, not with the hymn.
+        ("Hymn 14, and on page 20, Amazing Grace.", "14"),
+        ("Hymn 20, Amazing Grace, sorry, hymn 14.", "14"),
+        ("Amazing Grace, that's number 20, sorry, hymn 14.", "14"),
     ] {
         assert_eq!(heard(said), meant, "{said}");
     }

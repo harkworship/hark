@@ -278,6 +278,21 @@ fn a_failed_load_returns_the_error_and_never_connects() {
     assert!(rx.try_recv().is_err());
 }
 
+/// The end of an utterance first in line, as after a pause: the speech behind it goes, or the
+/// utterance would never end and the slow computer would have three chunks to decode.
+#[tokio::test]
+async fn behind_a_closing_marker_the_oldest_speech_goes_and_the_marker_stays() {
+    let work = Arc::new(WorkQueue::default());
+    let (events, _heard) = mpsc::channel(8);
+    let ready = AtomicBool::new(true);
+    let limit = Limit::Chunks(QUEUED_CHUNKS);
+    DecodeQueue::new(work.clone(), &events, &ready).push_end();
+    assert!(!work.push(chunk(1), limit));
+    assert!(!work.push(chunk(2), limit));
+    assert!(work.push(chunk(3), limit));
+    assert_eq!(queued_starts(&work), [0, 2, 3]);
+}
+
 /// A chunk of `seconds` of audio.
 fn secs(seconds: usize) -> Vec<f32> {
     vec![0.1; seconds * 16_000]

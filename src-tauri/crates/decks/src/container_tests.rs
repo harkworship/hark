@@ -361,6 +361,39 @@ fn an_entry_bigger_than_it_claims_stops_the_import() {
     }
 }
 
+/// Make the file's list of what it holds claim `size` bytes for the entry `name`, however large.
+fn claim_large(bytes: &mut Vec<u8>, name: &str, size: u64) {
+    let named = bytes.windows(name.len()).rposition(|w| w == name.as_bytes()).unwrap();
+    let entry = named - 46;
+    assert_eq!(bytes[entry..entry + 4], *b"PK\x01\x02");
+    assert_eq!(bytes[entry + 30..entry + 32], [0, 0], "no extra field yet");
+    bytes[entry + 24..entry + 28].fill(0xff);
+    bytes[entry + 30] = 12;
+    let list_size = bytes.len() - 22 + 12;
+    bytes[list_size] += 12;
+    let extra = [&[1, 0, 8, 0][..], &size.to_le_bytes()].concat();
+    bytes.splice(named + name.len()..named + name.len(), extra);
+}
+
+#[test]
+fn a_deck_that_unpacks_to_over_8_gb_is_refused_before_it_is_written() {
+    let picture = "media/0123456789abcdef.png";
+    let mut entries = basics(3);
+    let most = 8 * 1024 * 1024 * 1024 - entries[2].1.len() as u64;
+    entries.push((picture, b"fine".to_vec(), false));
+    let open = |size: u64| {
+        let root = tempfile::tempdir().unwrap();
+        let mut bytes = build_zip(&entries);
+        claim_large(&mut bytes, picture, size);
+        let refused = import_bytes(root.path(), &bytes).err().map(|why| why.to_string());
+        (refused, files_under(root.path()).len())
+    };
+    assert_eq!(open(most), (None, 1));
+    let (refused, written) = open(most + 1);
+    assert!(refused.is_some_and(|why| why.contains("larger than Hark will open")));
+    assert_eq!(written, 0);
+}
+
 /// A deck on a USB stick that is pulled out after `reads` more reads.
 struct Stick<'a> {
     file: Cursor<&'a [u8]>,

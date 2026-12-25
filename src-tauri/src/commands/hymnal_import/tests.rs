@@ -645,6 +645,21 @@ fn a_song_that_starts_with_its_own_number_has_no_verse_of_that_number() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// The "1" on top of hymn 1 can be its first verse. Read as the hymn's number, it would
+/// make the first line sung the title and take it out of the verse.
+#[test]
+fn hymn_one_that_opens_on_its_first_verse_keeps_that_verses_first_line() {
+    let dir = temp_dir();
+    std::fs::write(dir.join("1.txt"), "1\nWe walk by faith\nand not by sight\n\n2\nHelp us then\n").unwrap();
+
+    let (songs, errors) = parse_txt_folder(&dir).unwrap();
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!((songs[0].number, songs[0].title.as_str()), (Some(1), "We walk by faith"));
+    let sections: Vec<_> = songs[0].sections.iter().map(|s| (s.label.as_str(), s.text.as_str())).collect();
+    assert_eq!(sections, [("Verse 1", "We walk by faith\nand not by sight"), ("Verse 2", "Help us then")]);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// "12a.txt" is the second hymn numbered 12, not a hymn called "a".
 #[test]
 fn a_letter_after_the_number_in_a_file_name_is_not_the_title() {

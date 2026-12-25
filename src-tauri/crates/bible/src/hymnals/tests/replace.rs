@@ -77,6 +77,28 @@ fn a_corrected_song_keeps_its_id() {
     assert_eq!(held(&db, "user-next"), next);
 }
 
+/// Two tunes of one hymn share its title, so only the number says which is which.
+#[test]
+fn songs_with_one_title_each_keep_their_own_id() {
+    let (db, _b, _u) = fixture();
+    let first = song(Some(1), "Abide with Me", "Fast falls the eventide");
+    let second = song(Some(2), "Abide with Me", "The darkness deepens");
+    db.create_user_hymnal("user-ours", &sample_meta("Our songs"), &[first, second]).unwrap();
+    let ids: Vec<i64> = held(&db, "user-ours").iter().map(|s| s.0).collect();
+
+    // The corrected file lists them the other way round, with one more.
+    let songs = [
+        song(Some(3), "Abide with Me", "Help of the helpless"),
+        song(Some(2), "Abide with Me", "The darkness deepens, Lord"),
+        song(Some(1), "Abide with Me", "Fast falls the even tide"),
+    ];
+    db.replace_user_hymnal("user-ours", &sample_meta("Our songs"), &songs).unwrap();
+
+    let now = held(&db, "user-ours");
+    let number = |id: i64| now.iter().find(|s| s.0 == id).and_then(|s| s.1);
+    assert_eq!((now.len(), number(ids[0]), number(ids[1])), (3, Some(1), Some(2)));
+}
+
 /// A replacement that stops part way leaves the hymnal as it was, name and all.
 #[test]
 fn a_replacement_that_fails_leaves_the_old_hymnal_whole() {
