@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicU32, AtomicU64};
+use std::sync::atomic::AtomicU64;
 
 use serde_json::json;
 
@@ -682,7 +682,7 @@ fn only_a_screen_apart_from_the_operators_display_gives_the_keys_back() {
 #[cfg(target_os = "linux")]
 #[test]
 fn the_keys_are_asked_for_a_few_times_until_the_main_window_has_them() {
-    let rounds = super::wayland::Rounds(AtomicU32::new(0));
+    let rounds = super::wayland::Rounds(0.into());
     assert_eq!([(); 5].map(|()| rounds.another()), [true, true, true, false, false]);
     rounds.start_over();
     assert!(rounds.another());
