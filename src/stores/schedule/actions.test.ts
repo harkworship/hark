@@ -184,6 +184,13 @@ describe("a row dragged in the schedule", () => {
     schedule().moveItem(schedule().items[from].id, to)
     expect(schedule().items.map((i) => (i as SongScheduleItem).songId)).toEqual(order)
   })
+
+  it("changes nothing when the row went while it was held", () => {
+    for (const id of [1, 2]) schedule().addSong(hymn(id))
+    const before = schedule().items
+    schedule().moveItem("gone", 0)
+    expect(schedule().items).toEqual(before)
+  })
 })
 
 describe("a clip on screen", () => {
@@ -354,6 +361,18 @@ describe("removing the row that is on screen", () => {
     expect(words("program")).toBe("hymn 1 verse 2")
     scheduleActions.prevSlide()
     expect(words("program")).toBe("hymn 1 verse 1")
+  })
+
+  it("keeps the row that is picked when another one goes", () => {
+    for (const id of [1, 2, 3]) schedule().addSong(hymn(id))
+    const [first, second, third] = schedule().items
+    scheduleActions.selectItem(second.id)
+    schedule().removeItem(first.id)
+    expect(schedule().activeItemId).toBe(second.id)
+    scheduleActions.nextItem()
+    expect(schedule().activeItemId).toBe(third.id)
+    schedule().removeItem(third.id)
+    expect(schedule().activeItemId).toBeNull()
   })
 
   it("holds a video's last frame, and says its row is gone, not that the rest are", () => {

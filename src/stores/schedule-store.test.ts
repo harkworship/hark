@@ -1031,6 +1031,17 @@ describe("scripture passages", () => {
     expect(useScheduleStore.getState().findDuplicateScripture(43, 3, 17)).toBe(0)
     expect(useScheduleStore.getState().findDuplicateScripture(43, 3, 99)).toBe(-1)
   })
+
+  it("gives a chapter's row the verse heard next, and says when there is no such row", () => {
+    const schedule = () => useScheduleStore.getState()
+    schedule().addScripture([v(1)], "John 3", { isChapterOnly: true })
+    expect(schedule().updateEarlyRef([{ ...v(1), book_number: 41 }], "Mark 3:1")).toBe(false)
+    expect(schedule().updateEarlyRef([v(16)], "John 3:16")).toBe(true)
+    expect(schedule().items).toMatchObject([{ reference: "John 3:16", verses: [{ verse: 16 }] }])
+    // The row names its verse now, so the next one heard doesn't take its place.
+    expect(schedule().updateEarlyRef([v(17)], "John 3:17")).toBe(false)
+    expect(schedule().items).toHaveLength(1)
+  })
 })
 
 describe("updatePresentationItem", () => {

@@ -151,4 +151,16 @@ describe("clearing Heard today", () => {
     expect(useDetectionStore.getState().heardAt).toEqual({ ...heardAt, "Mark 1:1": again })
     expect(useDetectionStore.getState().shownAt).toEqual(shownAt)
   })
+
+  it.each([
+    ["verse", () => useDetectionStore.getState().addDetections([verse("John 3:16")])],
+    ["song", () => useSongDetectionStore.getState().addSongDetections([song(7)])],
+  ])("clears a single %s", (_, hear) => {
+    hear()
+    expect([...verses(), ...songs()]).toHaveLength(1)
+    clearHeardToday()
+    expect([...verses(), ...songs()]).toEqual([])
+    undo()
+    expect([...verses(), ...songs()]).toHaveLength(1)
+  })
 })
