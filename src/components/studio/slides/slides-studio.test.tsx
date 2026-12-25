@@ -1498,6 +1498,21 @@ describe("SlidesStudio", () => {
       expect(box().slice(0, 2)).toEqual([heading, body])
     })
 
+    it("draws every shape on its tile, filled or as an outline", () => {
+      act(() => studioUi.set({ tab: "elements", drawerOpen: true, panel: null }))
+      for (const e of ELEMENTS) {
+        const icon = get("button", `Add ${e.label.toLowerCase()}`).querySelector<HTMLElement>(
+          "span[aria-hidden]",
+        )!
+        const filled = e.make(ps().draft!.master.shapeDefaults).fill !== "transparent"
+        const { background, border } = icon.style
+        expect([background !== "transparent", border.includes("solid")], e.label).toEqual([
+          filled,
+          !filled,
+        ])
+      }
+    })
+
     it("leaves the keys in a field the operator went to while a photo loaded", async () => {
       act(() => studioUi.set({ tab: "uploads", drawerOpen: true, panel: null }))
       click(get("button", "Add Photo to the slide"))
@@ -1902,6 +1917,15 @@ describe("SlidesStudio", () => {
       expect([pressed("Loop"), pressed("Sound")]).toEqual([true, true])
       click(get("button", "Sound"))
       expect(video()).toMatchObject({ loop: true, mute: true })
+    })
+
+    it("widens a shape's border from its slider", () => {
+      act(() => ps().setSelection([shape().id]))
+      const width = () => (shape() as { strokeWidth?: number }).strokeWidth
+      const was = width()!
+      click(get("button", "Border and corners"))
+      key(get("slider", "Border width"), "ArrowRight")
+      expect(width()).toBe(was + 1)
     })
 
     it("offers only Unlock on a locked item, which brings its tools back", () => {
@@ -3927,6 +3951,29 @@ describe("SlidesStudio", () => {
         expect(runs()).toEqual([[{ text: "Hox" }]])
       })
 
+      it("puts a word moved inside the box back in one step", () => {
+        const box = openBox([
+          { runs: [{ text: "Grace to you" }] },
+          { runs: [{ text: "and peace" }] },
+        ])
+        const was = runs()
+        const browser = (inputType: string, edit: () => void) =>
+          act(() => {
+            box.dispatchEvent(new InputEvent("beforeinput", { inputType, bubbles: true }))
+            edit()
+            box.dispatchEvent(new InputEvent("input", { inputType, bubbles: true }))
+          })
+        // The browser takes the word out, moves the caret to the drop, then puts it in.
+        selectWord(box, "to ")
+        browser("deleteByDrag", () => window.getSelection()!.getRangeAt(0).deleteContents())
+        const second = textNodes(box).at(-1)!
+        selectFrom([second, 4])
+        browser("insertFromDrop", () => second.insertData(4, "to "))
+        expect(runs()).toEqual([[{ text: "Grace you" }], [{ text: "and to peace" }]])
+        key(box, "z", { ctrlKey: true })
+        expect(runs()).toEqual(was)
+      })
+
       it("answers the browser's own undo and redo, as from the Edit menu", () => {
         const box = openBox([{ runs: [{ text: "Grace" }] }])
         selectWord(box, "Grace")
@@ -4008,8 +4055,10 @@ describe("SlidesStudio", () => {
         expect(saved()).toBe(typed)
       })
 
-      it("keeps the box open when there is nothing to redo", () => {
+      it("keeps the box open when there is nothing to undo or redo", () => {
         openBox([{ runs: [{ text: "Grace" }] }])
+        press()
+        expect(studioUi.get().editingTextId).toBe(text().id)
         press(true)
         expect(studioUi.get().editingTextId).toBe(text().id)
       })
@@ -4855,6 +4904,20 @@ describe("SlidesStudio", () => {
       expect(photo()).toMatchObject({ x: was.x + 1, y: was.y + 4, w: was.w - 1, h: was.h - 9 })
     })
 
+    it("lays each side's handle along its side, and squares the corners", () => {
+      act(() => ps().addImage("photo.png", 1600, 900))
+      click(get("button", "Crop"))
+      const lies = (at: string) => {
+        const { width, height } = [...studio().querySelectorAll<HTMLElement>("[style]")].find(
+          (e) => e.style.cursor === `${at}-resize`,
+        )!.style
+        return Math.sign(parseFloat(width) - parseFloat(height))
+      }
+      expect(["n", "s"].map(lies)).toEqual([1, 1])
+      expect(["e", "w"].map(lies)).toEqual([-1, -1])
+      expect(["nw", "ne", "sw", "se"].map(lies)).toEqual([0, 0, 0, 0])
+    })
+
     it("moving to another slide ends the crop and leaves no crop bar", () => {
       const ids = order()
       act(() => ps().addImage("photo.png", 1600, 900))
@@ -5132,6 +5195,14 @@ describe("colour panel", () => {
     )
     click(get("button", "Line colour"))
     expect(panelTitle()).toBe("Line colour")
+  })
+
+  it("makes a gradient from the slide's colour, and opens it to edit", () => {
+    act(() => studioUi.set({ tab: "background", drawerOpen: true, panel: null }))
+    expect(slideBackground().type).toBe("solid")
+    click(get("button", "Make your own"))
+    expect(slideBackground().type).toBe("gradient")
+    expect(panelTitle()).toBe("Background")
   })
 
   it("turns a shape's fill into a gradient in one undo step, and back", () => {
