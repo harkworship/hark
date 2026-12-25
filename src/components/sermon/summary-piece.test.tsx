@@ -125,6 +125,11 @@ describe.each([
     expect(host.textContent).toContain("needs a free Hark Cloud account")
     expect(host.textContent).toContain("Signed out of Hark Cloud")
     expect(host.textContent).not.toContain("Listening")
+    // Points can't come before the sign-in, so nothing promises or offers them.
+    expect(host.textContent).not.toContain("150 words")
+    expect(host.textContent).toContain("Sign in and the points show here as the preacher speaks.")
+    act(() => useTranscriptStore.setState({ segments: [{ text: "grace and peace" }] as never }))
+    expect(button("Rewrite now")!.disabled).toBe(true)
     act(() => button("Sign in")!.click())
     expect(useCloudStore.getState().phase).toBe("signingIn")
     expect(host.textContent).toContain("Finish signing in in your browser")

@@ -79,7 +79,7 @@ export function PointRow({
       ) : gone ? null : (
         <>
           <div className="min-w-0 flex-1">
-            <p className="text-sm leading-relaxed text-text">{text}</p>
+            <p className="text-sm leading-relaxed text-text select-text">{text}</p>
             {(i === marks.onAir || (i === marks.preview && marks.newWording)) && (
               <span className="mt-1 flex gap-1.5">
                 {i === marks.onAir && <AirTag />}

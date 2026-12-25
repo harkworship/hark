@@ -5,7 +5,7 @@ import { focusHoldsKeys, keepFocus } from "@/engine/key-focus"
 import { cn } from "@/lib/utils"
 import { EDITING, type PointEditing, type Sermon } from "../summary-editing"
 import { useTranscriptStore } from "@/stores/transcript-store"
-import type { DeckMarks } from "./shared"
+import { isSignedOut, type DeckMarks } from "./shared"
 import { PointRow } from "./point-row"
 
 /** The points, or what to do to get the first ones. */
@@ -53,7 +53,11 @@ export function SummaryPoints({
       {!sermon.enabled && count === 0 && !gone ? (
         <TurnOnSermon turnOn={turnOn} />
       ) : count === 0 && !gone ? (
-        <FirstPoints updating={sermon.status === "updating"} listening={listening} />
+        <FirstPoints
+          updating={sermon.status === "updating"}
+          listening={listening}
+          signedOut={isSignedOut(sermon)}
+        />
       ) : (
         <ol aria-label="Points" className="flex flex-col gap-2">
           {/* Keyed by point, so focus on a row's Edit or Drop follows its
@@ -111,7 +115,15 @@ function TurnOnSermon({ turnOn }: { turnOn: () => void }) {
   )
 }
 
-function FirstPoints({ updating, listening }: { updating: boolean; listening: boolean }) {
+function FirstPoints({
+  updating,
+  listening,
+  signedOut,
+}: {
+  updating: boolean
+  listening: boolean
+  signedOut: boolean
+}) {
   if (updating) {
     return (
       <div aria-hidden className="flex flex-col gap-2">
@@ -126,9 +138,11 @@ function FirstPoints({ updating, listening }: { updating: boolean; listening: bo
   }
   return (
     <p className="max-w-prose text-sm text-text-2">
-      {listening
-        ? "The first points come after about 150 words."
-        : "Start listening and the points show here as the preacher speaks."}
+      {!listening
+        ? "Start listening and the points show here as the preacher speaks."
+        : signedOut
+          ? "Sign in and the points show here as the preacher speaks."
+          : "The first points come after about 150 words."}
     </p>
   )
 }

@@ -8,7 +8,7 @@ import { SummaryThemeDialog } from "../summary-theme-picker"
 import { cn } from "@/lib/utils"
 import { holdFocus, type Sermon } from "../summary-editing"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
-import { plural, type DeckMarks } from "./shared"
+import { isSignedOut, plural, type DeckMarks } from "./shared"
 
 /** Two side columns wide or less, the footer buttons are circles that keep their names. */
 const NARROW_CIRCLE = "piece-narrow:size-8 piece-narrow:px-0!"
@@ -28,6 +28,7 @@ export function SummaryFooter({
   lone: boolean
 }) {
   const updating = sermon.status === "updating"
+  const canRewrite = heardAny && !updating && !isSignedOut(sermon)
   const count = sermon.paragraphs.length
   const dropped = useSermonSummaryStore((s) => s.dropped.length)
   const [pickTheme, setPickTheme] = useState(false)
@@ -49,13 +50,13 @@ export function SummaryFooter({
             : `${plural(count, "point", "points")}. Add to schedule makes a deck. Nothing goes to the screen.`}
       </p>
       <Button
-        ref={updating || !heardAny ? undefined : holdFocus}
+        ref={canRewrite ? holdFocus : undefined}
         variant="outline"
         size="sm"
         className={NARROW_CIRCLE}
         title="Rewrite now"
         onClick={sermon.refreshNow}
-        disabled={updating || !heardAny}
+        disabled={!canRewrite}
       >
         <RefreshCwIcon />
         <span className={NARROW_LABEL}>Rewrite now</span>
