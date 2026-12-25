@@ -2223,6 +2223,11 @@ fn the_next_verse_after_a_verse_is_the_one_after_it() {
     ] {
         assert_eq!(refs(&[verse, then])[1], [next.to_owned()], "{verse} {then}");
     }
+    // One verse on from a range is a single verse, not the old range's end.
+    let mut detector = DirectDetector::new();
+    detector.detect("Mark 4:3-5.");
+    let next = &detector.detect("Then the next verse.")[0].verse_ref;
+    assert_eq!((next.verse_start, next.verse_end), (6, None));
     for (verse, then) in [
         ("Psalm 117:2.", "Now the next verse."),
         ("Romans 12:1.", "Let us sing the next verse."),
