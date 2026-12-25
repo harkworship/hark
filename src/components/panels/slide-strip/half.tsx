@@ -171,12 +171,12 @@ export function SlidesMore() {
 function PartList({ side, view, roomOff }: { side: Side; view: SideView; roomOff: boolean }) {
   const listRef = useRef<HTMLUListElement>(null)
   const { at, parts } = view
+  useLayoutEffect(() => fadeEdges(listRef.current), [])
   // Keep the outlined row in view, with one row above it to read from when
   // there is room for two (a short strip has room for one). When a
   // row of this list has focus, focus follows the outline, so Enter shows the
   // part the arrows stepped to. A row reached with Tab passes its hold on
   // Space and Enter along, so Enter presses the new row and never Takes.
-  useLayoutEffect(() => fadeEdges(listRef.current), [])
   useLayoutEffect(() => {
     const list = listRef.current
     const row = list?.children[at] as HTMLElement | undefined

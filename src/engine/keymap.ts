@@ -57,10 +57,11 @@ const DIALOGS = '[role="dialog"],[role="alertdialog"]'
  * Fields, menus, lists, tabs, sliders, dialogs, the editor and the theme
  * designer keep their own keys, except that ⌥1 to ⌥9 still go to a desk from
  * a field or a menu. While a modal dialog or card shows, such as the Library,
- * the tour or the crash card, none of these keys run, wherever focus is. Space and Enter on a button reached with Tab press the button and never
+ * the tour or the crash card, none of these keys run, wherever focus is.
+ * Space and Enter on a button reached with Tab press the button and never
  * Take, but a key bound on them with Shift, such as Shift+Enter for Show,
- * always runs its action. A button that only has focus because
- * it was clicked does not keep the keys, so Space after a click still Takes.
+ * always runs its action. A button that only has focus because it was clicked
+ * does not keep the keys, so Space after a click still Takes.
  * A slider lets go of focus after a drag, unless it was reached with Tab.
  * When Space or Enter on a tabbed button takes it away and focus drops to the
  * page, the next Space or Enter does nothing. A dialog opened from the keyboard

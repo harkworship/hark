@@ -61,7 +61,7 @@ Blank screen remains available during layout editing so the operator can blank t
 
 ## Responsive behavior and visual rules
 
-Pieces use a minimum text size of 13px. When a piece becomes narrow, it switches to a compact layout and drops secondary information before reducing the amount of primary content.
+The words an operator reads in a piece are at least 13px. Small labels beside them, such as times, counts and badges, are 11px. When a piece becomes narrow, it switches to a compact layout and drops secondary information before reducing the amount of primary content.
 
 Desks follow the Mono design system:
 
