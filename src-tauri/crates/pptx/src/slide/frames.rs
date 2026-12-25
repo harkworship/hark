@@ -12,6 +12,9 @@ use crate::xml::XmlNode;
 
 use super::placeholders::placed_by;
 
+#[cfg(test)]
+mod tests;
+
 /// What a frame says it holds: `table`, `chart`, `ole`, `diagram`, or a kind Hark can't open.
 fn kind_of(gf: &XmlNode) -> &str {
     let uri = gf.descendant("a:graphicData").and_then(|d| d.attr("uri"));
@@ -87,10 +90,10 @@ impl Walker<'_> {
         };
         let inner = Cx {
             what: Some("ole"),
-            m: Affine::IDENTITY,
             ..cx.clone()
         };
-        if pic.path(&["p:spPr", "a:xfrm"]).is_some() {
+        // In a group, it is the frame's place that moves with the group.
+        if cx.group.is_none() && pic.path(&["p:spPr", "a:xfrm"]).is_some() {
             return self.pic_element(pic, &inner);
         }
         self.pic_element(&placed_by(pic, xfrm_node(xf)), &inner)

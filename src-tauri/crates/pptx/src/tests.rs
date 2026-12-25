@@ -50,7 +50,7 @@ const LAYOUT: &str = r#"<p:sldLayout xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>
   <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>
   </p:spTree></p:cSld></p:sldLayout>"#;
 
-fn slide(body: &str, attrs: &str) -> String {
+pub(crate) fn slide(body: &str, attrs: &str) -> String {
     format!(
         r#"<p:sld xmlns:p="p" xmlns:a="a" xmlns:r="r" {attrs}><p:cSld><p:spTree>{body}</p:spTree></p:cSld></p:sld>"#
     )
@@ -139,7 +139,7 @@ pub(crate) fn deck_with(
     zip_of(&refs)
 }
 
-fn run(bytes: &[u8]) -> Result<Value, ConvertError> {
+pub(crate) fn run(bytes: &[u8]) -> Result<Value, ConvertError> {
     let dir = std::env::temp_dir().join(format!("hark-pptx-test-{}", crate::media::hash16(bytes)));
     let media = dir.join("media");
     convert(
@@ -537,7 +537,7 @@ fn groups_bake_their_flip_into_the_children() {
 }
 
 /// A group with these properties and children.
-fn group_of(properties: &str, children: &str) -> String {
+pub(crate) fn group_of(properties: &str, children: &str) -> String {
     format!("<p:grpSp><p:grpSpPr>{properties}</p:grpSpPr>{children}</p:grpSp>")
 }
 
