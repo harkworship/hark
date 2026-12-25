@@ -28,6 +28,7 @@ import { visibleSlides } from "@/lib/presentation-migrate"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { useSlideFit } from "@/hooks/use-slide-fit"
 import { transitionDurationSeconds } from "@/lib/transition"
+import { placeOf } from "./slide-strip/parts"
 import { useBlankNote } from "./slide-strip/sides"
 import { MonitorIcon, MonitorOffIcon, XIcon } from "lucide-react"
 
@@ -59,14 +60,11 @@ export function ProgramPanel() {
   // A live slide the deck no longer shows leaves a gap. The counter then names
   // no place, since the cursor is not on air.
   const inGap = useScheduleStore((s) => s.liveGap !== null)
+  const songSlides =
+    liveItem?.kind === "song" ? slidesForItem(liveItem, undefined, songTheme, fit) : null
   const liveSlideCount =
-    liveItem?.kind === "song"
-      ? slidesForItem(liveItem, undefined, songTheme, fit).length
-      : liveItem?.kind === "presentation"
-        ? visibleSlides(liveItem.slides).length
-        : liveItem
-          ? 1
-          : 0
+    songSlides?.length ??
+    (liveItem?.kind === "presentation" ? visibleSlides(liveItem.slides).length : liveItem ? 1 : 0)
   const totalBuilds = totalClickSteps(programSlide)
 
   const outputOpen = useOutputStore((s) => s.outputOpen)
@@ -78,10 +76,14 @@ export function ProgramPanel() {
   const retained = useOutputStore(roomShowsRetained) && !onAir
   const blank = useBlankNote()
 
-  // A multi-slide item counts its slides. A single verse names what is on
-  // screen instead, as the reference bar over the monitor used to.
+  // A deck counts its slides, and a song names its part as Slides does. A single
+  // verse names what is on screen instead, as the reference bar over the monitor used to.
   const builds = totalBuilds > 0 ? `Build ${programBuildStep} of ${totalBuilds}` : null
   const pointLabel = onAir && !inGap ? summaryLabel(programSlide?.id) : null
+  const songPlace =
+    liveItem && songSlides?.[liveSlideIndex] && !inGap
+      ? placeOf(liveItem, songSlides, liveSlideIndex, null, undefined)
+      : null
   const stale = useSummaryDeck((s) => s.stale)
   const staleText = stale && onAir ? staleNote(stale) : null
   // A strip has no room for the empty state that says this, so the row does.
@@ -92,7 +94,12 @@ export function ProgramPanel() {
   // item stays for the Slides piece to step.
   const placeLabel = onAir
     ? (itemOnAir && (liveSlideCount > 1 || inGap)
-        ? [pointLabel ?? `Slide ${inGap ? "–" : liveSlideIndex + 1} of ${liveSlideCount}`, builds]
+        ? [
+            pointLabel ??
+              songPlace ??
+              `Slide ${inGap ? "–" : liveSlideIndex + 1} of ${liveSlideCount}`,
+            builds,
+          ]
         : [program?.reference, builds]
       )
         .filter(Boolean)

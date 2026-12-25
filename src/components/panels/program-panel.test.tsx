@@ -241,7 +241,7 @@ describe("On screen piece", () => {
     // DOM order is the order on screen, so Tab follows it.
     expect(
       [...controls().children].map((c) => c.getAttribute("aria-label") ?? c.textContent),
-    ).toEqual(["Slide 1 of 3", "Clear slide"])
+    ).toEqual(["Verse 1 · 1 of 3", "Clear slide"])
     // Slides and ↑ ↓ step the screen, so the row has no arrows.
     expect(button("Previous slide")).toBeUndefined()
     expect(button("Clear slide")!.dataset.variant).toBe("secondary")
@@ -257,12 +257,26 @@ describe("On screen piece", () => {
     scheduleActions.commitLive()
     await act(async () => root.render(<ProgramPanel />))
 
-    expect(place()).toBe("Slide 1 of 3")
+    // Named as Slides names it, so the operator can find it in the hymnal.
+    expect(place()).toBe("Verse 1 · 1 of 3")
     await act(async () => scheduleActions.liveAdvance(1))
-    expect(place()).toBe("Slide 2 of 3")
+    expect(place()).toBe("Refrain · 2 of 3")
     expect(useScheduleStore.getState().liveSlideIndex).toBe(1)
     await act(async () => scheduleActions.liveAdvance(-1))
-    expect(place()).toBe("Slide 1 of 3")
+    expect(place()).toBe("Verse 1 · 1 of 3")
+  })
+
+  it("counts the verses of a hymn with no refrain", async () => {
+    const verses = [1, 2, 3, 4].map((n) => ({
+      position: n - 1,
+      label: `Verse ${n}`,
+      kind: "verse" as const,
+      text: `line ${n}`,
+    }))
+    scheduleActions.cueSong({ ...SONG, sections: verses }, 2)
+    scheduleActions.commitLive()
+    await act(async () => root.render(<ProgramPanel />))
+    expect(place()).toBe("Verse 3 of 4")
   })
 
   it("counts the song theme's title slide", async () => {
@@ -276,8 +290,8 @@ describe("On screen piece", () => {
       scheduleActions.commitLive()
       await act(async () => root.render(<ProgramPanel />))
 
-      // Title, stanza 1 and stanza 2: slide 2 of 3.
-      expect(place()).toBe("Slide 2 of 3")
+      // Title, stanza 1 and stanza 2.
+      expect(place()).toBe("Verse 1 · 2 of 3")
     } finally {
       useBroadcastStore.setState({ themes: before.themes, songThemeId: before.songThemeId })
     }
@@ -309,7 +323,7 @@ describe("On screen piece", () => {
     scheduleActions.cueSong(SONG, 0)
     scheduleActions.commitLive()
     await act(async () => root.render(<ProgramPanel />))
-    expect(place()).toBe("Slide 1 of 3")
+    expect(place()).toBe("Verse 1 · 1 of 3")
 
     await act(async () => (button("Clear slide") as HTMLButtonElement).click())
     expect(document.body.textContent).toContain("Nothing on screen")
@@ -320,7 +334,7 @@ describe("On screen piece", () => {
     scheduleActions.cueSong(SONG, 0)
     scheduleActions.commitLive()
     await act(async () => root.render(<ProgramPanel />))
-    expect(place()).toBe("Slide 1 of 3")
+    expect(place()).toBe("Verse 1 · 1 of 3")
 
     await act(async () =>
       useBroadcastStore.getState().startCountdown({
