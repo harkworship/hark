@@ -935,6 +935,27 @@ describe("operator keys", () => {
     expect(take).not.toHaveBeenCalled()
   })
 
+  it("marks no words across the desk or a window on Ctrl+A, and leaves it to a field or a list", () => {
+    const selectAll = { key: "a", code: "KeyA", ctrlKey: true, cancelable: true }
+    const pressed = (el: Element, init = selectAll) => {
+      const e = new KeyboardEvent("keydown", { bubbles: true, ...init })
+      el.dispatchEvent(e)
+      return e.defaultPrevented
+    }
+    const input = document.createElement("input")
+    const dialog = document.createElement("div")
+    dialog.setAttribute("role", "dialog")
+    dialog.dataset.state = "open"
+    const line = document.createElement("p")
+    dialog.append(line)
+    document.body.append(input)
+    expect(pressed(document.body)).toBe(true)
+    expect(pressed(input)).toBe(false)
+    expect(pressed(document.body, { ...selectAll, key: "c", code: "KeyC" })).toBe(false)
+    document.body.append(dialog)
+    expect(pressed(line)).toBe(true)
+  })
+
   describe("a slider", () => {
     const field = (type: string) => {
       const input = document.createElement("input")

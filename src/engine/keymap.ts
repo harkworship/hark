@@ -9,6 +9,7 @@ import { library } from "@/search/library"
 import { search } from "@/search/store"
 import { actionFor } from "@/lib/hotkeys-live"
 import type { ActionId } from "@/lib/hotkeys"
+import { isLetterKey } from "@/lib/keys"
 import { showTopHeard } from "./heard-today"
 import { island } from "./island"
 import {
@@ -83,6 +84,12 @@ function onKeyDown(e: KeyboardEvent): void {
   if (e.defaultPrevented) return
   const el = e.target instanceof Element ? e.target : null
   const action = actionFor(e)
+  // The page's own "select all" would mark every word on the desk. A list that
+  // ticks all its rows on this key has handled it by now.
+  if (!action && (e.ctrlKey || e.metaKey) && isLetterKey(e, "a") && !isField(el)) {
+    e.preventDefault()
+    return
+  }
   if (document.querySelector(MODAL_OPEN)) {
     // Words typed at a window can close it with their first Space, on the
     // button that has the keys. The rest of them then reach the page.

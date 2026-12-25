@@ -281,6 +281,11 @@ describe("Mono row hover", () => {
 })
 
 describe("Mono rows", () => {
+  it("marks words in the white of a selection, not the system's colour, which can be red", () => {
+    expect(css).toMatch(/\n {2}::selection \{\s*background: var\(--color-sel\);/)
+    expect(css).toMatch(/\[data-studio-text-editor\] ::selection \{\s*background: color-mix\(/)
+  })
+
   it("marks no word in a row that is double clicked to show it", () => {
     expect(css).toMatch(/\[data-row\],\s*\[data-slot="heard-row"\] \{\s*@apply select-none;/)
   })

@@ -577,6 +577,18 @@
     white-space: pre;
     user-select: none;
   }
+  /* Marked words take the white of anything selected. The system's own colour
+     is a red on Ubuntu, which reads as on air. */
+  ::selection {
+    background: var(--color-sel);
+    color: var(--color-sel-text);
+  }
+  /* Words on a slide keep their colour while marked, on a light slide too. */
+  [data-studio-text-editor]::selection,
+  [data-studio-text-editor] ::selection {
+    background: color-mix(in srgb, var(--color-action) 45%, transparent);
+    color: currentcolor;
+  }
   /* A double click on a row shows it, so it marks no word there. */
   [data-row],
   [data-slot="heard-row"] {
