@@ -1649,3 +1649,12 @@ mod db_integration {
         drop(db);
     }
 }
+
+#[test]
+fn either_apostrophe_stays_inside_a_word_and_goes_from_its_ends() {
+    assert_eq!(
+        tokenize("\u{2018}Tis there\u{2019}ll be 'joy' or \u{2019}peace\u{2019}"),
+        ["tis", "there'll", "be", "joy", "or", "peace"]
+    );
+    assert_eq!(tokenize("There'll"), tokenize("There\u{2019}ll"));
+}

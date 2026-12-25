@@ -527,7 +527,19 @@ pub fn export_deck(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_skipped_family, Packer};
+    use super::{candidate_path, is_skipped_family, Packer};
+    use std::path::Path;
+
+    #[test]
+    fn a_file_named_in_a_slides_words_is_not_taken_for_one_of_its_pictures() {
+        let named = std::env::temp_dir().join("accounts.txt");
+        let named = named.to_str().unwrap();
+        let root = Path::new("deck");
+        assert_eq!(candidate_path(root, named, Some("text")), None);
+        assert_eq!(candidate_path(root, named, None), None);
+        assert_eq!(candidate_path(root, named, Some("path")).as_deref(), Some(Path::new(named)));
+        assert_eq!(candidate_path(root, "clip.mp4", Some("path")), None);
+    }
 
     #[test]
     fn every_font_a_deck_uses_is_collected() {

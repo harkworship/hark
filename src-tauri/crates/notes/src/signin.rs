@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use reqwest::Url;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot};
 
@@ -93,7 +93,7 @@ async fn respond(stream: &mut TcpStream, status: &str, body: &str) {
 }
 
 /// The request target of the first line, if this is a GET.
-async fn read_target(stream: &mut TcpStream) -> Option<String> {
+async fn read_target(stream: &mut (impl AsyncRead + Unpin)) -> Option<String> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 1024];
     let read = async {
@@ -191,6 +191,17 @@ pub async fn wait_for_code(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_address_that_comes_in_pieces_is_read_to_the_end_of_its_line() {
+        // Eight bytes at a time.
+        let (mut browser, mut hark) = tokio::io::duplex(8);
+        let asked = b"GET /callback?code=abc&state=st HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+        // Hark stops at the end of the line, so what the browser says after it may wait.
+        tokio::spawn(async move { browser.write_all(asked).await });
+        let target = read_target(&mut hark).await;
+        assert_eq!(target.as_deref(), Some("/callback?code=abc&state=st"));
+    }
 
     #[test]
     fn the_link_carries_the_pkce_and_redirect_parts() {

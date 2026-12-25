@@ -93,6 +93,7 @@ fn a_song_called_for_ends_the_reading_it_follows() {
         "We sing verse one and verse thirty.",
         "Look at the second song, verse 30.",
         "Choir, take it from verse 30.",
+        "The choir sang so well, now the hymn.",
     ];
     for song in songs {
         let mut while_reading = ReadingMode::new();
@@ -292,6 +293,9 @@ fn kjv_and_modern_forms_share_a_stem() {
 fn stopwords_and_possessives_drop_out() {
     let stems: Vec<String> = content_stems("For his name's sake, I shall not want.").collect();
     assert_eq!(stems, vec!["nam", "sak", "want"]);
+    // Quote marks around a word aren't part of it.
+    let quoted: Vec<String> = content_stems("'the' \u{2019}his\u{2019} 'Love'").collect();
+    assert_eq!(quoted, content_stems("love").collect::<Vec<_>>());
 }
 
 #[test]
