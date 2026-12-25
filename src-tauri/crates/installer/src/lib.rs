@@ -94,7 +94,11 @@ impl Setup {
                     .background_color(tauri::window::Color(11, 11, 11, 255));
                 let window = window.build()?;
                 #[cfg(target_os = "linux")]
-                linux::draw_plainly(&window);
+                {
+                    // Tauri passes over the theme asked for above on Linux.
+                    window.set_theme(Some(tauri::Theme::Dark)).ok();
+                    linux::draw_plainly(&window);
+                }
                 // The page asks for this itself once it's drawn (setup_show), or
                 // Linux can show it empty. This is in case it never does.
                 std::thread::spawn(move || {
