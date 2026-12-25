@@ -1643,6 +1643,26 @@ describe("first launch setup", () => {
       expect(useTranscriptStore.getState().isTranscribing).toBe(false)
     })
 
+    it("says so instead of waiting on when the model's download stops", async () => {
+      model.status = { ...model.status, ready: false }
+      act(() => useSpeechModel.setState({ status: model.status, received: 100 }))
+      toKeys()
+      await act(async () => button("Continue")!.click())
+      expect(host.querySelector('[data-slot="setup-model-wait"]')).not.toBeNull()
+
+      act(() => useSpeechModel.setState({ received: null }))
+      expect(host.querySelector('[data-slot="setup-error"]')!.textContent).toContain(
+        "The speech model stopped downloading",
+      )
+
+      // The model lands after all, so Try again listens and has nothing to wait for.
+      model.status = { ...model.status, ready: true }
+      act(() => useSpeechModel.setState({ status: model.status }))
+      await act(async () => button("Try again")!.click())
+      expect(startCalls()).toHaveLength(1)
+      expect(host.querySelector('[data-slot="setup-model-wait"]')).toBeNull()
+    })
+
     it("opens Hark with Hark still listening, straight into the tour", async () => {
       await toTry()
       await act(async () => button("Open Hark")!.click())

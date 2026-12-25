@@ -402,6 +402,23 @@ describe("mic watch", () => {
     expect(useTranscriptStore.getState().isTranscribing).toBe(false)
   })
 
+  it("ends the test when the mic changes and Hark can't stop the old one", async () => {
+    cleanups.push(startMicWatch())
+    await micTest.start()
+    expect(useMicTest.getState().open).toBe(true)
+
+    failing.set("stop_transcription", "IPC bridge closed")
+    useSettingsStore.setState({ audioDeviceId: "mic-2" })
+    await tick()
+    expect(transcription.unconfirmed()).toBe(true)
+    failing.clear()
+    await transcription.stop()
+
+    // Settings offers Test mic again, not Stop test over nothing.
+    expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+    expect(useMicTest.getState().open).toBe(false)
+  })
+
   it("restarts a test once, still as a test, when the mic changes twice while it stops", async () => {
     cleanups.push(startMicWatch())
     await micTest.start()
