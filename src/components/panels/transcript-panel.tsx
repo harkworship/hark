@@ -71,15 +71,20 @@ function followTranscript(box: HTMLDivElement | null) {
   }
   const kept = spot
   let frame = 0
+  // A box put back on the desk starts at the top and says it scrolled there.
+  // That isn't the operator, so nothing counts until it is back in its place.
+  let placed = false
   const place = () => {
     cancelAnimationFrame(frame)
     // After React has painted the new segment.
     frame = requestAnimationFrame(() => {
       box.scrollTop = kept.atEnd ? box.scrollHeight : kept.top
       kept.top = box.scrollTop
+      placed = true
     })
   }
   const onScroll = () => {
+    if (!placed) return
     const nearEnd = box.scrollHeight - box.scrollTop - box.clientHeight <= END_SLACK_PX
     // Only the operator scrolling up stops the follow. Words can land between
     // a follow scroll and its event, which leaves even a follow short of the end.

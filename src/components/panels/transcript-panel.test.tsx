@@ -332,4 +332,32 @@ describe("transcript scroll", () => {
     expect(box()).toBe(el)
     expect(box().scrollTop).toBe(300)
   })
+
+  // Off the desk the box has no height, so it comes back at the top, and the
+  // browser says it scrolled there before the first frame can put it back.
+  const awayAndBack = async () => {
+    show(false)
+    await say("said while away")
+    show(true)
+    scrollTo(0)
+    await frame()
+  }
+
+  it("follows the newest words again after a desk without it", async () => {
+    await say("one")
+    await frame()
+    await awayAndBack()
+    expect(box().scrollTop).toBe(1000)
+
+    Object.defineProperty(box(), "scrollHeight", { configurable: true, value: 1300 })
+    await say("two")
+    await frame()
+    expect(box().scrollTop).toBe(1300)
+  })
+
+  it("comes back to the lines being read after a desk without it", async () => {
+    scrollTo(300)
+    await awayAndBack()
+    expect(box().scrollTop).toBe(300)
+  })
 })
