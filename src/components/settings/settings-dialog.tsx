@@ -111,7 +111,9 @@ export function SettingsDialog() {
 
         <div className="grid min-h-0 grid-cols-[232px_minmax(0,1fr)]">
           <Nav active={active} />
+          {/* A section of its own each time, so the next one starts at its top. */}
           <section
+            key={active}
             aria-labelledby={SECTION_TITLE}
             className="flex min-h-0 flex-col gap-5 overflow-y-auto px-7 pt-6 pb-8 short:gap-3 short:pt-4 short:pb-5 tight:pb-4"
           >

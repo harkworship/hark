@@ -176,6 +176,13 @@ describe("SettingsDialog", () => {
     expect(region().querySelector("h2")?.textContent).toBe(name)
   })
 
+  it("starts a section at its top, not where the last one was scrolled to", () => {
+    open("audio")
+    region().scrollTop = 240
+    act(() => button("Help").click())
+    expect(region().scrollTop).toBe(0)
+  })
+
   it("walks through fixing a mic that went away", async () => {
     useAudioStore.setState({
       sourceLost: true,
