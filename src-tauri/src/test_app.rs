@@ -10,7 +10,9 @@ use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use serde_json::Value;
 use tauri::http::HeaderMap;
 use tauri::ipc::{CallbackFn, InvokeBody};
-use tauri::test::{get_ipc_response, mock_builder, MockRuntime, INVOKE_KEY};
+use tauri::test::{
+    get_ipc_response, mock_builder, mock_context, noop_assets, MockRuntime, INVOKE_KEY,
+};
 use tauri::webview::InvokeRequest;
 use tauri::{App, Context, Listener, Manager, WebviewWindow, WebviewWindowBuilder};
 
@@ -18,9 +20,14 @@ const THROUGH: &str = "through";
 
 /// Hark's settings and permissions, without its windows. `identifier` names its data folder.
 fn context(identifier: &str) -> Context<MockRuntime> {
-    let mut context = tauri::generate_context!(test = true);
-    context.config_mut().identifier = identifier.into();
-    context.config_mut().app.windows.clear();
+    let mut hark: Context<MockRuntime> = tauri::generate_context!(test = true);
+    hark.config_mut().identifier = identifier.into();
+    hark.config_mut().app.windows.clear();
+    // Moved into Tauri's own stand-in, which has no icon. A development build on a Mac puts
+    // the icon in the dock as it starts, and that crashes off the main thread, where tests run.
+    let mut context = mock_context(noop_assets());
+    std::mem::swap(context.config_mut(), hark.config_mut());
+    std::mem::swap(context.runtime_authority_mut(), hark.runtime_authority_mut());
     context
 }
 
