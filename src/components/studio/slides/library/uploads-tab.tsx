@@ -1,4 +1,5 @@
 /** The operator's own photos and videos, and the grid the Background tab shows them in too. */
+import { useRef } from "react"
 import { FilmIcon, UploadIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { VideoThumb } from "@/components/ui/video-thumb"
@@ -8,7 +9,7 @@ import type { MediaItem } from "@/types"
 import { Helper } from "../../shell"
 import { focusCanvas } from "../actions"
 import { ps } from "../toolbars/panels-behind"
-import { readPhoto } from "./read-photo"
+import { readPhoto, sayUnreadable } from "./read-photo"
 
 async function addMedia(m: MediaItem) {
   if (m.kind === "video") {
@@ -37,13 +38,15 @@ export function MediaGrid({
   onPick: (m: MediaItem) => void
   label: (m: MediaItem) => string
 }) {
+  // A video's still shows whether its file can be read, so a press needs no second look.
+  const unreadable = useRef(new Set<string>())
   return (
     <div className="grid grid-cols-2 gap-2">
       {items.map((m) => (
         <button
           key={m.id}
           type="button"
-          onClick={() => onPick(m)}
+          onClick={() => (unreadable.current.has(m.id) ? sayUnreadable(m) : onPick(m))}
           aria-label={label(m)}
           className={cn(
             "relative aspect-video overflow-hidden rounded-sm bg-ink outline-none focus-visible:shadow-focus",
@@ -59,7 +62,11 @@ export function MediaGrid({
               className="size-full object-cover"
             />
           ) : (
-            <VideoThumb src={m.src} className="size-full object-cover" />
+            <VideoThumb
+              src={m.src}
+              className="size-full object-cover"
+              onError={() => unreadable.current.add(m.id)}
+            />
           )}
           {m.kind === "video" && (
             <span className="absolute bottom-1.5 left-1.5 flex items-center gap-1 rounded-full bg-ink/80 px-2 py-0.5 text-xs text-text">

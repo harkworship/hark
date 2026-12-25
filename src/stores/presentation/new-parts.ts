@@ -58,6 +58,19 @@ function centered(w: number, h: number, size: { w: number; h: number } = DEFAULT
   return { x: Math.round((size.w - w) / 2), y: Math.round((size.h - h) / 2) }
 }
 
+/** The step between an item and the next one added beside it. */
+export const GAP = 24
+
+/** A new item a step aside of each one with the same box, so one added twice shows as two. */
+export function aside<T extends SlideElement>(el: T, there: SlideElement[]): T {
+  let { x, y } = el
+  while (there.some((e) => e.x === x && e.y === y && e.w === el.w && e.h === el.h)) {
+    x += GAP
+    y += GAP
+  }
+  return { ...el, x, y }
+}
+
 export function makeText(
   elements: SlideElement[],
   defaults: Partial<TextElement> = {},
@@ -104,7 +117,7 @@ export function makeImage(
   const ratio = Math.min(maxW / naturalW, maxH / naturalH, 1)
   const w = Math.round(naturalW * ratio) || Math.min(600, Math.round(size.w * 0.55))
   const h = Math.round(naturalH * ratio) || Math.min(400, Math.round(size.h * 0.4))
-  return {
+  const el: ImageElement = {
     id: uid(),
     type: "image",
     ...centered(w, h, size),
@@ -117,6 +130,7 @@ export function makeImage(
     fit: "contain",
     natural: naturalW > 0 && naturalH > 0 ? { w: naturalW, h: naturalH } : undefined,
   }
+  return aside(el, elements)
 }
 
 export function makeVideo(
@@ -127,7 +141,7 @@ export function makeVideo(
 ): VideoElement {
   const w = Math.round(size.w * 0.5)
   const h = Math.round((w * 9) / 16)
-  return {
+  const el: VideoElement = {
     id: uid(),
     type: "video",
     ...centered(w, h, size),
@@ -142,4 +156,5 @@ export function makeVideo(
     loop: true,
     mute: true,
   }
+  return aside(el, elements)
 }

@@ -1,5 +1,7 @@
 /** The two tabs that add something to the slide: shapes and text styles. */
 import { usePresentationStore } from "@/stores/presentation-store"
+import { editableElements } from "@/stores/presentation/edit-elements"
+import { aside } from "@/stores/presentation/new-parts"
 import { reflowSlideElements } from "@/lib/screen-geometry"
 import { SLIDE_H, SLIDE_W } from "@/types/presentation"
 import { Helper, Section } from "../../shell"
@@ -24,7 +26,8 @@ export function ElementsTab() {
               type="button"
               onClick={() => {
                 const size = ps().draft?.size ?? { w: SLIDE_W, h: SLIDE_H }
-                ps().addElements(reflowSlideElements([e.make(d)], { w: SLIDE_W, h: SLIDE_H }, size))
+                const [el] = reflowSlideElements([e.make(d)], { w: SLIDE_W, h: SLIDE_H }, size)
+                ps().addElements([aside(el!, editableElements(ps()))])
                 focusCanvas()
               }}
               aria-label={`Add ${e.label.toLowerCase()}`}

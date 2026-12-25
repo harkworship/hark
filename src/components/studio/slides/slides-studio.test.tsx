@@ -1507,6 +1507,35 @@ describe("SlidesStudio", () => {
       expect(box().slice(0, 2)).toEqual([heading, body])
     })
 
+    it.each([
+      ["shape", "elements", "Add square"],
+      ["photo", "uploads", "Add Photo to the slide"],
+      ["video", "uploads", "Add Clip to the slide"],
+    ] as const)("puts a %s added again a step aside of the first", async (_what, tab, tile) => {
+      act(() => ps().setActiveSlide(order()[1]!))
+      for (let i = 0; i < 3; i++) await add(tab, tile)
+      const { x, y } = els()[0]!
+      expect(els().map((e) => [e.x - x, e.y - y])).toEqual([
+        [0, 0],
+        [24, 24],
+        [48, 48],
+      ])
+    })
+
+    it("adds no video whose file can't be read, and says so", async () => {
+      act(() => studioUi.set({ tab: "uploads", drawerOpen: true, panel: null }))
+      const before = ps().draft
+      const tile = get("button", "Add Clip to the slide")
+      act(() => void tile.querySelector("video")!.dispatchEvent(new Event("error")))
+      click(tile)
+      expect(ps().draft).toBe(before)
+      expect(island.get().errors.at(-1)).toMatchObject({
+        title: "Couldn't use Clip",
+        detail:
+          "The file may be damaged or gone. Open it on this computer to check it, or add another copy.",
+      })
+    })
+
     it("draws every shape on its tile, filled or as an outline", () => {
       act(() => studioUi.set({ tab: "elements", drawerOpen: true, panel: null }))
       for (const e of ELEMENTS) {

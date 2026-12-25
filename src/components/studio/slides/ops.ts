@@ -2,12 +2,10 @@
  * Pure element-list operations for the Slides designer. The store applies
  * them through `commitElements`, so every one is a single undo step.
  */
+import { GAP } from "@/stores/presentation/new-parts"
 import type { SlideElement, TextElement } from "@/types/presentation"
 import { SLIDE_H, SLIDE_W } from "@/types/presentation"
 import { align, distribute, normalizeDeg, type AlignMode } from "../geometry"
-
-/** The step between an item and the next one added beside it. */
-const GAP = 24
 
 function newId(): string {
   return crypto.randomUUID()
