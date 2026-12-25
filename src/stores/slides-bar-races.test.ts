@@ -652,6 +652,16 @@ describe("removing what Preview holds", () => {
     expect(useBroadcastStore.getState().program).toBe(onAir)
   })
 
+  it("empties Preview after a Take of something that isn't in the schedule", () => {
+    scheduleTwo()
+    scheduleActions.cueVerse(verse(1), "John 3:1")
+    scheduleActions.commitLive()
+    expect(programWords()).toEqual([verse(1).text])
+    // The first row would be a guess, and the next Take would air it.
+    expect(useScheduleStore.getState().cuedItem).toBeNull()
+    expect(useBroadcastStore.getState().preview).toBeNull()
+  })
+
   it("empties Preview when the schedule is cleared under a cued row", () => {
     const [first] = scheduleTwo()
     scheduleActions.takeItem(first.id)
