@@ -1,0 +1,92 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- Every picture Hark Setup shows in its black half, one under the other, at
+     680 by 272. render.py turns this into the files installer.nsi uses. -->
+<style>
+  @font-face { font-family: Barlow; src: url(../../../node_modules/@fontsource/barlow-condensed/files/barlow-condensed-latin-600-normal.woff2) }
+  @font-face { font-family: Inter; font-weight: 100 900; src: url(../../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2) }
+  @font-face { font-family: Source; font-weight: 200 900; src: url(../../../node_modules/@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2) }
+  @font-face { font-family: Cormorant; src: url(../../../public/fonts/cormorant-garamond-700-normal.woff2) }
+  @font-face { font-family: Cormorant; font-style: italic; src: url(../../../public/fonts/cormorant-garamond-700-italic.woff2) }
+  * { margin: 0; box-sizing: border-box }
+  body { background: #0b0b0b }
+  .scene { position: relative; width: 680px; height: 272px; overflow: hidden; background: #0b0b0b; color: #f5f5f5; font: 22px/26px Barlow; letter-spacing: -.01em; white-space: pre }
+  .scene > * { position: absolute; left: 32px }
+  .big { font-size: 62px; line-height: 64px; top: 60px }
+  .huge { font-size: 92px; line-height: 96px; left: 30px }
+  .words { font-size: 68px; line-height: 70px; top: 64px }
+  .lyrics { font-size: 46px; line-height: 54px; top: 86px }
+  .slides { font-size: 58px; line-height: 60px; top: 45px }
+  .cap { top: 206px }
+  .low { top: 222px }
+  .when { top: 24px; color: #e7e7e7 }
+  .found { top: 24px; font-size: 24px; line-height: 28px }
+  .found b { font-weight: inherit; color: #38d6ff; margin-right: 12px }
+  .now { color: #38d6ff }
+  .later { color: #6e6e6e }
+  .slide { left: 312px; top: 40px; width: 336px; height: 189px; border-radius: 4px; overflow: hidden; background: url(../../../public/kits/luminist/hero.webp) center/cover; font: 700 61.74px/58.8px Cormorant; letter-spacing: 0; color: #17110a }
+  .slide * { position: absolute }
+  .phone { left: 352px; top: 18px; width: 296px; height: 420px; border: 1.5px solid #6e6e6e; border-radius: 36px; font-family: Inter; letter-spacing: 0 }
+  .phone * { position: absolute }
+  .card { left: 10.5px; top: 14.5px; width: 272px; height: 212px; border: 1.5px solid #38d6ff; border-radius: 24px; background: #08222a }
+  .pill { top: 144.5px; width: 115px; height: 50px; border: 1.5px solid #6e6e6e; border-radius: 25px; font: 700 16px/47px Inter; text-align: center }
+</style>
+<body>
+<script>
+  const names = [], body = document.body
+  const scene = (name, html) => {
+    names.push(name)
+    body.insertAdjacentHTML("beforeend", `<div class="scene">${html}</div>`)
+  }
+  const el = (cls, words, style = "") => `<div class="${cls}" style="${style}">${words}</div>`
+  const mark = (x, y, size) => `<img src="mark.svg" style="left:${x}px;top:${y}px;width:${(size * 159) / 156}px">`
+  const amber = `<svg width="27" height="24" fill="none" style="top:23px" stroke="#ffb020" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13.1 8.1V14.1M13.1 17.7V18.1M13.1 1.1L25.1 22.1H1.1Z"/></svg>`
+
+  // One picture per word: said, being said, not said yet.
+  const heard = (name, when, words) => {
+    const parts = words.split(/(?<=[ \n])/)
+    parts.forEach((_, now) =>
+      scene(`${name}_${now + 1}`, el("when", when) + el("words", parts
+        .map((w, i) => (i < now ? w : `<span class="${i === now ? "now" : "later"}">${w}</span>`)).join("")))
+    )
+  }
+  const found = (where) => el("found", `<b>Hark finds it</b>${where}`)
+  const press = el("low", "One press puts it on screen")
+  const wrong = (name, words, why) => scene(name, amber + el("big", words) + el("cap", why))
+
+  scene("START", el("big", "Hark hears the verse.\nOne press shows it.") + el("cap", "Verses, hymns and slides for your church's screens") + mark(492, 58, 156))
+  scene("WEBVIEW", el("big", "One part from\nMicrosoft first.") + el("cap", "Hark Setup downloads it once. Then Hark installs."))
+  const verse = "He that hath ears to hear,\nlet him hear."
+  heard("VERSE", "When the preacher reads a verse", verse)
+  scene("VERSE_FOUND", found("Mark 4:9") + el("words", verse) + press)
+  heard("HYMN", "When someone calls a hymn", "Let us sing hymn\none hundred and eight.")
+  scene("HYMN_FOUND", found("Hymn 108 · Amazing Grace") + el("lyrics", "Amazing grace! how sweet the sound\nThat saved a wretch like me!") + press)
+  scene("PHONE", el("big", "Run it from\nyour phone.") + el("cap", "See what Hark heard, then show it") +
+    `<div class="phone"><div class="card"><div style="left:16.5px;top:14.5px;font:600 15px/20px Inter;color:#38d6ff">Heard just now</div>
+    <div style="left:16.5px;top:38.5px;font:700 26px/32px Inter">Mark 4:9</div>
+    <div style="left:16.5px;top:76.5px;font:400 18px/25px Source;color:#d6e8ee">${verse}</div>
+    <div class="pill" style="left:14.5px">Preview</div><div class="pill" style="left:139.5px">Show</div></div></div>`)
+  scene("READY", mark(28, 22, 64) + el("huge", "Hark is ready.", "top:100px") + el("cap", "It's on your desktop and in the Start menu", "top:218px"))
+  scene("READY_PLAIN", mark(28, 22, 64) + el("huge", "Hark is ready.", "top:100px"))
+  scene("UPDATED", mark(28, 24, 84) + el("huge", "Hark is updated.", "top:132px"))
+  wrong("NO_INTERNET", "Hark isn't\ninstalled yet.", "It needs one part from Microsoft, from the internet.")
+  wrong("IN_USE", "Hark isn't\nfinished yet.", "Something else is using one of its files.")
+  wrong("NOT_SAVED", "Hark isn't\nfinished yet.", "This computer couldn't save all of its files.")
+  wrong("NO_ROOM", "Not enough\nroom for Hark.", "This drive is too full.")
+  wrong("NO_FOLDER", "Hark can't\nsave there.", "Windows won't let it use that folder.")
+  wrong("OPEN", "Hark is\nopen now.", "Closing it takes everything off your screens.")
+  wrong("STILL_OPEN", "Hark is\nstill open.", "It didn't close when Setup asked it to.")
+  scene("REMOVE", mark(492, 58, 156) + el("big", "Remove Hark\nfrom here?") + el("cap", "You can install it again any time"))
+  scene("REMOVED", mark(28, 24, 84) + el("huge", "Hark is removed.", "top:132px"))
+  // Last, because it is a photo and goes in a file of its own.
+  scene("SLIDES", el("slides", "Bring your\nPowerPoint\nslides.") +
+    `<div class="slide"><div style="left:22.8px;top:6px">Jesus</div><div style="left:53.8px;top:57.6px;font:italic 19.11px/20.58px Cormorant;color:#5e3b08">the</div><div style="left:17.5px;top:72.3px;font-size:37.63px;line-height:36.16px">Creator</div></div>`)
+
+  // What a screen reader says for each picture.
+  const said = (at) => [...body.querySelectorAll(".scene")[at].children].map((part) => {
+    const texts = [], walk = document.createTreeWalker(part, NodeFilter.SHOW_TEXT)
+    while (walk.nextNode()) texts.push(walk.currentNode.data)
+    return texts.join(" ").replace(/ ·/g, ",").replace(/\s+/g, " ").trim()
+  }).filter(Boolean).map((words) => (/[.?!]$/.test(words) ? words : words + ".")).join(" ")
+  document.title = JSON.stringify(names.map((name, at) => [name, said(at)]))
+</script>
