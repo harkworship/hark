@@ -166,30 +166,49 @@ describe("a deck PowerPoint saved again while the room shows it", () => {
     return row
   }
 
-  it("leaves the room on the slide it has until the next Show", async () => {
+  it("puts the new picture of the slide in the room up straight away", async () => {
     onAir(1)
-    const before = useBroadcastStore.getState()
     renderNext()
 
     await refreshRenderedDeck("deck")
 
     const bs = useBroadcastStore.getState()
-    expect(srcOf(bs.programSlide)).toBe("asset:///r/2.png?v=1")
-    expect(bs.programRev).toBe(before.programRev)
-    expect(pushes()).toBe(0)
+    expect(srcOf(bs.programSlide)).toMatch(/r2\/2\.png/)
+    expect(pushes()).toBe(1)
     const { liveItem, liveSlideIndex } = useScheduleStore.getState()
+    expect(liveSlideIndex).toBe(1)
     expect(programShows(bs, liveItem, liveSlideIndex)).toBe(true)
-  })
-
-  it("shows the new slides from the next step on, and from a click on the same slide", async () => {
-    onAir(1)
-    renderNext()
-    await refreshRenderedDeck("deck")
-
-    scheduleActions.selectSlide(1)
-    expect(srcOf(useBroadcastStore.getState().programSlide)).toMatch(/r2\/2\.png/)
+    expect(programHasSlide(bs, slidesForItem(liveItem!)[1])).toBe(true)
     scheduleActions.nextSlide()
     expect(srcOf(useBroadcastStore.getState().programSlide)).toMatch(/r2\/3\.png/)
+  })
+
+  it("does it for a slide whose schedule row was taken out", async () => {
+    const row = onAir(1)
+    useScheduleStore.getState().removeItem(row.id)
+    renderNext()
+
+    await refreshRenderedDeck("deck")
+
+    expect(srcOf(useBroadcastStore.getState().programSlide)).toMatch(/r2\/2\.png/)
+  })
+
+  it("puts nothing up when the room shows something else", async () => {
+    onAir(1, 2)
+    useBroadcastStore
+      .getState()
+      .startCountdown({ endsAtEpochMs: Date.now() + 60_000, message: "", onZero: "hold" })
+    const before = useBroadcastStore.getState()
+    invokeMock.mockClear()
+    renderNext()
+
+    await refreshRenderedDeck("deck")
+
+    const bs = useBroadcastStore.getState()
+    expect(bs.programCountdown).toBe(before.programCountdown)
+    expect(bs.programSlide).toBeNull()
+    expect(bs.programRev).toBe(before.programRev)
+    expect(pushes()).toBe(0)
   })
 
   it("moves Preview, the strip, the schedule copy and the library to the new slides", async () => {
@@ -207,17 +226,20 @@ describe("a deck PowerPoint saved again while the room shows it", () => {
     expect(lib.source?.kind === "pptx" && lib.source.slidePaths).toEqual(next)
   })
 
-  it("brings back the slide the room had when Blank is lifted", async () => {
+  it("stays blank, and brings back the new picture when Blank is lifted", async () => {
     onAir(1)
     useBroadcastStore.getState().toggleBlack()
+    invokeMock.mockClear()
     renderNext()
 
     await refreshRenderedDeck("deck")
+    expect(useBroadcastStore.getState().programSlide).toBeNull()
+    expect(pushes()).toBe(0)
     useBroadcastStore.getState().toggleBlack()
 
     const bs = useBroadcastStore.getState()
     const { liveItem, liveSlideIndex } = useScheduleStore.getState()
-    expect(srcOf(bs.programSlide)).toBe("asset:///r/2.png?v=1")
+    expect(srcOf(bs.programSlide)).toMatch(/r2\/2\.png/)
     expect(programShows(bs, liveItem, liveSlideIndex)).toBe(true)
   })
 
@@ -228,6 +250,7 @@ describe("a deck PowerPoint saved again while the room shows it", () => {
     await refreshRenderedDeck("deck")
 
     expect(srcOf(useBroadcastStore.getState().programSlide)).toBe("asset:///r/3.png?v=1")
+    expect(pushes()).toBe(0)
     scheduleActions.prevSlide()
     expect(srcOf(useBroadcastStore.getState().programSlide)).toMatch(/r2\/2\.png/)
   })
@@ -241,22 +264,24 @@ describe("a deck PowerPoint saved again while the room shows it", () => {
     expect(useScheduleStore.getState().cuedItem).toBeNull()
     expect(useBroadcastStore.getState().previewSlide).toBeNull()
     scheduleActions.commitLive()
-    expect(srcOf(useBroadcastStore.getState().programSlide)).toBe("asset:///r/1.png?v=1")
+    expect(srcOf(useBroadcastStore.getState().programSlide)).toMatch(/r2\/1\.png/)
   })
 
-  it("says the room still has the old slide, and says nothing of it when it hasn't", async () => {
-    onAir(1)
+  it("says what happened to the slide in the room, and nothing when it shows none", async () => {
+    const said = (detail: unknown) =>
+      expect(successMock).toHaveBeenLastCalledWith("Slides updated from PowerPoint", { detail })
+    onAir(2)
     renderNext()
     await refreshRenderedDeck("deck")
-    expect(successMock).toHaveBeenLastCalledWith("Slides updated from PowerPoint", {
-      detail: expect.stringContaining("The room still sees the slide as it was"),
-    })
+    said("The room sees the new version.")
+
+    renderNext(2)
+    await refreshRenderedDeck("deck")
+    said(expect.stringContaining("isn't in the file any more"))
 
     useBroadcastStore.getState().clearProgram()
     await refreshRenderedDeck("deck")
-    expect(successMock).toHaveBeenLastCalledWith("Slides updated from PowerPoint", {
-      detail: undefined,
-    })
+    said(undefined)
   })
 })
 
@@ -318,7 +343,7 @@ describe("a deck whose slides moved in PowerPoint while the room shows one", () 
     await onAir(1)
     await save("r2", [B, C, D])
 
-    expect(inRoom()).toBe("r1/257.png")
+    expect(inRoom()).toBe("r2/257.png")
     expect(redTile()).toBe("r2/257.png")
     scheduleActions.nextSlide()
     expect(inRoom()).toBe("r2/258.png")
@@ -328,6 +353,7 @@ describe("a deck whose slides moved in PowerPoint while the room shows one", () 
     await onAir(1)
     await save("r2", [A, NEW, B, C, D])
 
+    expect(inRoom()).toBe("r2/257.png")
     expect(redTile()).toBe("r2/257.png")
     scheduleActions.nextSlide()
     expect(inRoom()).toBe("r2/258.png")
@@ -337,6 +363,7 @@ describe("a deck whose slides moved in PowerPoint while the room shows one", () 
     await onAir(1)
     await save("r2", [A, C, D, B])
 
+    expect(inRoom()).toBe("r2/257.png")
     expect(redTile()).toBe("r2/257.png")
     scheduleActions.prevSlide()
     expect(inRoom()).toBe("r2/259.png")
