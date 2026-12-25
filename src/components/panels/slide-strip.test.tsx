@@ -1598,6 +1598,19 @@ describe("slide strip media", () => {
     expect(document.querySelector('[data-slot="frame-controls"]')).not.toBeNull()
   })
 
+  it("names the picture Enter shows next, and the one B brings back", async () => {
+    const hymn = song("h", "Holy")
+    useScheduleStore.setState({ items: [hymn, photoItem] })
+    scheduleActions.takeItem(hymn.id)
+    scheduleActions.selectSlide(2)
+    await act(async () => root.render(<SlideStrip />))
+    expect(ending()).toBe("End of the song. Enter shows Harvest banner.")
+
+    await act(async () => scheduleActions.takeItem(photoItem.id))
+    await act(async () => useBroadcastStore.getState().toggleBlack())
+    expect(document.body.textContent).toContain("B brings Harvest banner back.")
+  })
+
   it("keeps the bar in place when Preview takes another item", async () => {
     const hymn = song("h", "Holy")
     useScheduleStore.setState({ items: [photoItem, hymn] })
