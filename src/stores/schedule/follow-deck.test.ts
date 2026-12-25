@@ -105,6 +105,27 @@ describe("a deck whose slide on screen was deleted", () => {
     scheduleActions.liveAdvance(1)
     expect(onScreen()).toBe("s3")
   })
+
+  it("still goes on to the slide after it when it went while the deck was out of the library", () => {
+    scheduleActions.takeItem(scheduled().id)
+    scheduleActions.selectSlide(1)
+    library().removeItem("d1")
+    library().upsert(deck("Notices", [ONE, THREE]))
+    expect(onScreen()).toBe("s2")
+    scheduleActions.liveAdvance(1)
+    expect(onScreen()).toBe("s3")
+  })
+
+  it("stays put on Next and goes back to the slide before it when it was the last one", () => {
+    scheduleActions.takeItem(scheduled().id)
+    scheduleActions.selectSlide(2)
+    library().upsert(deck("Notices", [ONE, TWO]))
+    expect(schedule().liveSlideIndex).toBe(1)
+    scheduleActions.liveAdvance(1)
+    expect(onScreen()).toBe("s3")
+    scheduleActions.liveAdvance(-1)
+    expect(onScreen()).toBe("s2")
+  })
 })
 
 describe("a deck saved twice while Blank holds its slide", () => {

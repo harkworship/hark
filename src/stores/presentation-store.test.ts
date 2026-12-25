@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { ELEMENTS } from "@/components/studio/slides/templates"
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -190,6 +190,26 @@ describe("saving the deck library", () => {
     // Written once, so a second flush has nothing left to do.
     expect(await flushPresentations()).toBe(true)
     expect(disk.writes).toHaveLength(1)
+  })
+
+  it("waits for a pause in the edits, then writes them once", async () => {
+    const disk = await fakeDecks({ decks: [deckOf("a")] })
+    const { hydratePresentations, usePresentationStore } = await import("./presentation-store")
+    await hydratePresentations()
+    vi.useFakeTimers()
+    onTestFinished(() => void vi.useRealTimers())
+
+    for (const title of ["S", "Su", "Sun", "Sund", "Sunda", "Sunday"]) {
+      usePresentationStore.setState((st) => ({
+        items: st.items.map((p) => (p.id === "a" ? { ...p, title } : p)),
+      }))
+      await vi.advanceTimersByTimeAsync(200)
+    }
+    expect(disk.writes).toHaveLength(0)
+
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(disk.writes).toHaveLength(1)
+    expect(JSON.parse(disk.writes[0].saves[0].json).title).toBe("Sunday")
   })
 
   it("turns only the slides that changed into text while the Studio is open", async () => {
