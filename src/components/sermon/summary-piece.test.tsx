@@ -600,6 +600,8 @@ describe.each([
       land(["One.", "Two."])
       act(() => button("Add to schedule")!.click())
       const { presentationId, ids } = store()
+      const rows = [...host.querySelectorAll("ol > li")]
+      const intoView = rows.map((row) => (row.scrollIntoView = vi.fn()))
       act(() => {
         useOutputStore.setState({ outputOpen: true })
         useBroadcastStore.setState({
@@ -608,11 +610,11 @@ describe.each([
         })
         useSummaryDeck.setState({ newWording: `${presentationId}-${ids[0]}` })
       })
-      const rows = [...host.querySelectorAll("ol > li")]
       expect(rows[0]!.textContent).toContain("New wording")
       expect(rows[0]!.textContent).not.toContain("On air")
       expect(rows[1]!.textContent).toContain("On air")
-      expect(rows[1]!.hasAttribute("data-on-air")).toBe(true)
+      // The list scrolls to the point the room sees, not to the first one.
+      expect(intoView.map((scroll) => scroll.mock.calls.length)).toEqual([0, 1])
     })
   })
 
@@ -929,6 +931,13 @@ describe("an earlier summary in the piece", () => {
     expect(sermon.saveEarlier).toHaveBeenCalledWith("earlier-1")
     act(() => button("Dismiss")!.click())
     expect(sermon.dismissEarlier).toHaveBeenCalledWith("earlier-1")
+  })
+
+  it("says it misses the end only when Hark stopped before the last summary", () => {
+    act(() => useSermonSummaryStore.setState({ earlier: [earlier] }))
+    expect(host.textContent).not.toContain("Misses the end")
+    act(() => useSermonSummaryStore.setState({ earlier: [{ ...earlier, draft: true }] }))
+    expect(host.textContent).toContain("Misses the end")
   })
 
   it("goes once it is removed", () => {
