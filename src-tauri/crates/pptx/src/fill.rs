@@ -7,6 +7,7 @@ use crate::ctx::{n1, Walker};
 use crate::pkg::{Picture, Rels};
 use crate::xml::XmlNode;
 
+#[derive(Clone)]
 pub(crate) enum Paint {
     None,
     Solid(Rgba),
@@ -33,6 +34,12 @@ pub(crate) fn is_fill(n: &XmlNode) -> bool {
         n.name.as_str(),
         "a:noFill" | "a:solidFill" | "a:gradFill" | "a:blipFill" | "a:pattFill" | "a:grpFill"
     )
+}
+
+/// The fill set in the first of these property nodes that sets one.
+pub(crate) fn first_fill<'n>(sppr: &[(&'n XmlNode, &'n Rels)]) -> Option<(&'n XmlNode, &'n Rels)> {
+    sppr.iter()
+        .find_map(|(n, rels)| Some((n.children.iter().find(|c| is_fill(c))?, *rels)))
 }
 
 /// Office's extension that holds the SVG version of a picture.
@@ -161,10 +168,8 @@ impl Walker<'_> {
     /// The first fill found in the property nodes, else the style's `a:fillRef`. Each node
     /// comes with the relationships of its own part.
     pub(crate) fn find_paint(&self, sppr: &[(&XmlNode, &Rels)], style: Option<&XmlNode>) -> Paint {
-        for (n, rels) in sppr {
-            if let Some(f) = n.children.iter().find(|c| is_fill(c)) {
-                return self.paint_from(f, None, rels);
-            }
+        if let Some((fill, rels)) = first_fill(sppr) {
+            return self.paint_from(fill, None, rels);
         }
         let Some(r) = style.and_then(|s| s.child("a:fillRef")) else {
             return Paint::None;

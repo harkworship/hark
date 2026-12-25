@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use crate::color::Rgba;
 use crate::ctx::{n1, num, put, Obj, Walker};
-use crate::fill::{LineSpec, Paint};
+use crate::fill::{first_fill, LineSpec, Paint};
 use crate::geometry;
 use crate::pkg::Rels;
 use crate::style::Lvl;
@@ -22,6 +22,8 @@ const CLEAR: &str = "#00000000";
 pub(crate) struct Cx {
     pub m: Affine,
     pub group: Option<String>,
+    /// What the group paints the shapes that leave their fill to it (`a:grpFill`).
+    pub fill: Paint,
     /// Layout and master shapes, which land locked under the slide's own.
     pub decor: bool,
     /// Set when a fallback picture stands in for an object, like an equation.
@@ -482,7 +484,10 @@ impl Walker<'_> {
             .chain(inherited())
             .filter_map(|(n, rels)| Some((n.child("p:spPr")?, rels)))
             .collect();
-        let paint = self.find_paint(&fills, style);
+        let paint = match first_fill(&fills) {
+            Some((f, _)) if f.name == "a:grpFill" => cx.fill.clone(),
+            _ => self.find_paint(&fills, style),
+        };
         let line = self.find_line(&sppr, style);
         let has_line = line.color.is_some() && line.width > 0.0;
         let drawn = has_line || !matches!(paint, Paint::None);
@@ -575,6 +580,7 @@ mod tests {
         Cx {
             m: Affine::IDENTITY,
             group: None,
+            fill: Paint::None,
             decor: false,
             what: None,
         }

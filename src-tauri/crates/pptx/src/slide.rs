@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use crate::anim;
 use crate::color::ColorCx;
 use crate::ctx::{put, DeckCx, Inherit, Issue, Obj, UsedFont, Walker};
+use crate::fill::Paint;
 use crate::media::hex16;
 use crate::pkg::{Package, Rels};
 use crate::shape::{ph_node, Cx};
@@ -127,6 +128,7 @@ impl<'a> Walker<'a> {
         let decor = Cx {
             m: Affine::IDENTITY,
             group: None,
+            fill: Paint::None,
             decor: true,
             what: None,
         };

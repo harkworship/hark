@@ -3,6 +3,7 @@
 use serde_json::Value;
 
 use crate::ctx::{Obj, Walker};
+use crate::fill::is_fill;
 use crate::pkg::MAX_ELEMENTS;
 use crate::shape::{cnvpr, ph_node, Cx};
 use crate::xform::{group_transform, Affine};
@@ -53,9 +54,17 @@ impl Walker<'_> {
             return;
         };
         let group = cx.group.clone().unwrap_or_else(|| self.ids.next());
+        // A gradient or a picture fills each shape by itself, where PowerPoint spreads it
+        // over the whole group.
+        let fill = grp
+            .child("p:grpSpPr")
+            .and_then(|p| p.children.iter().find(|c| is_fill(c)))
+            .filter(|f| f.name != "a:grpFill")
+            .map_or_else(|| cx.fill.clone(), |f| self.paint_from(f, None, self.rels()));
         let inner = Cx {
             m: cx.m.then(&placed),
             group: Some(group),
+            fill,
             ..cx.clone()
         };
         self.walk_tree(grp, &inner, out);

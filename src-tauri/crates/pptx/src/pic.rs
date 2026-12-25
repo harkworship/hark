@@ -291,6 +291,7 @@ fn cut_to_outline(sppr: &XmlNode) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fill::Paint;
     use crate::text::tests::with_walker;
     use crate::xform::Affine;
     use crate::xml::parse_xml;
@@ -299,6 +300,7 @@ mod tests {
         Cx {
             m: Affine::IDENTITY,
             group: None,
+            fill: Paint::None,
             decor: false,
             what: None,
         }

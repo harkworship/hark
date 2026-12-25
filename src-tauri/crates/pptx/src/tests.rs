@@ -536,6 +536,43 @@ fn groups_bake_their_flip_into_the_children() {
     assert!(el["groupId"].is_string());
 }
 
+/// A group with these properties and children.
+fn group_of(properties: &str, children: &str) -> String {
+    format!("<p:grpSp><p:grpSpPr>{properties}</p:grpSpPr>{children}</p:grpSp>")
+}
+
+/// A square with this fill.
+fn square(fill: &str) -> String {
+    format!(
+        r#"<p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></a:xfrm>
+        <a:prstGeom prst="rect"/>{fill}<a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln></p:spPr></p:sp>"#
+    )
+}
+
+#[test]
+fn shapes_filled_by_their_group_take_its_colour() {
+    const OF_GROUP: &str = "<a:grpFill/>";
+    const BLUE: &str = r#"<a:solidFill><a:srgbClr val="1F4E79"/></a:solidFill>"#;
+    const GREEN: &str = r#"<a:solidFill><a:srgbClr val="00B050"/></a:solidFill>"#;
+    let fades = r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="1F4E79"/></a:gs>
+        <a:gs pos="100000"><a:srgbClr val="00B050"/></a:gs></a:gsLst><a:lin ang="0"/></a:gradFill>"#;
+    let in_group = square(OF_GROUP);
+    let body = [
+        group_of(BLUE, &(in_group.clone() + &square(GREEN) + &square("<a:noFill/>"))),
+        // A group in a group: one takes the outer colour, one has its own.
+        group_of(BLUE, &(group_of(OF_GROUP, &in_group) + &group_of(GREEN, &in_group))),
+        group_of(fades, &in_group),
+        group_of("", &in_group),
+    ]
+    .concat();
+    let deck = run(&deck_with(&[(slide(&body, ""), vec![])], &[], "")).unwrap();
+    let shapes = deck["slides"][0]["elements"].as_array().unwrap();
+    let fills: Vec<&str> = shapes.iter().filter_map(|s| s["fill"].as_str()).collect();
+    let (blue, green, clear) = ("#1f4e79", "#00b050", "#00000000");
+    assert_eq!(fills, [blue, green, clear, blue, green, blue, clear]);
+    assert_eq!(shapes[5]["fillGradient"]["stops"][1]["color"], green, "{}", shapes[5]);
+}
+
 #[test]
 fn reader_limits_refuse_bad_files() {
     let evil = zip_of(&[("ppt/../evil.xml", b"x".to_vec())]);
