@@ -80,7 +80,8 @@ fn seed_bundled(path: &Path) {
         "Holy Holy Holy Lord God Almighty",
         &[
             (0, "Verse 1", "verse", "Holy holy holy"),
-            (1, "Verse 2", "verse", "Lord God Almighty"),
+            (1, "Chorus", "chorus", "Early in the morning"),
+            (2, "Verse 2", "verse", "Lord God Almighty"),
         ],
     );
     seed_song(
@@ -531,9 +532,9 @@ fn get_song_resolves_colliding_ids_per_hymnal() {
     assert_eq!(user1.sections.len(), 1);
     assert_eq!(user1.sections[0].text, "User song one\ndistinctiveuserword");
 
-    // id 2 also collides. Bundled sda #2 has two sections and user #2 has one.
+    // id 2 also collides. Bundled sda #2 has three sections and user #2 has one.
     let sda2 = db.get_song("sda", 2).unwrap().unwrap();
-    assert_eq!(sda2.sections.len(), 2);
+    assert_eq!(sda2.sections.len(), 3);
     let user2 = db.get_song("user-test", 2).unwrap().unwrap();
     assert_eq!(user2.sections.len(), 1);
     assert_eq!(user2.sections[0].text, "Amazing user tune");
@@ -1478,7 +1479,6 @@ fn songs_by_code_matches_the_whole_code() {
 
 // ── search_songs_with_previews ──────────────────────────────────
 
-/// The previews of `query`'s hits, as `(key, first line, sections)`.
 /// The first line of each song's first verse, from both databases, each line once.
 #[test]
 fn first_lines_are_each_songs_first_line_from_both_dbs() {
@@ -1510,18 +1510,19 @@ fn first_lines_leave_out_shadow_hymnals() {
     assert_eq!(lines.len(), 5);
 }
 
+/// The previews of `query`'s hits, as `(key, first line, verses)`.
 fn previews_of(db: &BibleDb, query: &str) -> Vec<((String, i64), String, i64)> {
     let (_, previews) = db.search_songs_with_previews(query, None, 5).unwrap();
     previews
         .unwrap()
         .into_iter()
-        .map(|p| (p.key, p.first_line, p.sections))
+        .map(|p| (p.key, p.first_line, p.verses))
         .collect()
 }
 
 #[test]
-fn preview_is_the_first_line_of_the_first_section() {
-    // sda #2 has "Holy holy holy" at position 0 and a second section.
+fn preview_is_the_first_line_and_counts_the_verses_without_the_chorus() {
+    // sda #2 has two verses with a chorus between them.
     let (db, _b, _u) = fixture();
     assert_eq!(
         previews_of(&db, "holy"),

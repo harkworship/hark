@@ -55,8 +55,8 @@ pub struct SongPreview {
     pub key: (String, i64),
     /// The first line of its first section.
     pub first_line: String,
-    /// How many sections (slides) it has.
-    pub sections: i64,
+    /// How many verses it has. A chorus isn't one.
+    pub verses: i64,
 }
 
 /// A song row without sections, for list and search results.
@@ -695,7 +695,7 @@ impl BibleDb {
         Ok(found)
     }
 
-    /// The first lyric line and section count of each song, for search results.
+    /// The first lyric line and verse count of each song, for search results.
     ///
     /// Each pair checks `main` first, then `userdb`, and a song with no sections
     /// or no row is left out. Results are keyed by the full pair, since `songs.id`
@@ -721,7 +721,8 @@ impl BibleDb {
                 }
 
                 let section_sql = format!(
-                    "SELECT text, (SELECT COUNT(*) FROM {db}.song_sections WHERE song_id = ?1) \
+                    "SELECT text, (SELECT COUNT(*) FROM {db}.song_sections \
+                                   WHERE song_id = ?1 AND kind = 'verse') \
                      FROM {db}.song_sections \
                      WHERE song_id = ?1 \
                      ORDER BY position ASC LIMIT 1"
@@ -731,11 +732,11 @@ impl BibleDb {
                         Ok((row.get(0)?, row.get(1)?))
                     })
                     .optional()?;
-                if let Some((text, sections)) = first {
+                if let Some((text, verses)) = first {
                     results.push(SongPreview {
                         key: (hymnal_slug.clone(), *song_id),
                         first_line: text.split('\n').next().unwrap_or(&text).to_owned(),
-                        sections,
+                        verses,
                     });
                 }
                 break;

@@ -109,8 +109,8 @@ pub struct SongHit {
     pub summary: SongSummary,
     /// The first line of the first section, if the song has any.
     pub first_line: Option<String>,
-    /// How many sections (slides) the song has.
-    pub sections: i64,
+    /// How many verses the song has. A chorus isn't one.
+    pub verses: i64,
 }
 
 /// Search songs like [`search_songs`], adding each hit's first line and section count.
@@ -134,14 +134,14 @@ pub async fn find_songs(
         Vec::new()
     });
     let mut previews: std::collections::HashMap<(String, i64), (String, i64)> =
-        previews.into_iter().map(|p| (p.key, (p.first_line, p.sections))).collect();
+        previews.into_iter().map(|p| (p.key, (p.first_line, p.verses))).collect();
     Ok(found
         .into_iter()
         .map(|summary| {
             let preview = previews.remove(&(summary.hymnal_slug.clone(), summary.id));
             SongHit {
                 first_line: preview.as_ref().map(|p| p.0.clone()),
-                sections: preview.map_or(0, |p| p.1),
+                verses: preview.map_or(0, |p| p.1),
                 summary,
             }
         })
@@ -190,7 +190,7 @@ mod tests {
             let song = hark.ask("get_song", json!({ "hymnal": hymnal, "id": id })).unwrap();
             assert_eq!(song["title"], hit["title"]);
             assert_eq!(song["sections"][0]["text"], hit["firstLine"], "{hit}");
-            assert_eq!(hit["sections"], 1);
+            assert_eq!(hit["verses"], 1);
             let only = json!({ "query": "shepherd", "hymnal": hymnal, "limit": 10 });
             assert_eq!(hark.ask("find_songs", only.clone()).unwrap(), json!([hit]));
             assert_eq!(hark.ask("search_songs", only).unwrap()[0]["hymnalSlug"], *hymnal);

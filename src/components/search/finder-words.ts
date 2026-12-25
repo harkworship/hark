@@ -7,7 +7,7 @@ export function songMeta(hit: SongHit, inSchedule: boolean): string {
   return [
     hit.number != null && `No. ${hit.number}`,
     hit.collection,
-    `${hit.sections} ${hit.sections === 1 ? "verse" : "verses"}`,
+    hit.verses > 0 && `${hit.verses} ${hit.verses === 1 ? "verse" : "verses"}`,
     inSchedule && "In schedule",
   ]
     .filter(Boolean)

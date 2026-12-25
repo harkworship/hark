@@ -66,7 +66,7 @@ export const GRACE_HIT: SongHit = {
   collection: GRACE.collection,
   hymnalSlug: GRACE.hymnalSlug,
   firstLine: "Grace line 1",
-  sections: 4,
+  verses: 4,
 }
 
 /**

@@ -200,6 +200,18 @@ describe("Finder", () => {
     expect(picked()?.textContent).toContain("Add again")
   })
 
+  it("counts no verses for a song that is only a chorus", async () => {
+    invoke.mockImplementation(async (cmd, args) =>
+      cmd === "find_songs"
+        ? [{ ...GRACE_HIT, id: 239, number: 239, title: "Gloria", verses: 0 }]
+        : answer(cmd, args),
+    )
+    await open()
+    await type("gloria")
+    expect(picked()?.textContent).toContain("No. 239 · SDA Hymnal")
+    expect(picked()?.textContent).not.toContain("verse")
+  })
+
   it("opens a hymn's verses with Tab and sends the ticked ones together", async () => {
     const cue = vi.spyOn(scheduleActions, "cueSong").mockImplementation(() => {})
     await open("amazing")
