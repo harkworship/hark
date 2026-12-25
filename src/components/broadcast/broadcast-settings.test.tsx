@@ -38,6 +38,7 @@ import { useOutputStore } from "@/stores/output-store"
 import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
 import { mainSwitch } from "@/engine/main-switch"
 import { useBroadcastStore } from "@/stores"
+import { useSettingsStore } from "@/stores/settings-store"
 import { useUiStore } from "@/stores/ui-store"
 import { availableMonitors, currentMonitor } from "@tauri-apps/api/window"
 import { BroadcastSettings } from "./broadcast-settings"
@@ -743,6 +744,40 @@ describe("the Set up screens window", () => {
     expect(document.getElementById("screens-scripture-theme")).toBeTruthy()
     expect(document.getElementById("screens-song-theme")).toBeTruthy()
     expect(document.getElementById("screens-transition")?.textContent).toContain("Fade")
+  })
+
+  it("offers how long and how smooth a transition is, but not for None", async () => {
+    const before = useSettingsStore.getState().defaultTransition
+    try {
+      await openScreens()
+      await act(async () => button("More transition settings").click())
+      const more = document.querySelector('[data-slot="popover-content"]')!
+      expect(more.textContent).toContain("Duration")
+      expect(more.textContent).toContain("Easing")
+      await act(async () =>
+        useSettingsStore.getState().setDefaultTransition({ ...before, type: "none" }),
+      )
+      expect(more.textContent).not.toContain("Duration")
+      expect(more.textContent).not.toContain("Easing")
+    } finally {
+      useSettingsStore.setState({ defaultTransition: before })
+    }
+  })
+
+  it("counts down while the numbers show, then offers Identify screens again", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    try {
+      useBroadcastStore.setState({ program: null, programSlide: null })
+      await openScreens()
+      await act(async () => button("Identify screens").click())
+      expect(button("Showing numbers · 5s")).toBeDefined()
+      act(() => vi.advanceTimersByTime(4000))
+      expect(button("Showing numbers · 1s")).toBeDefined()
+      act(() => vi.advanceTimersByTime(1000))
+      expect(button("Identify screens")).toBeDefined()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("explains the stage and NDI looks instead of offering themes", async () => {
