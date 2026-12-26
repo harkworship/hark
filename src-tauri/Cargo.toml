@@ -21,6 +21,10 @@ serde_json = "1.0"
 log = "0.4"
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
+# Tauri's own defaults, less `dbus`. On Linux that one asks the desktop for its light or
+# dark setting as each window opens, waits up to 5 seconds for an answer, and keeps a
+# thread waking for changes. Hark has its own Light and Booth.
+tauri = { version = "2.11.6", default-features = false, features = ["wry", "compression", "common-controls-v6", "dynamic-acl", "x11"] }
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
@@ -65,14 +69,14 @@ name = "Hark"
 path = "src/main.rs"
 
 [build-dependencies]
-tauri-build = { version = "2.5.6", features = [] }
+tauri-build = { version = "2.6.3", features = [] }
 
 [dependencies]
 serde_json.workspace = true
 serde.workspace = true
 log.workspace = true
 tokio.workspace = true
-tauri = { version = "2.10.3", features = ["protocol-asset"] }
+tauri = { workspace = true, features = ["protocol-asset"] }
 tauri-plugin-log = "2"
 tauri-plugin-store = "2"
 hark-audio = { path = "crates/audio" }
@@ -112,7 +116,7 @@ hark-bible = { path = "crates/bible", features = ["testing"] }
 # A paused clock, for the picture loop's tests and the saved files'.
 tokio = { version = "1", features = ["test-util"] }
 # A window to ask from, with no screen, for the saved files' tests.
-tauri = { version = "2.10.3", features = ["test"] }
+tauri = { workspace = true, features = ["test"] }
 
 [features]
 default = ["whisper"]

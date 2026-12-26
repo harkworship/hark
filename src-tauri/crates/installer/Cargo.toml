@@ -13,7 +13,7 @@ libc = "0.2"
 semver = "1"
 serde.workspace = true
 sysinfo = { version = "0.33", default-features = false, features = ["system"] }
-tauri = "2.10.3"
+tauri.workspace = true
 thiserror.workspace = true
 
 # The crate Tauri's own webview uses, at the version it locks.
