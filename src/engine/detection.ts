@@ -413,15 +413,17 @@ function songQuote(song: Song, named: boolean): string {
  * allows it.
  */
 export async function handleSongDetections(detections: SongDetectionResult[]): Promise<void> {
+  // A title only sounded like is listed in Heard today and opens nothing.
+  const said = detections.filter((d) => d.source !== "similar")
   // Practice never opens a heard card or queues, as with verses.
-  if (detections.length === 0 || practicing()) return
+  if (said.length === 0 || practicing()) return
   const batch = ++heard
   const session = transcription.session()
   const rev = currentProgramRevision()
 
   // The backend builds the array, but sort defensively so the top hit is the
   // highest-confidence one and stages into Preview.
-  const sorted = [...detections].sort((a, b) => b.confidence - a.confidence)
+  const sorted = said.sort((a, b) => b.confidence - a.confidence)
 
   // Resolve only the songs we act on: the top hit plus any auto-queued ones.
   const needed = sorted.filter((d, i) => i === 0 || d.autoQueued)

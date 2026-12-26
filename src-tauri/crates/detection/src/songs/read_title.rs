@@ -96,6 +96,10 @@ pub(super) fn read_title(text: &str, pending: bool, capital: bool) -> Option<Str
     }
     drop_trailing_filler(&mut words);
     drop_who_sings(&mut words);
+    // "Our opening hymn is taken from" goes on in the next fragment.
+    if words.iter().all(|word| matches!(*word, "is" | "taken" | "comes" | "coming" | "from" | "the")) {
+        return None;
+    }
     // "the second and third stanzas" is talk about the song, not a title.
     if words.iter().any(|word| song_part(word)) {
         return None;

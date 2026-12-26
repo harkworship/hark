@@ -59,6 +59,7 @@ const SOURCE_LABEL: Record<string, string> = {
   "hymn-number": "Hymn number said",
   "hymn-code": "Hymn code said",
   title: "Title said",
+  similar: "Sounded like it",
 }
 
 /** How Hark found it and how sure it is, for the tooltip and the row menu. */

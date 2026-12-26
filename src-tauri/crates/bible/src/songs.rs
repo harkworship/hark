@@ -75,9 +75,9 @@ pub struct SongSummary {
 
 /// Build an FTS5 prefix query from free text, so `"amazing gra"` becomes
 /// `"amazing"* "gra"*`. Strips FTS5 syntax characters so user input can't produce a
-/// malformed match expression.
+/// malformed match expression. "Oh come" finds "O Come" too: hymnals write "O".
 fn build_song_fts_query(input: &str) -> String {
-    input
+    let words: Vec<String> = input
         .split_whitespace()
         .map(|w| {
             w.chars()
@@ -87,9 +87,13 @@ fn build_song_fts_query(input: &str) -> String {
         .filter(|w| !w.is_empty())
         // Quoted, since FTS5 reads a bare AND, OR, NOT or NEAR as an instruction and
         // takes an apostrophe only inside quotes: "jesus'"* matches "Jesus'".
-        .map(|w| format!("\"{w}\"*"))
-        .collect::<Vec<_>>()
-        .join(" ")
+        .map(|w| {
+            let word = format!("\"{w}\"*");
+            if w.eq_ignore_ascii_case("oh") { format!("({word} OR \"o\")") } else { word }
+        })
+        .collect();
+    // A bracketed group needs its AND written out.
+    words.join(if words.iter().any(|w| w.starts_with('(')) { " AND " } else { " " })
 }
 
 /// A song code typed as "N31", "n 31" or "NG3", as the one word a title holds it as.
@@ -118,6 +122,7 @@ fn build_title_phrase_query(input: &str) -> String {
 }
 
 /// An FTS5 query for `column` holding `input` as a phrase. Empty when `input` has no words.
+/// "Oh come" and "O come" are the same phrase, so words with either look for both.
 fn build_phrase_query(column: &str, input: &str) -> String {
     let words: Vec<String> = input
         .split(|c: char| !(c.is_alphanumeric() || c == '\''))
@@ -127,7 +132,14 @@ fn build_phrase_query(column: &str, input: &str) -> String {
     if words.is_empty() {
         return String::new();
     }
-    format!("{column} : \"{}\"", words.join(" "))
+    let phrase = words.join(" ");
+    if !words.iter().any(|w| w == "o" || w == "oh") {
+        return format!("{column} : \"{phrase}\"");
+    }
+    let written = |from: &str, to: &str| {
+        words.iter().map(|w| if w == from { to } else { w }).collect::<Vec<_>>().join(" ")
+    };
+    format!("{column} : (\"{}\" OR \"{}\")", written("oh", "o"), written("o", "oh"))
 }
 
 /// `found`, then what `more` adds to it, `limit` in all.
@@ -275,33 +287,33 @@ impl BibleDb {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// The first line of every installed song's first verse, as the song previews read it,
-    /// from the same hymnals [`Self::song_titles`] reads. A song with no verses gives none.
-    pub fn song_first_lines(&self) -> Result<Vec<String>, BibleError> {
+    /// Every installed song's title with the first two lines of its first verse, from the same
+    /// hymnals [`Self::song_titles`] reads. A song with no verses is left out.
+    pub fn song_openings(&self) -> Result<Vec<(String, String)>, BibleError> {
         let off = self.hymnals_off();
         let conn = self.point_conn();
         let cte = hidden_cte(1);
         let first = |db: &str| {
             format!(
-                "SELECT (SELECT text FROM {db}.song_sections ss WHERE ss.song_id = s.id \
+                "SELECT title, (SELECT text FROM {db}.song_sections ss WHERE ss.song_id = s.id \
                      ORDER BY position ASC LIMIT 1) AS text \
                  FROM {db}.songs s WHERE s.hymnal_slug NOT IN (SELECT slug FROM hidden)"
             )
         };
-        let sql = format!("{cte} SELECT text FROM ({} UNION ALL {}) WHERE text IS NOT NULL", first("main"), first(USER_DB_SCHEMA));
+        let sql = format!("{cte} SELECT title, text FROM ({} UNION ALL {}) WHERE text IS NOT NULL", first("main"), first(USER_DB_SCHEMA));
         let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map([&off.json], |row| row.get::<_, String>(0))?;
-        let mut lines = Vec::new();
-        for text in rows {
-            let text = text?;
-            let line = text.split('\n').next().unwrap_or(&text).trim();
-            if !line.is_empty() {
-                lines.push(line.to_owned());
+        let rows = stmt.query_map([&off.json], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+        let mut openings = Vec::new();
+        for row in rows {
+            let (title, text) = row?;
+            let lines: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).take(2).collect();
+            if !lines.is_empty() {
+                openings.push((title, lines.join("\n")));
             }
         }
-        lines.sort_unstable();
-        lines.dedup();
-        Ok(lines)
+        openings.sort_unstable();
+        openings.dedup();
+        Ok(openings)
     }
 
     /// Fetch one song by hymnal and id, with its sections in order.

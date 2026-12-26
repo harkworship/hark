@@ -80,7 +80,9 @@ pub(super) fn crosses_aside(after: &str, title: &str) -> bool {
     // subtitle: "Amazing Grace, My Chains Are Gone".
     raws.enumerate().any(|(at, raw)| {
         let inside = at + 1 < count;
-        inside && (count - at - 1 <= 2 && raw.ends_with(',') || at > 0 && addresses(&strip(raw)))
+        // "Oh, come" is how "O Come" is written down when it is said.
+        let calls = at == 0 && is_any(&strip(raw), &["o", "oh"]);
+        inside && (count - at - 1 <= 2 && raw.ends_with(',') && !calls || at > 0 && addresses(&strip(raw)))
     })
 }
 

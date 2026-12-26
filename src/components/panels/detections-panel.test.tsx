@@ -371,6 +371,28 @@ describe("Heard today rows", () => {
     expect([...list.classList]).toEqual(expect.arrayContaining(["pr-3", "-mr-3"]))
   })
 
+  it("lists a song only sounded like, and says so", () => {
+    act(() =>
+      useSongDetectionStore.getState().addSongDetections([
+        {
+          hymnalSlug: "sda",
+          songId: 122,
+          number: 122,
+          title: "Hark! the Herald Angels Sing",
+          collection: "SDA Hymnal",
+          confidence: 0.6,
+          source: "similar",
+          autoQueued: false,
+          transcriptSnippet: "",
+        },
+      ]),
+    )
+    const r = row("Maybe #122 · Hark! the Herald Angels Sing")
+    expect(r.querySelector("[title]")!.getAttribute("title")).toMatch(
+      / · Sounded like it · 60% sure$/,
+    )
+  })
+
   it("says how many rows are below the list and scrolls to them with See all", async () => {
     const list = host
       .querySelector<HTMLElement>('[data-slot="heard-row"]')!

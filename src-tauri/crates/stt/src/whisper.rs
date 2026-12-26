@@ -4,7 +4,6 @@ mod chunks;
 mod queue;
 mod slot;
 
-use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -40,71 +39,39 @@ fn load_then_connect<T>(
     Ok(loaded)
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "sample time and token counts fit comfortably in f64"
-)]
-fn extract_segments(state: &WhisperState, eot: i32, start_ms: u64) -> (String, Vec<Word>, f64) {
-    let mut heard = Heard::default();
+fn extract_segments(state: &WhisperState, eot: i32) -> (String, f64) {
+    let mut full_text = String::new();
     let (mut probability, mut tokens) = (0.0, 0);
-    let offset_sec = start_ms as f64 / 1_000.0;
-
     for index in 0..state.full_n_segments() {
         let Some(segment) = state.get_segment(index) else {
             continue;
         };
-        let mut segment_count = 0;
-        let segment_probability: f64 = (0..segment.n_tokens())
-            .filter_map(|token| segment.get_token(token))
-            .filter(|token| token.token_id() < eot)
-            .map(|token| {
-                segment_count += 1;
-                f64::from(token.token_probability())
-            })
-            .sum();
-        probability += segment_probability;
-        tokens += segment_count;
-        let confidence = segment_probability / f64::from(segment_count.max(1));
-
-        let start = offset_sec + segment.start_timestamp() as f64 / 100.0;
-        let end = offset_sec + segment.end_timestamp() as f64 / 100.0;
-        heard.add(&segment.to_str_lossy().unwrap_or_default(), start..end, confidence);
-    }
-
-    (
-        heard.text.trim().to_string(),
-        heard.words,
-        probability / f64::from(tokens.max(1)),
-    )
-}
-
-/// The words of one chunk so far.
-#[derive(Default)]
-struct Heard {
-    text: String,
-    words: Vec<Word>,
-}
-
-impl Heard {
-    /// Adds what Whisper wrote for the seconds in `during`. It doesn't say when each word
-    /// was, so they share the time evenly.
-    #[expect(clippy::cast_precision_loss, reason = "a few hundred words at most")]
-    fn add(&mut self, written: &str, during: Range<f64>, confidence: f64) {
-        let text = without_halves(written);
-        let n_words = text.split_whitespace().count().max(1);
-        let per_word = (during.end - during.start) / n_words as f64;
-        self.words.extend(text.split_whitespace().enumerate().map(|(index, word)| {
-            let start = during.start + index as f64 * per_word;
-            Word {
-                text: word.to_lowercase(),
-                start,
-                end: start + per_word,
-                confidence,
-                punctuated_word: Some(word.to_string()),
+        full_text.push_str(&without_halves(&segment.to_str_lossy().unwrap_or_default()));
+        for token in (0..segment.n_tokens()).filter_map(|token| segment.get_token(token)) {
+            if token.token_id() < eot {
+                tokens += 1;
+                probability += f64::from(token.token_probability());
             }
-        }));
-        self.text.push_str(&text);
+        }
     }
+    (full_text.trim().to_string(), probability / f64::from(tokens.max(1)))
+}
+
+/// Whisper gives no times, so the words share the chunk's time evenly.
+#[expect(clippy::cast_precision_loss, reason = "sample time and word counts fit in f64")]
+fn spread_words(text: &str, start_ms: u64, seconds: f64, confidence: f64) -> Vec<Word> {
+    let start = start_ms as f64 / 1_000.0;
+    let per_word = seconds / text.split_whitespace().count().max(1) as f64;
+    let words = text.split_whitespace().enumerate();
+    words
+        .map(|(index, word)| Word {
+            text: word.to_lowercase(),
+            start: start + index as f64 * per_word,
+            end: start + (index + 1) as f64 * per_word,
+            confidence,
+            punctuated_word: Some(word.to_string()),
+        })
+        .collect()
 }
 
 /// Whisper hears music as note signs, and can stop halfway through one. A half reads as "\u{FFFD}".
@@ -408,6 +375,9 @@ impl<'a> Decoder<'a> {
         params.set_suppress_blank(true);
         params.set_suppress_nst(true);
         params.set_no_context(true);
+        // With times on, Whisper only stops when a time lands on the end of the audio. The quiet
+        // after the last word kept it going, and it wrote the same sentence again.
+        params.set_no_timestamps(true);
         // No initial prompt: a book list plus the last words cost 300 to 450 ms per chunk on
         // tiny.en, did not change the JFK words, and the tail alone made it mishear.
         // 512 encoder steps give a 5.2 s chunk over 5 s of headroom without encoding a 30 s window.
@@ -453,9 +423,10 @@ impl<'a> Decoder<'a> {
             deliver(None, speech_final, self.events);
             return;
         }
-        let (text, words, confidence) = extract_segments(self.state, self.eot, start_ms);
+        let (text, confidence) = extract_segments(self.state, self.eot);
         #[expect(clippy::cast_precision_loss, reason = "sample count fits in f64")]
         let seconds = samples.len() as f64 / 16_000.0;
+        let words = spread_words(&text, start_ms, seconds, confidence);
         log::info!("[Whisper] Transcribed {seconds:.1}s audio in {:.1?}", start.elapsed());
         log::debug!("[Whisper] Heard {text:?}");
         deliver(Some((text, words, confidence)), speech_final, self.events);

@@ -40,7 +40,8 @@ export interface SongDetectionResult {
   title: string
   collection: string
   confidence: number
-  source: "hymn-number" | "hymn-code" | "title"
+  /** "similar" is a title only sounded like: Heard today lists it, no card opens. */
+  source: "hymn-number" | "hymn-code" | "title" | "similar"
   autoQueued: boolean
   transcriptSnippet: string
 }

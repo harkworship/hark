@@ -20,6 +20,9 @@ const AUTO_QUEUE_THRESHOLD: f64 = 0.80;
 const DISAGREES_NUMBER: f64 = 0.60;
 const DISAGREES_TITLE: f64 = 0.70;
 
+/// Confidence of a title that was only sounded like among other words.
+const SIMILAR: f64 = 0.60;
+
 /// Set once the first-lines failure has been logged at warn.
 static PREVIEWS_WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Set once a failed song lookup has been logged at warn.
@@ -56,7 +59,8 @@ pub struct SongDetectionResult {
     pub title: String,
     pub collection: String,
     pub confidence: f64,
-    /// `"hymn-number"`, `"hymn-code"` or `"title"`.
+    /// `"hymn-number"`, `"hymn-code"`, `"title"`, or `"similar"` for a title only sounded like,
+    /// which is listed with no card.
     pub source: String,
     pub auto_queued: bool,
     pub transcript_snippet: String,
@@ -163,6 +167,8 @@ fn tokenize(s: &str) -> Vec<String> {
         .map(|word| word.trim_matches(['\'', '’']).replace('’', "'"))
         .filter(|word| !word.is_empty())
         .map(|word| word.to_ascii_lowercase())
+        // "O Come, All Ye Faithful" is heard as "Oh, come, all ye faithful".
+        .map(|word| if word == "oh" { "o".to_string() } else { word })
         .collect()
 }
 
@@ -779,7 +785,9 @@ pub fn resolve_queries(
                         Some(BothSaid::Neither) => confidence = confidence.min(DISAGREES_TITLE),
                         _ => {}
                     }
-                    raw.push(suggestion(song, confidence, "title", &cand.snippet, cooldown));
+                    let (confidence, source) =
+                        if cand.listed { (SIMILAR, "similar") } else { (confidence, "title") };
+                    raw.push(suggestion(song, confidence, source, &cand.snippet, cooldown));
                 }
             }
         }
