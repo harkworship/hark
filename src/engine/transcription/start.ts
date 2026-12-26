@@ -6,7 +6,15 @@ import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
 import { notify } from "../notify"
 import { answerIfReady, failure, STARTING, STOP_UNCONFIRMED, STOPPED } from "./failures"
-import { followTranslation, isListening, isTest, quietMeter, run, settle } from "./run"
+import {
+  followTranslation,
+  isListening,
+  isTest,
+  quietMeter,
+  run,
+  settle,
+  START_FAILED,
+} from "./run"
 import { halt, stopFailed, stops, unconfirmed } from "./stop"
 import { practices, tests, words } from "./words"
 
@@ -151,7 +159,7 @@ export async function begin(
     if (msg.includes(MISSING_DEEPGRAM_KEY_MARKER)) {
       useUiStore.getState().setKeyPrompt("deepgram")
     } else if (failure.ownedFor !== id) {
-      notify.error("Couldn't start transcription", { detail: msg })
+      notify.error("Couldn't start transcription", { detail: msg, id: START_FAILED })
     }
     failure.ownedFor = null
     failure.refusal = msg

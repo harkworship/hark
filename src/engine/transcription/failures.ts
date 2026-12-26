@@ -2,7 +2,7 @@ import { useAudioStore } from "@/stores/audio-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { notify } from "../notify"
-import { run } from "./run"
+import { run, START_FAILED } from "./run"
 
 export const PROVIDER_CLOSED = "The speech provider closed the connection."
 export const MIC_FAILED =
@@ -116,7 +116,7 @@ export function releaseErrors(): void {
   // A failure that landed before its caller waited was never said.
   if (failure.own?.id === failure.ownStart) {
     failure.reportedFor = failure.own.origin
-    notify.error("Couldn't start transcription", { detail: failure.own.why })
+    notify.error("Couldn't start transcription", { detail: failure.own.why, id: START_FAILED })
   }
   failure.own = null
 }

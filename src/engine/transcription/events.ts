@@ -28,6 +28,7 @@ import {
   providerReady,
   quietMeter,
   run,
+  START_FAILED,
   type Tagged,
 } from "./run"
 import { ended, keeps, markEnded, practices, practiceSegments, tests, words } from "./words"
@@ -130,6 +131,7 @@ export function startTranscriptionEvents(): () => void {
       } else {
         notify.error("Couldn't start transcription", {
           detail: error ?? "The speech provider stopped before it was ready.",
+          id: START_FAILED,
         })
       }
     }),

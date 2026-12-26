@@ -6,7 +6,8 @@
       },
       "deb": {
         "depends": [
-          "libavahi-client3"
+          "libavahi-client3",
+          "libasound2t64 | libasound2"
         ]
       },
       "rpm": {

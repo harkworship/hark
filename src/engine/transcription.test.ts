@@ -187,6 +187,7 @@ describe("transcription.start", () => {
     expect(ui.getState().keyPrompt).toBeNull()
     expect(mockError).toHaveBeenCalledWith("Couldn't start transcription", {
       detail: "Whisper model not found",
+      id: "start-failed",
     })
   })
 })
@@ -1179,8 +1180,55 @@ describe("backend events", () => {
     expect(transcript.getState().isTranscribing).toBe(false)
     expect(mockError).toHaveBeenCalledWith("Couldn't start transcription", {
       detail: "Whisper model failed to load",
+      id: "start-failed",
     })
     expect(mockError).not.toHaveBeenCalledWith("Transcription stopped", expect.anything())
+  })
+
+  describe("a failed start's notice", () => {
+    /** The id the failed start's notice went up under, so taking it down can be checked. */
+    const failedId = () => (mockError.mock.calls.at(-1)![1] as { id?: string }).id
+
+    const failOnce = async () => {
+      mockInvoke.mockResolvedValue(undefined)
+      const loaded = await load()
+      loaded.startEvents()
+      mockInvoke.mockRejectedValueOnce("Speech on this computer isn't downloaded yet.")
+      await loaded.transcription.start()
+      expect(mockError).toHaveBeenLastCalledWith(
+        "Couldn't start transcription",
+        expect.objectContaining({ detail: "Speech on this computer isn't downloaded yet." }),
+      )
+      expect(failedId()).toBeTruthy()
+      mockClear.mockClear()
+      return loaded
+    }
+
+    it("comes down once a later start is listening, and not before", async () => {
+      const { transcription } = await failOnce()
+
+      await transcription.start()
+      expect(mockClear).not.toHaveBeenCalledWith(failedId())
+      emit("stt_connected", null)
+      expect(mockClear).toHaveBeenCalledWith(failedId())
+    })
+
+    it("stays up through a mic test, which is not the service listening", async () => {
+      const { transcription } = await failOnce()
+
+      await transcription.startTest()
+      emit("stt_connected", null)
+      expect(mockClear).not.toHaveBeenCalledWith(failedId())
+    })
+
+    it("is replaced, not stacked, when the next start fails too", async () => {
+      const { transcription } = await failOnce()
+      const first = failedId()
+
+      await transcription.start()
+      emit("stt_ended", { error: "Whisper model failed to load", translation_id: 1, revision: 1 })
+      expect(failedId()).toBe(first)
+    })
   })
 
   it("tells a stop from a failed start by the session that was ready", async () => {
@@ -1198,6 +1246,7 @@ describe("backend events", () => {
     emit("stt_ended", { error: "Whisper model failed to load", translation_id: 1, revision: 1 })
     expect(mockError).toHaveBeenLastCalledWith("Couldn't start transcription", {
       detail: "Whisper model failed to load",
+      id: "start-failed",
     })
 
     // And the one after that is ready before it ends.
@@ -1562,6 +1611,7 @@ describe("backend events", () => {
       emit("stt_ended", { error: "Can't reach Deepgram.", translation_id: 1, revision: 1 })
       expect(mockError).toHaveBeenLastCalledWith("Couldn't start transcription", {
         detail: "Can't reach Deepgram.",
+        id: "start-failed",
       })
     })
 
