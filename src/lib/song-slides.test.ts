@@ -328,10 +328,25 @@ describe("splitting a section too long to read", () => {
         REFRAIN.slice(0, 4),
         REFRAIN.slice(4),
       ])
-      // Three slides of at most three lines can't. Four slides aren't needed.
-      const three = shown(buildSongSlides(src, PLAIN_RULES, upTo(3)))
-      expect(three.map((s) => s.length)).toEqual([2, 3, 3])
-      expect(three.flat()).toEqual(REFRAIN)
+    })
+
+    it("takes one more slide only where the fewest would cut a phrase in two", () => {
+      const sizes = (lines: string[]) => {
+        const src = { song: SONG, id: "g", sections: section(lines) }
+        return shown(buildSongSlides(src, PLAIN_RULES, upTo(3))).map((s) => s.length)
+      }
+      // Three slides would end on "All I have needed".
+      expect(sizes(REFRAIN)).toEqual([2, 2, 2, 2])
+      // Two slides end on a comma. Three would end better, for one more press.
+      const abide = [
+        "Abide with me!",
+        "Fast falls the eventide;",
+        "The darkness deepens,",
+        "Lord, with me abide!",
+        "When other helpers fail,",
+        "and comforts flee,",
+      ]
+      expect(sizes(abide)).toEqual([3, 3])
     })
 
     it("does the same for the other language on its own", () => {

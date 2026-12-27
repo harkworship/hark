@@ -8,17 +8,20 @@ const LEANS =
 /** What {@link breakCost} asks for a break in the middle of a phrase. */
 const MID_PHRASE = breakCost("")
 
+/** What a break saves by moving from the middle of a phrase to a comma. */
+export const WHOLE_PHRASE = MID_PHRASE - breakCost(",")
+
 /**
  * The best cuts of a row of words or lines into the fewest runs that fit, or
- * with `spare` one more where that breaks better. The runs stay close in size
- * and end where a break costs least. The run ends, from 0 to the last. One
- * that runs over by itself gets its own run.
+ * one more where that saves over `spare`. The runs stay close in size and end
+ * where a break costs least. The run ends, from 0 to the last. One that runs
+ * over by itself gets its own run.
  */
 export function fewestCuts(
   things: string[],
   sizeOf: (thing: string) => number,
   fits: (from: number, to: number, size: number) => boolean,
-  { costAfter = breakCost, alone = 0, spare = false } = {},
+  { costAfter = breakCost, alone = 0, spare = Infinity } = {},
 ): number[] {
   const n = things.length
   // How far along each one starts, so a run's size is one sum.
@@ -50,9 +53,9 @@ export function fewestCuts(
     return { cuts, cost: cuts.slice(1).reduce((sum, to, i) => sum + cost(cuts[i]!, to), 0) }
   }
   const best = into(runs)
-  if (!spare || runs === n) return best.cuts
+  if (spare === Infinity || runs === n) return best.cuts
   const more = into(runs + 1)
-  return more.cost < best.cost ? more.cuts : best.cuts
+  return best.cost - more.cost > spare ? more.cuts : best.cuts
 }
 
 /**

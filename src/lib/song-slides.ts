@@ -6,7 +6,7 @@
 import type { BroadcastTheme, VerseRenderData } from "@/types/broadcast"
 import type { SongSection, SongSummary } from "@/types/song"
 import { bilingualRenderData, type HymnDisplayMode } from "@/lib/hymn-pairing"
-import { fewestCuts } from "@/lib/song-breaks"
+import { fewestCuts, WHOLE_PHRASE } from "@/lib/song-breaks"
 
 /** The slide settings a song theme keeps. */
 export interface SongSlideRules {
@@ -127,9 +127,10 @@ export function titleRender(song: SongSummary, credit?: string): VerseRenderData
  * Build a hymn's slides from its sections and the theme's slide rules. The
  * theme's line limit is the most a slide holds. `fits` says when that is still
  * too long for the screen, and the section goes onto the fewest slides whose
- * words all fit, split at its own line breaks, after a sentence or a clause
- * where it can. A line too long for a slide on its own, such as on a lower
- * third at a big Word size, is cut into pieces the same way.
+ * words all fit, or one more to keep a phrase whole. It splits at its own line
+ * breaks, after a sentence or a clause where it can. A line too long for a
+ * slide on its own, such as on a lower third at a big Word size, is cut into
+ * pieces the same way.
  */
 export function buildSongSlides(
   src: SongSlideSource,
@@ -231,9 +232,10 @@ function evenParts(
 }
 
 /**
- * The words on show on the fewest slides that hold them. A line that runs over
- * on its own is cut into pieces that fit, unless a word of it runs over by
- * itself: then it shrinks.
+ * The words on show on the fewest slides that hold them, or one more where the
+ * fewest would cut a phrase in two. A line that runs over on its own is cut
+ * into pieces that fit, unless a word of it runs over by itself: then it
+ * shrinks.
  */
 function fittingParts(
   section: SongSection,
@@ -251,6 +253,7 @@ function fittingParts(
     lines,
     () => 1,
     (from, to) => to - from <= (limit || to) && holds(lines.slice(from, to).join("\n")),
+    { spare: WHOLE_PHRASE },
   )
   return cuts.slice(1).flatMap((to, i) => {
     const text = lines.slice(cuts[i], to).join("\n")
@@ -264,7 +267,7 @@ function fittingParts(
       words,
       (word) => word.length + 1,
       (from, end) => holds(words.slice(from, end).join(" ")),
-      { spare: true },
+      { spare: 0 },
     )
     return ends.slice(1).map((end, j) => slide(words.slice(ends[j], end).join(" "), `${key}/${j}`))
   })
