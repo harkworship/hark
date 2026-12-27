@@ -5,6 +5,8 @@ import { flag, number, oneOf, text } from "@/lib/saved-value"
 import { invoke } from "@tauri-apps/api/core"
 import { DEFAULT_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
+import type { SoundColours, SoundLook } from "@/types/sound-background"
+import { DEFAULT_SOUND_COLOURS, SOUND_COLOURS } from "@/lib/sound-colours"
 import { normalizeLegacyTransition } from "@/lib/transition"
 import {
   clashedOverrides,
@@ -47,6 +49,21 @@ export function clampWordSize(value: unknown): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return WORD_SIZE_MIN
   const step = Math.round(value / WORD_SIZE_STEP) * WORD_SIZE_STEP
   return Math.min(WORD_SIZE_MAX, Math.max(WORD_SIZE_MIN, step))
+}
+
+/** One to four `#rrggbb` colours, or undefined when there is none to use. */
+function soundColourList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const colours = value.filter(
+    (c): c is string => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c),
+  )
+  return colours.length > 0 ? colours.slice(0, SOUND_COLOURS) : undefined
+}
+
+/** A strength from 0 (calm) to 100 (lively). Anything that is not a number gets the middle. */
+function clampSoundStrength(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 50
+  return Math.min(100, Math.max(0, Math.round(value)))
 }
 
 interface SettingsState {
@@ -114,6 +131,18 @@ interface SettingsState {
   summaryFolder: string
   /** Look for sermon summary slides. Empty means the Notes built-in. */
   summaryThemeId: string
+  /** The background moves with the music behind hymns and songs. */
+  soundBackground: boolean
+  soundLook: SoundLook
+  soundColours: SoundColours
+  /** The operator's own colours for it, one to four. */
+  soundOwnColours: string[]
+  /** How strongly it follows the music, 0 to 100. */
+  soundStrength: number
+  /** The input the music comes in on. Null follows the microphone choice. */
+  soundDeviceId: string | null
+  /** It moves behind verses and slides too. */
+  soundOnReadings: boolean
 
   setDeepgramApiKey: (key: string | null) => void
   setAudioDeviceId: (id: string | null) => void
@@ -143,6 +172,13 @@ interface SettingsState {
   setAutoSaveSummaries: (on: boolean) => void
   setSummaryFolder: (folder: string) => void
   setSummaryThemeId: (id: string) => void
+  setSoundBackground: (on: boolean) => void
+  setSoundLook: (look: SoundLook) => void
+  setSoundColours: (from: SoundColours) => void
+  setSoundOwnColours: (colours: string[]) => void
+  setSoundStrength: (strength: number) => void
+  setSoundDeviceId: (id: string | null) => void
+  setSoundOnReadings: (on: boolean) => void
 }
 
 export const useSettingsStore = create<SettingsState>((set) => ({
@@ -174,6 +210,13 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   autoSaveSummaries: false,
   summaryFolder: "",
   summaryThemeId: "",
+  soundBackground: false,
+  soundLook: "glow",
+  soundColours: "match",
+  soundOwnColours: DEFAULT_SOUND_COLOURS,
+  soundStrength: 50,
+  soundDeviceId: null,
+  soundOnReadings: false,
 
   setDeepgramApiKey: (deepgramApiKey) => set({ deepgramApiKey }),
   setAudioDeviceId: (audioDeviceId) => set({ audioDeviceId }),
@@ -215,6 +258,16 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setAutoSaveSummaries: (autoSaveSummaries) => set({ autoSaveSummaries }),
   setSummaryFolder: (summaryFolder) => set({ summaryFolder }),
   setSummaryThemeId: (summaryThemeId) => set({ summaryThemeId }),
+  setSoundBackground: (soundBackground) => set({ soundBackground }),
+  setSoundLook: (soundLook) => set({ soundLook }),
+  setSoundColours: (soundColours) => set({ soundColours }),
+  setSoundOwnColours: (colours) => {
+    const soundOwnColours = soundColourList(colours)
+    if (soundOwnColours) set({ soundOwnColours })
+  },
+  setSoundStrength: (strength) => set({ soundStrength: clampSoundStrength(strength) }),
+  setSoundDeviceId: (soundDeviceId) => set({ soundDeviceId }),
+  setSoundOnReadings: (soundOnReadings) => set({ soundOnReadings }),
 }))
 
 /** Mic boost runs from nothing to twice as loud, and 1 leaves the mic as it is. */
@@ -256,6 +309,13 @@ const SAVED = {
   autoSaveSummaries: flag,
   summaryFolder: text,
   summaryThemeId: text,
+  soundBackground: flag,
+  soundLook: oneOf<SoundLook>("glow", "waves", "rays"),
+  soundColours: oneOf<SoundColours>("match", "church", "own"),
+  soundOwnColours: soundColourList,
+  soundStrength: clampSoundStrength,
+  soundDeviceId: text,
+  soundOnReadings: flag,
 } satisfies { [K in keyof SettingsState]?: (saved: unknown) => SettingsState[K] | undefined }
 
 type PersistedKey = keyof typeof SAVED

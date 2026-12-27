@@ -33,6 +33,7 @@ vi.mock("./outputs", () => ({ outputs: {}, startOutputEvents: part("outputs") })
 vi.mock("./screen-watch", () => ({ startScreenWatch: part("lost screens") }))
 vi.mock("./countdown", () => ({ startCountdownWatch: part("countdown") }))
 vi.mock("./program-video", () => ({ startProgramVideo: part("program video") }))
+vi.mock("./sound-background", () => ({ startSoundBackground: part("sound background") }))
 vi.mock("./tauri", () => ({
   on: (event: string) => part(event)(),
   reportListenFailures: (_: unknown, run: () => unknown) => run(),
@@ -75,6 +76,7 @@ describe("startEngine", () => {
       "remote",
       "sermon",
       "songs",
+      "sound background",
       "summary deck",
     ])
     stop()

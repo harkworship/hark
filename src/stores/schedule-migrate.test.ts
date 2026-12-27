@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest"
+import { soundMedia } from "@/lib/sound-background"
 import { isScheduleItem, migrateScheduleItems } from "@/stores/schedule-store"
 import type { ScriptureScheduleItem, SongScheduleItem } from "@/types"
 
@@ -174,6 +175,11 @@ describe("isScheduleItem", () => {
     expect(isScheduleItem(song)).toBe(true)
     expect(isScheduleItem({ ...base, kind: "media", media: picture })).toBe(true)
     expect(isScheduleItem({ ...base, kind: "presentation", title: "P", ...deck })).toBe(true)
+  })
+
+  it("keeps a sound background, which has no file", () => {
+    expect(isScheduleItem({ ...base, kind: "media", media: soundMedia() })).toBe(true)
+    expect(isScheduleItem({ ...base, kind: "media", media: { ...picture, src: "" } })).toBe(false)
   })
 
   it("rejects a passage with no words to show or nothing to call it", () => {

@@ -8,6 +8,14 @@ export {
   pickThemeForKind,
   programTheme,
 } from "./broadcast/output"
+export {
+  behindItem,
+  behindTheme,
+  behindWords,
+  lightOver,
+  soundFor,
+  type Behind,
+} from "./broadcast/sound"
 export { comeBack } from "./broadcast/blank"
 export { feedCarries, isHeld, isOnAir, NO_BLACK_SNAPSHOT } from "./broadcast/on-air"
 export { isEditingOnScreen, isThemeOnScreen } from "./broadcast/designer"

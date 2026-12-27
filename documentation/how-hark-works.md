@@ -39,7 +39,7 @@ From left to right:
 - **Name and date.** "Hark" over today's date. A window under 1280 px wide leaves them out.
 - **Desk button.** Shows the active desk, like "Main". It opens the desk menu with thumbnails, Alt+1 to Alt+9 shortcuts, Edit layout (Alt+E), New desk and Manage desks.
 - **The island**, centred. See the next section.
-- **More, Remote, Blank screen, Screens and the Settings gear**, on the right. More holds the countdown, the theme designer and the Light or Booth switch. Remote shows while the phone server runs, with how many phones are connected. Blank screen reads "Show screens" while the room is blanked.
+- **More, Remote, the sound background, Blank screen, Screens and the Settings gear**, on the right. More holds the countdown, the theme designer and the Light or Booth switch. Remote shows while the phone server runs, with how many phones are connected. The sound background button shows while its setting is on. Blank screen reads "Show screens" while the room is blanked.
 
 In edit mode the right side becomes Blank screen, Add piece and Done. Blank screen stays there in every mode so the operator can clear the room in a hurry.
 
@@ -121,6 +121,7 @@ These are the keys as Hark ships them (Cmd in place of Ctrl on a Mac). Settings,
 | Previous or next schedule item, into Preview | PgUp / PgDn |
 | First or last part on screen | Home or End |
 | Blank screen | B |
+| Pause or resume the sound background | M |
 | Show a heard verse | Shift+Enter |
 | Show the top of Heard today | Alt+Enter (Option on a Mac) |
 | Start or end the sermon | Alt+S |
@@ -161,6 +162,18 @@ On screen it uses the same Heard pattern as verses:
 - **Heard today.** Hymns and verses share one list, newest first, with a guess under what was heard for sure just before it. A hymn row shows the number, the title, the time and the hymnal.
 
 Once a hymn is up, the operator steps through its verses with Up and Down or the On screen side of Slides. Stepping stops at the last part, and Slides says what Enter shows next. Hark doesn't follow along with the singing.
+
+## Sound background
+
+While the church sings, a soft light can move with the music on the main screen, over the background and under the words. It's one switch in Settings, off by default, and covers every hymn and song whatever its theme. Verses and slides stay still unless Include verses and slides is on. It never goes over the countdown or anything from Media.
+
+Hark follows only how loud the low, middle and high sounds are. It doesn't use the transcript, and nothing is recorded or sent. It listens on the microphone, or on another input such as the mixer, and only while there is something for the light to do. The light rises with the singing, settles when the music stops and never flashes.
+
+M, or the button beside Blank, pauses it, which leaves the plain background behind the words, and brings it back. Preview and the On screen piece show a still picture of it, since only the room needs it to move. The stage display and NDI don't show it.
+
+Add item can put a Sound background in the schedule. It fills the screen with the light and no words, for a prayer or an offering, and goes through Preview and Show like anything else. While the setting is off it can't be shown, and Preview offers to turn it on.
+
+If the computer can't keep up, the light goes and the island says so, with Try again. If its input goes quiet because it was unplugged, the light settles, the words stay up and the island says which input was lost. Hark never moves to another input by itself.
 
 ## Finding things
 
@@ -225,6 +238,7 @@ Settings opens over the live screen with a list of pages down the left. The sele
 - **Bible version.** Installed Bibles, the one in use, and more to download.
 - **Verse detection.** Automatic showing, the confidence slider (80% is the recommended default), the 2.5 second delay, and whether heard verses and hymns are added to the schedule. Automatic showing covers sure hymn matches too.
 - **Words on screen.** Keep words large moves long text to the next slide instead of shrinking it, and a slider sets the word size from the theme's own to twice as big.
+- **Sound background.** The switch, then its look (Glow, Waves or Rays), its colours (matched to the background, the church's own, or up to four picked here), how strongly it moves, the input it follows, and whether verses and slides get it too.
 - **Remote control.** The phone server switch, the relay switch for mobile data and guest Wi-Fi, a QR and 6-digit code with New code and Disconnect all, how many phones are connected by role, and what the preacher may do. Control pads and scripts sit in a row below with their own switch and the recent commands. See [remote-control.md](remote-control.md).
 - **Video feed.** NDI picture size, frame rate and background.
 - **Hark Cloud.** The Hark Cloud mark and name, then the sign-in, the plan, the church's summary time left this month, invites and which church this computer uses. The summary's own settings are here: on or off, its theme, and a folder to save summaries to.

@@ -14,6 +14,7 @@ pub mod types;
 pub mod error;
 pub mod device;
 pub mod meter;
+pub mod music;
 pub mod capture;
 pub mod vad;
 mod pcm;

@@ -27,6 +27,8 @@ import { startKeymap } from "@/engine/keymap"
 import { outputs } from "@/engine/outputs"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useSettingsStore } from "@/stores/settings-store"
+import { useSoundBackground } from "@/stores/sound-background-store"
+import type { SoundLight } from "@/types/sound-background"
 import { SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
 import { useOutputStore } from "@/stores/output-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
@@ -132,10 +134,37 @@ describe("Add piece", () => {
   })
 })
 
+const SOUND: SoundLight = { look: "glow", colours: ["#fff"], strength: 0.5, light: false }
+
 const date = (d: Date) =>
   d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })
 
 describe("TopBar", () => {
+  it("has the sound background's button only while its setting is on, and pauses from it", () => {
+    const button = () => document.querySelector<HTMLButtonElement>("[data-sound]")
+    expect(button()).toBeNull()
+    act(() => useSettingsStore.setState({ soundBackground: true }))
+    expect(button()!.getAttribute("aria-pressed")).toBe("true")
+    expect(button()!.title).toBe("Keep the background still (M)")
+    act(() => button()!.click())
+    expect(button()!.getAttribute("aria-pressed")).toBe("false")
+    expect(useSoundBackground.getState().paused).toBe(true)
+
+    // Glacier says that Hark hears the music for what the room sees, and nothing less.
+    const lit = () => button()!.querySelector("svg")!.classList.contains("text-action")
+    act(() => useSoundBackground.setState({ paused: false, following: true }))
+    expect(lit()).toBe(false)
+    act(() => useBroadcastStore.setState({ programSound: SOUND }))
+    expect(lit()).toBe(true)
+    act(() => useSoundBackground.setState({ lost: true }))
+    expect(lit()).toBe(false)
+    act(() => {
+      useSettingsStore.setState({ soundBackground: false })
+      useSoundBackground.setState(useSoundBackground.getInitialState())
+    })
+    expect(button()).toBeNull()
+  })
+
   it("moves the date on past midnight", () => {
     expect(host.textContent).toContain(date(new Date(2026, 10, 18)))
     act(() => vi.advanceTimersByTime(60_000))

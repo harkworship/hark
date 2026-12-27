@@ -22,6 +22,7 @@ pub mod remote_search;
 pub mod saved_data;
 pub mod song_detection;
 pub mod songs;
+pub mod sound_background;
 pub mod stt;
 pub mod upload;
 pub mod whisper_model;

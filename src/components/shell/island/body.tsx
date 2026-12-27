@@ -1,6 +1,7 @@
 /** The island itself: its shape, and which parts are in it now. */
 import { useRemoteStore } from "@/stores/remote-store"
 import { useDesks } from "@/desks/store"
+import { useSettingsStore } from "@/stores/settings-store"
 import { useState, useCallback } from "react"
 import { cn } from "@/lib/utils"
 import { createPortal } from "react-dom"
@@ -15,8 +16,9 @@ import { HeardCard } from "./heard-card"
  * The widest the status row gets. The top bar keeps a slot this wide, so its
  * sides never run under the island. Below 1280 px each side is four circles
  * wide (184 px) with 8 px beside the slot, which leaves 608 px at the 1024 px
- * minimum. The phone's Remote button makes the right side five circles, so the
- * slot gives up 24 px and moves 20 px left (see BESIDE_REMOTE). From 1280 to
+ * minimum. The phone's Remote button and the sound background's each add a
+ * circle on the right, so the slot gives up room there and moves left (see
+ * BESIDE_EXTRA). From 1280 to
  * 1365 px it narrows so the name, the date and the desk button (about 290 px)
  * fit on the left. From 1440 px the buttons on the right have their labels, and
  * the slot leaves them and the gap the 378 px that "Show screens" needs. 752 px
@@ -24,16 +26,18 @@ import { HeardCard } from "./heard-card"
  * max-[N] stops just below N, so each step starts at the N before it.
  */
 const ROW_WIDTH =
-  "w-[min(752px,calc(100vw-416px))] max-[1279px]:data-remote:w-[calc(100vw-440px)] min-[1279px]:max-[1365px]:w-[calc(100vw-624px)] min-[1439px]:w-[min(752px,calc(100vw-788px))]"
+  "w-[min(752px,calc(100vw-416px))] max-[1279px]:data-[extra=1]:w-[calc(100vw-440px)] max-[1279px]:data-[extra=2]:w-[calc(100vw-484px)] min-[1279px]:max-[1365px]:w-[calc(100vw-624px)] min-[1439px]:w-[min(752px,calc(100vw-788px))]"
 
-/** The slot's middle, left of the window's while Remote takes room on the right. */
-const BESIDE_REMOTE = "max-[1279px]:data-remote:left-[calc(50%-20px)]"
+/** The slot's middle, left of the window's while extra buttons take room on the right. */
+const BESIDE_EXTRA =
+  "max-[1279px]:data-[extra=1]:left-[calc(50%-20px)] max-[1279px]:data-[extra=2]:left-[calc(50%-42px)]"
 
-/** Whether the top bar shows its Remote button. It goes while a desk is edited. */
-function useRemoteShown() {
-  const running = useRemoteStore((s) => s.servers.running)
+/** How many of Remote and the sound background's button the top bar shows. They go while a desk is edited. */
+function useExtraButtons() {
+  const remote = useRemoteStore((s) => s.servers.running)
+  const sound = useSettingsStore((s) => s.soundBackground)
   const editing = useDesks((s) => s.edit !== null)
-  return (running && !editing) || undefined
+  return (!editing && Number(remote) + Number(sound)) || undefined
 }
 
 /**
@@ -48,7 +52,7 @@ function useRemoteShown() {
  * first in tab and reading order, as it is first on screen.
  */
 export function Island() {
-  const remote = useRemoteShown()
+  const extra = useExtraButtons()
   const [host, setHost] = useState<HTMLElement | null>(null)
   // The island's own node at the start of the body. It is made when the slot
   // mounts, not during render, and goes when the slot does.
@@ -65,7 +69,7 @@ export function Island() {
   }, [])
   return (
     <>
-      <div ref={slot} aria-hidden data-remote={remote} className={cn("h-13", ROW_WIDTH)} />
+      <div ref={slot} aria-hidden data-extra={extra} className={cn("h-13", ROW_WIDTH)} />
       {host && createPortal(<IslandBody />, host)}
     </>
   )
@@ -97,7 +101,7 @@ function IslandBody() {
   // The setup screens cover the window, island included. Hidden, it can't be
   // clicked or tabbed to behind them, and it comes back when they go.
   const covered = useSetupCovers()
-  const remote = useRemoteShown()
+  const extra = useExtraButtons()
 
   // The status row stays put. The dark card behind it widens and grows down
   // over the panels when something opens, without moving anything else.
@@ -115,12 +119,12 @@ function IslandBody() {
         ref={pauseUnderDialogs}
         aria-label="Status"
         data-slot="island"
-        data-remote={remote}
+        data-extra={extra}
         className={cn(
           // Centred in the 72 px top bar, which starts 8 px down.
           "fixed top-4.5 left-1/2 z-40 flex h-13 -translate-x-1/2 justify-center text-text",
           ROW_WIDTH,
-          BESIDE_REMOTE,
+          BESIDE_EXTRA,
           covered && "invisible",
         )}
       >

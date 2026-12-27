@@ -23,6 +23,7 @@ import { SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
+import { until } from "@/test/clock"
 import { SettingsDialog } from "./settings-dialog"
 
 declare global {
@@ -135,6 +136,7 @@ const NAV = [
   "Bible version",
   "Verse detection",
   "Words on screen",
+  "Sound background",
   "Remote control",
   "Video feed",
   "Hark Cloud",
@@ -169,10 +171,11 @@ describe("SettingsDialog", () => {
     expect(names).toEqual(NAV)
   })
 
-  it.each(NAV)("opens %s from the nav as a region named by its heading", (name) => {
+  it.each(NAV)("opens %s from the nav as a region named by its heading", async (name) => {
     open(name === "Microphone" ? "help" : "audio")
     act(() => button(name).click())
-    expect(nameOf(region())).toBe(name)
+    // Some sections load their code when they open.
+    await until(() => expect(nameOf(region())).toBe(name))
     expect(region().querySelector("h2")?.textContent).toBe(name)
   })
 

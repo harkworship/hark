@@ -92,7 +92,7 @@ export async function deleteLeftovers(): Promise<void> {
 
 interface PersistedMedia {
   id: string
-  kind: "image" | "video"
+  kind: MediaItem["kind"]
   path: string
   name: string
   fit: MediaItem["fit"]

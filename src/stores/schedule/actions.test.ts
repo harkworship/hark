@@ -21,7 +21,9 @@ import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { fetchChapter, forgetChapters } from "@/lib/chapters"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { songDesignOf } from "@/lib/song-style"
+import { soundMedia } from "@/lib/sound-background"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import { followLivePassage, scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { oneLineScriptureTheme } from "@/test/scripture-theme"
 import { verseItem } from "./items"
@@ -470,5 +472,45 @@ describe("a deck with one slide", () => {
     expect(scheduleActions.selectItem("deck")).toBe(true)
     stop()
     expect(said).not.toHaveBeenCalled()
+  })
+})
+
+describe("the sound background in the schedule", () => {
+  const onScreen = () => useBroadcastStore.getState().programMedia?.kind ?? null
+  beforeEach(() => {
+    useSettingsStore.setState({ soundBackground: true })
+    schedule().addMedia(soundMedia())
+    useBroadcastStore.getState().clearProgram()
+  })
+  const id = () => schedule().items[0]!.id
+
+  it("goes to Preview first, then on screen with Show", () => {
+    scheduleActions.selectItem(id())
+    expect(useBroadcastStore.getState().previewMedia?.kind).toBe("sound")
+    expect(onScreen()).toBeNull()
+    scheduleActions.commitLive()
+    expect(onScreen()).toBe("sound")
+  })
+
+  it("can be in a service more than once", () => {
+    schedule().addMedia(soundMedia())
+    expect(schedule().items).toHaveLength(2)
+  })
+
+  it.each([
+    ["Show", () => (scheduleActions.selectItem(id()), scheduleActions.commitLive())],
+    ["a double-click", () => scheduleActions.takeItem(id())],
+  ])("leaves the screen alone on %s while it is off, and offers to turn it on", (_, show) => {
+    useSettingsStore.setState({ soundBackground: false })
+    scheduleActions.showSong(hymn(1), 0)
+    const warn = vi.spyOn(notify, "warn")
+    show()
+    expect(words("program")).toBe("hymn 1 verse 1")
+    expect(schedule().liveItem?.kind).toBe("song")
+    expect(warn).toHaveBeenCalledOnce()
+    warn.mock.calls[0]![1]!.action!.run()
+    show()
+    expect(onScreen()).toBe("sound")
+    warn.mockRestore()
   })
 })

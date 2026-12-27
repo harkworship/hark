@@ -1,7 +1,8 @@
-/** An imported image or video in the Media library. */
+/** An imported image or video in the Media library, or the sound background in the schedule. */
 export interface MediaItem {
   id: string
-  kind: "image" | "video"
+  /** `sound` has no file, and is never in the library. */
+  kind: "image" | "video" | "sound"
   /** Asset-protocol URL for display in the webview (derived from `path`). */
   src: string
   /** Absolute path of the file copied into the app's media folder. */

@@ -6,7 +6,7 @@ import type { Plugin } from "vite"
  * gzipped. It has to feel instant on an old laptop, and a size creeps up unseen. Raise a
  * number when what it buys is worth it, and say so in the pull request.
  */
-const LIMITS: Record<string, number> = { main: 450, output: 165, stage: 80, everything: 650 }
+const LIMITS: Record<string, number> = { main: 456, output: 165, stage: 80, everything: 650 }
 
 export function bundleLimits(): Plugin {
   return {
