@@ -38,8 +38,10 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 import { outputs, startOutputEvents } from "@/engine/outputs"
 import { mainSwitch } from "@/engine/main-switch"
 import { ScreensMenu } from "@/components/broadcast/screens-menu"
+import { HARK_LOOK, startAlert } from "@/lib/alert"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { songDesignOf } from "@/lib/song-style"
+import { useAlerts } from "@/stores/alert-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { useScheduleStore, scheduleActions } from "@/stores/schedule-store"
@@ -510,6 +512,29 @@ describe("On screen piece", () => {
     await act(async () => root.render(<ProgramPanel />))
     const picture = document.querySelector('[data-slot="monitor"]')!.firstElementChild!
     expect(picture.classList).toContain("isolate")
+  })
+
+  it("counts an alert as on air by itself, and takes it off from the header", async () => {
+    useOutputStore.setState({ outputOpen: true })
+    await act(async () => root.render(<ProgramPanel />))
+    const ring = () => document.querySelector('[data-slot="monitor-ring"]')!.getAttribute("class")
+    const band = () => document.querySelector("[data-alert-band]")?.textContent
+    const up = startAlert("a", "Lunch is ready", HARK_LOOK, { size: 72, passMs: null }, Date.now())
+    await act(async () => useAlerts.setState({ up }))
+    expect(ring()).toContain("inset-ring-live")
+    expect(band()).toBe("Lunch is ready")
+    expect(document.body.textContent).not.toContain("Nothing on screen")
+
+    // Behind Blank the room sees nothing, but the alert can still be removed.
+    await act(async () => useAlerts.setState({ up: { ...up, hidden: true } }))
+    expect(ring()).not.toContain("inset-ring-live")
+    expect(band()).toBeUndefined()
+    const remove = [...header().querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Remove alert"),
+    )!
+    await act(async () => remove.click())
+    expect(useAlerts.getState().up).toBeNull()
+    expect(header().textContent).toBe("On screen")
   })
 
   it("rings the monitor in live red with an On air tag only while something is on air", async () => {

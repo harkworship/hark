@@ -12,6 +12,7 @@ import { flushSermonSummary } from "@/stores/sermon-summary-persist"
 import { flushMedia } from "@/stores/media-store"
 import { flushBroadcastThemes } from "@/stores/broadcast-store"
 import { flushBrandKit } from "@/stores/brand-store"
+import { flushAlerts } from "@/stores/alert-store"
 import { flushBible } from "@/stores/bible-store"
 
 /**
@@ -77,6 +78,7 @@ async function saveLoop(): Promise<boolean> {
       flushPresentationThemes(),
       flushBrandKit(),
       flushBible(),
+      flushAlerts(),
     ])
     const unloaded = !library && !libraryLoaded()
     failed = { library: !library, schedule: !schedule, unloaded }

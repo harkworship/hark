@@ -26,3 +26,13 @@ export function loadLater<P extends object = object>(load: () => Promise<Compone
     )
   }
 }
+
+/** A window whose code loads the first time it opens. It stays after that, so it closes with its own motion. */
+export function whenOpened<P extends { open: boolean }>(load: () => Promise<ComponentType<P>>) {
+  const Later = loadLater(load)
+  return function Window(props: P) {
+    const [wanted, setWanted] = useState(props.open)
+    if (props.open && !wanted) setWanted(true)
+    return wanted ? <Later {...props} /> : null
+  }
+}

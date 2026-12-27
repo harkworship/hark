@@ -121,6 +121,8 @@ These are the keys as Hark ships them (Cmd in place of Ctrl on a Mac). Settings,
 | Previous or next schedule item, into Preview | PgUp / PgDn |
 | First or last part on screen | Home or End |
 | Blank screen | B |
+| Alert the room | A |
+| Remove the alert | Shift+A |
 | Show a heard verse | Shift+Enter |
 | Show the top of Heard today | Alt+Enter (Option on a Mac) |
 | Start or end the sermon | Alt+S |
@@ -204,11 +206,17 @@ The Screens button in the top bar opens the Screens menu. It lists the three out
 - **Stage screen**, the confidence monitor facing the preacher.
 - **NDI stream**, the video feed for streaming or recording.
 
-A red dot means on air, white means on, grey means off and amber means something is wrong. An amber dot on the Screens button says a screen needs attention, and the menu explains it in a line with one button to fix it. Turning Main off asks first, since the projector goes back to the desktop, and offers Blank instead while something is on air. The menu also sends a message to the stage on Enter, and has Identify screens and Set up screens.
+A red dot means on air, white means on, grey means off and amber means something is wrong. An amber dot on the Screens button says a screen needs attention, and the menu explains it in a line with one button to fix it. Turning Main off asks first, since the projector goes back to the desktop, and offers Blank instead while something is on air. The menu also opens the Alert window, sends a message to the stage on Enter, and has Identify screens and Set up screens.
 
-Set up screens is a window with Main, Stage and NDI down the left and the chosen one beside it: its switch, its picture, its display, and for Main the transition for video, pictures and slides and the default scripture and song themes. Scripture and songs come in with their own theme's transition. Identify screens puts a number on the stage display and on Main, but leaves Main alone while the room can see it.
+Set up screens is a window with Main, Stage, NDI and Alerts down the left and the chosen one beside it: its switch, its picture, its display, and for Main the transition for video, pictures and slides and the default scripture and song themes. Scripture and songs come in with their own theme's transition. Identify screens puts a number on the stage display and on Main, but leaves Main alone while the room can see it.
 
 The default scripture and song themes can also be set from the theme designer, with "Use for Scripture" and "Use for all hymns" in a theme's menu.
+
+An alert puts a line of words over whatever the room is seeing, like "Parent of 214, please come to the nursery". Press A, write the words or pick saved ones, check the picture, then press Show to the room. Nothing else can show an alert: not detection, the phone page or remote control. While one is up, the On air chip says so, and Shift+A or Remove alert takes it off. It leaves by itself after a set time, or stays with "Till I remove it".
+
+- Only the main screen shows alerts. The stage display and NDI don't.
+- Blank hides an alert and its time keeps running, so it comes back with the screen if it has time left. An alert can't be shown while the screen is blank or off.
+- Words that fit stay still. Longer ones scroll across, unless Set up screens, Alerts says to keep them still on two lines. That page also sets the font, colours, size, speed, place and time.
 
 What the room sees:
 

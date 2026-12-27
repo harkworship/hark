@@ -3,6 +3,7 @@ import type { ScheduleItem } from "@/types"
 import type { SongSlideInfo } from "@/types/broadcast"
 import { useIsland, island } from "@/engine/island"
 import { cn } from "@/lib/utils"
+import { alertShows, useAlerts } from "@/stores/alert-store"
 import { useBroadcastStore, isOnAir, isHeld, feedCarries } from "@/stores/broadcast-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { roomKeptFrame, useOutputStore } from "@/stores/output-store"
@@ -148,7 +149,10 @@ function AirName({
  * since, the pill follows Program.
  */
 function AirPill() {
-  const air = useBroadcastStore((s) => (isOnAir(s) ? "on" : isHeld(s) ? "held" : "off"))
+  const program = useBroadcastStore((s) => (isOnAir(s) ? "on" : isHeld(s) ? "held" : "off"))
+  // An alert is on air too, with nothing under it.
+  const alone = useAlerts(alertShows) && program === "off"
+  const air = alone ? "on" : program
   const label = useBroadcastStore((s) => {
     const held = !isOnAir(s)
     if (held ? s.preBlackCountdown : s.programCountdown) return "Countdown"
@@ -166,12 +170,12 @@ function AirPill() {
   const feedRuns = useNdiFeeds((s) => s.audience.on || s.audience.unknown)
   const feedOn = useBroadcastStore(feedCarries) && feedRuns
   const hasSlide = useBroadcastStore((s) => !!(s.programSlide ?? s.preBlackSlide))
-  const what = label ?? (hasSlide ? liveTitle : null)
+  const what = label ?? (hasSlide ? liveTitle : alone ? "Alert" : null)
   const onAirSlide = useBroadcastStore((s) => (isOnAir(s) ? (s.programSlide?.id ?? null) : null))
   const stale = useSummaryDeck((s) => s.stale)
   const summary = onAirSlide ? summaryPillFor(onAirSlide, stale) : null
 
-  if (air === "off" && retained) {
+  if (program === "off" && retained) {
     return (
       <span
         role="group"

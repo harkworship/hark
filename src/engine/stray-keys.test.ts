@@ -151,7 +151,7 @@ describe("words typed on the page, by an operator who thinks a field has the key
   })
 
   it("give Space back a moment later", () => {
-    type("amazing")
+    type("morning")
     vi.advanceTimersByTime(1000)
     key("Space")
     expect(take).toHaveBeenCalledTimes(1)
@@ -196,7 +196,7 @@ describe("words typed on the page, by an operator who thinks a field has the key
     key("KeyC", 0, { ctrlKey: true })
     key("Space")
     expect(take).toHaveBeenCalledTimes(1)
-    type("a")
+    type("v")
     key("ArrowDown")
     expect(step).toHaveBeenCalledTimes(1)
   })

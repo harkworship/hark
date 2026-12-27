@@ -18,6 +18,7 @@ import { useOutputStore } from "@/stores/output-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import type { Song } from "@/types"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Segments } from "@/components/broadcast/alert-fields"
 import { SchedulePanel } from "./schedule-panel"
 import { SlideStrip } from "./slide-strip"
 
@@ -56,6 +57,19 @@ describe("forced colours on the panels", () => {
   })
 
   afterEach(() => act(() => root.unmount()))
+
+  it("fills the chosen segment with Highlight and leaves the others", () => {
+    const sel = '[data-slot="segment"][data-state="checked"]'
+    const options = [
+      [15, "15 s"],
+      [30, "30 s"],
+    ] as const
+    act(() =>
+      root.render(<Segments label="Leaves after" value={30} options={options} onPick={() => {}} />),
+    )
+    expect([...document.querySelectorAll(sel)].map((e) => e.textContent)).toEqual(["30 s"])
+    expect(decl(sel)).toContain("background: Highlight")
+  })
 
   it("edges the live schedule row and the part on screen in Highlight and keeps the On air red", async () => {
     const schedule = useScheduleStore.getState()

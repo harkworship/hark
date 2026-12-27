@@ -1,4 +1,5 @@
 /** What Blank is holding, so pressing it again brings the same thing back. */
+import { useAlerts } from "@/stores/alert-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import type { MediaItem } from "@/types"
 import { countdownEnded, isHeld, NO_BLACK_SNAPSHOT } from "./on-air"
@@ -81,8 +82,9 @@ export const blank: Part<BlankState> = (set, get) => ({
         ...NO_BLACK_SNAPSHOT,
       })
     } else {
-      // Nothing to hide, but the operator still asked for a dark screen.
-      set({ holdAutomatic, programRev: s.programRev + 1 })
+      // Nothing to hide but perhaps an alert, and the operator still asked for a dark screen.
+      const alert = useAlerts.getState().up !== null
+      set({ holdAutomatic: holdAutomatic || alert, programRev: s.programRev + 1 })
     }
     void get().syncProgramToOutput()
   },

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react"
-import { MonitorIcon, RotateCcwIcon, SettingsIcon, XIcon } from "lucide-react"
+import { ChevronRightIcon, MonitorIcon, RotateCcwIcon, SettingsIcon, XIcon } from "lucide-react"
 import { outputs } from "@/engine"
 import { identifyScreens, useIdentify } from "@/engine/identify"
 import { useIsland } from "@/engine/island"
@@ -14,17 +14,21 @@ import {
   useScreenRows,
   type ScreenRow,
 } from "@/engine/screen-status"
+import { AlertThumb } from "@/components/broadcast/alert-thumb"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Kbd } from "@/components/ui/kbd"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Switch } from "@/components/ui/switch"
 import { MainOffAsk } from "@/components/broadcast/main-off-ask"
 import { ScreenThumb, StatusDot } from "@/components/broadcast/screens-parts"
 import { FieldLabel } from "@/components/settings/parts"
+import { useAriaKeys, useKeyLabel } from "@/lib/hotkeys-live"
 import { useNdiOutput } from "@/lib/use-ndi-output"
 import { applyNdiOutput } from "@/lib/ndi-lifecycle"
 import { ndiErrorText } from "@/lib/ndi-status"
 import { useStageStore } from "@/lib/stage-sync"
+import { useAlerts } from "@/stores/alert-store"
 import { useNdiFeeds } from "@/stores/ndi-store"
 import { useOutputStore } from "@/stores/output-store"
 import { useUiStore } from "@/stores/ui-store"
@@ -90,8 +94,9 @@ export function ScreensMenu({
           }
         }}
         onCloseAutoFocus={(e) => {
-          // The setup window opens in the same moment and keeps focus.
-          if (useUiStore.getState().screens !== null) e.preventDefault()
+          // The setup or Alert window opens in the same moment and keeps focus.
+          const { screens, alertOpen } = useUiStore.getState()
+          if (screens !== null || alertOpen) e.preventDefault()
           else onCloseAutoFocus?.(e)
         }}
       >
@@ -135,6 +140,8 @@ export function ScreensMenu({
           ))}
         </ul>
 
+        <AlertRow />
+
         <StageMessage />
 
         <div className="flex gap-2">
@@ -159,6 +166,28 @@ export function ScreensMenu({
         </div>
       </PopoverContent>
     </Popover>
+  )
+}
+
+function AlertRow() {
+  const look = useAlerts((s) => s.look)
+  const keys = useAriaKeys("openAlert")
+  const label = useKeyLabel("openAlert")
+  return (
+    <button
+      type="button"
+      aria-keyshortcuts={keys}
+      onClick={() => useUiStore.getState().openAlert()}
+      className="flex items-center gap-3 rounded-md bg-control p-3 text-left outline-none hover:bg-control-hover focus-visible:shadow-focus"
+    >
+      <AlertThumb look={look} />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="truncate text-sm font-semibold text-text">Alert the room</span>
+        <span className="truncate text-compact text-text-2">Words over whatever is on</span>
+      </span>
+      {label && <Kbd className="bg-inset">{label}</Kbd>}
+      <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-text-3" />
+    </button>
   )
 }
 

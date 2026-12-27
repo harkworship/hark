@@ -6,6 +6,7 @@ import {
   SCREEN_NAMES,
   lostStatus,
   screenSummary,
+  type ScreenName,
   useScreenRows,
   type ScreenRow,
 } from "@/engine/screen-status"
@@ -30,20 +31,24 @@ import {
   StagePicture,
   StatusDot,
 } from "@/components/broadcast/screens-parts"
+import { describeLook, HARK_LOOK } from "@/lib/alert"
 import { useNdiOutput } from "@/lib/use-ndi-output"
 import { ndiErrorText } from "@/lib/ndi-status"
 import { useFitScale } from "@/lib/use-fit-scale"
-import { CheckIcon, MonitorIcon, ScanIcon, XIcon } from "lucide-react"
+import { CheckIcon, MonitorIcon, ScanIcon, Undo2Icon, XIcon } from "lucide-react"
+import { useAlerts } from "@/stores/alert-store"
 import { useNdiFeeds } from "@/stores/ndi-store"
 import { cn } from "@/lib/utils"
 import { useUiStore, type ScreensTab } from "@/stores/ui-store"
 
+import { AlertThumb } from "./alert-thumb"
+import { AlertsPane } from "./alerts-pane"
 import { DisplayField, Looks, NdiFields, TransitionField } from "./screens-fields"
 import { useDisplays, type Displays } from "./use-displays"
 
-const TABS: ScreensTab[] = ["main", "stage", "ndi"]
+const TABS: ScreensTab[] = ["main", "stage", "ndi", "alerts"]
 
-const BLURB: Record<ScreensTab, string> = {
+const BLURB: Record<ScreenName, string> = {
   main: "The room sees this one.",
   stage: "For the preacher and the band. The room doesn't see it.",
   ndi: "Sends verses and lyrics to OBS, vMix or the stream PC over the network.",
@@ -118,19 +123,42 @@ function Setup({ initial, onClose }: { initial: ScreensTab; onClose: () => void 
       <SetupHeader problems={screenSummary(rows).problems} mainSize={displays.main.at?.size} />
       <div className="flex min-h-0 flex-1">
         <ScreensRail rows={rows} selected={selected} onChoose={choose} />
-        <ScreenPane
-          selected={selected}
-          on={rows.find((r) => r.screen === selected)?.on ?? false}
-          attach={attach}
-          displays={displays}
-          onClose={onClose}
-        />
+        {selected === "alerts" ? (
+          <div
+            id="screens-panel"
+            role="tabpanel"
+            aria-labelledby="screens-tab-alerts"
+            className="flex min-w-0 flex-1 flex-col overflow-y-auto p-6"
+          >
+            <AlertsPane />
+          </div>
+        ) : (
+          <ScreenPane
+            selected={selected}
+            on={rows.find((r) => r.screen === selected)?.on ?? false}
+            attach={attach}
+            displays={displays}
+            onClose={onClose}
+          />
+        )}
       </div>
       <footer className="flex shrink-0 items-center gap-2 border-t border-card-edge px-6 py-3 short:py-2 tight:py-1.5">
         <p className="min-w-0 flex-1 text-compact text-text-2">
           <b className="font-semibold text-text">Esc</b> Close{" · "}
-          <b className="font-semibold text-text">{"↑↓"}</b> Choose screen
+          {selected === "alerts" ? (
+            "Changes save as you make them"
+          ) : (
+            <>
+              <b className="font-semibold text-text">{"↑↓"}</b> Choose screen
+            </>
+          )}
         </p>
+        {selected === "alerts" && (
+          <Button variant="ghost" onClick={() => useAlerts.getState().setLook(HARK_LOOK)}>
+            <Undo2Icon />
+            Put back Hark&apos;s look
+          </Button>
+        )}
         <DialogClose asChild>
           <Button>
             <CheckIcon />
@@ -216,7 +244,7 @@ function ScreensRail({
         className="flex flex-col gap-2"
       >
         {TABS.map((screen) => {
-          const r = rows.find((x) => x.screen === screen) as ScreenRow
+          const r = rows.find((x) => x.screen === screen)
           const on = selected === screen
           return (
             <button
@@ -235,12 +263,7 @@ function ScreensRail({
                   : "border-card-edge bg-inset text-text hover:bg-raised",
               )}
             >
-              <ScreenThumb screen={screen} problem={r.problem} />
-              <span className="text-sm font-semibold">{SCREEN_NAMES[screen]}</span>
-              <span className="flex items-center gap-1.5 text-compact">
-                <StatusDot dot={r.dot} selected={on} />
-                <span className="truncate">{r.status}</span>
-              </span>
+              {r ? <ScreenEntry row={r} selected={on} /> : <AlertsEntry />}
             </button>
           )
         })}
@@ -253,6 +276,30 @@ function ScreensRail({
   )
 }
 
+function ScreenEntry({ row, selected }: { row: ScreenRow; selected: boolean }) {
+  return (
+    <>
+      <ScreenThumb screen={row.screen} problem={row.problem} />
+      <span className="text-sm font-semibold">{SCREEN_NAMES[row.screen]}</span>
+      <span className="flex items-center gap-1.5 text-compact">
+        <StatusDot dot={row.dot} selected={selected} />
+        <span className="truncate">{row.status}</span>
+      </span>
+    </>
+  )
+}
+
+function AlertsEntry() {
+  const look = useAlerts((s) => s.look)
+  return (
+    <>
+      <AlertThumb look={look} />
+      <span className="text-sm font-semibold">Alerts</span>
+      <span className="truncate text-compact">{describeLook(look)}</span>
+    </>
+  )
+}
+
 /** The chosen screen: its switch, its picture and its fields. */
 function ScreenPane({
   selected,
@@ -261,7 +308,7 @@ function ScreenPane({
   displays,
   onClose,
 }: {
-  selected: ScreensTab
+  selected: ScreenName
   on: boolean
   attach: RefCallback<HTMLElement>
   displays: Displays
@@ -334,7 +381,7 @@ function ScreenPane({
   )
 }
 
-function ScreenPicture({ screen, displays }: { screen: ScreensTab; displays: Displays }) {
+function ScreenPicture({ screen, displays }: { screen: ScreenName; displays: Displays }) {
   const outputOpen = useOutputStore((s) => s.outputOpen)
   const stageOpen = useOutputStore((s) => s.stageOpen)
   const feed = useNdiFeeds((s) => s.audience)

@@ -426,7 +426,7 @@ describe("the Set up screens window", () => {
     vi.mocked(invoke).mockImplementation(() => Promise.resolve(null))
   })
 
-  it("has a title, a rail of three tabs and a panel for the chosen one", async () => {
+  it("has a title, a rail of four tabs and a panel for the chosen one", async () => {
     await openScreens()
     expect(document.querySelector('[data-slot="dialog-title"]')?.textContent).toBe("Set up screens")
     const list = document.querySelector('[role="tablist"]')!
@@ -435,6 +435,7 @@ describe("the Set up screens window", () => {
       expect.stringContaining("Main screen"),
       expect.stringContaining("Stage screen"),
       expect.stringContaining("NDI stream"),
+      expect.stringContaining("Alerts"),
     ])
     expect(tabEl("main").getAttribute("aria-selected")).toBe("true")
     expect(document.getElementById("screens-pane-title")?.textContent).toBe("Main screen")
@@ -459,6 +460,8 @@ describe("the Set up screens window", () => {
     expect(document.activeElement).toBe(tabEl("stage"))
     expect(document.getElementById("screens-pane-title")?.textContent).toBe("Stage screen")
     await key(tabEl("stage"), "End")
+    expect(tabEl("alerts").getAttribute("aria-selected")).toBe("true")
+    await key(tabEl("alerts"), "ArrowUp")
     expect(tabEl("ndi").getAttribute("aria-selected")).toBe("true")
     await key(tabEl("ndi"), "ArrowUp")
     expect(tabEl("stage").getAttribute("aria-selected")).toBe("true")

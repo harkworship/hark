@@ -58,6 +58,7 @@ export function Monitor({
   live = false,
   warn = false,
   tag,
+  tagLow = false,
   children,
   className,
 }: {
@@ -65,6 +66,8 @@ export function Monitor({
   /** Ringed amber: something is wrong with the screen this stands for. */
   warn?: boolean
   tag?: ReactNode
+  /** The tag goes to the bottom left, off an alert at the top. */
+  tagLow?: boolean
   children: ReactNode
   className?: string
 }) {
@@ -92,7 +95,16 @@ export function Monitor({
       />
       {/* A strip's monitor is too small to show the tag. Its ring still says on
           air, and a screen reader still reads the tag. */}
-      {tag && <div className="absolute top-3.5 left-3.5 flex piece-strip:sr-only">{tag}</div>}
+      {tag && (
+        <div
+          className={cn(
+            "absolute left-3.5 flex piece-strip:sr-only",
+            tagLow ? "bottom-3.5" : "top-3.5",
+          )}
+        >
+          {tag}
+        </div>
+      )}
     </div>
   )
 }

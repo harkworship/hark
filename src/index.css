@@ -752,6 +752,7 @@
   /* A selected segment or tab fills with Highlight, as a selected list item
      does. Otherwise the theme draws it like its neighbours. */
   [aria-pressed="true"],
+  [data-slot="segment"][data-state="checked"],
   [data-slot="tabs-trigger"][data-state="active"] {
     forced-color-adjust: none;
     background: Highlight;

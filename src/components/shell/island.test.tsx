@@ -90,6 +90,7 @@ beforeEach(() => {
 afterEach(() => {
   unmount()
   island.reset()
+  useUiStore.getState().closeScreens()
   hotkeys.resetAll()
   vi.restoreAllMocks()
   vi.useRealTimers()

@@ -296,6 +296,7 @@ describe("Slider", () => {
 const PANEL_STATES = [
   '[aria-pressed="true"]',
   '[aria-pressed="true"] *',
+  '[data-slot="segment"][data-state="checked"]',
   '[data-slot="tabs-trigger"][data-state="active"]',
   '[data-slot="tabs-trigger"][data-state="active"] *',
   "[data-live]",

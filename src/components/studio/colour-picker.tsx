@@ -32,7 +32,7 @@ export function Swatch({
       aria-pressed={on}
       onClick={() => onPick(colour)}
       className={cn(
-        "size-9 rounded-full border border-control-line outline-none focus-visible:shadow-focus",
+        "size-9 rounded-full border border-control-line forced-color-adjust-none outline-none focus-visible:shadow-focus",
         on && "ring-2 ring-chalk ring-offset-2 ring-offset-surface",
       )}
       style={{ background: colour }}

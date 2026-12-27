@@ -329,4 +329,16 @@ describe("the Screens menu", () => {
       document.querySelector<HTMLElement>('[role="switch"][aria-labelledby="menu-ndi"]')!.click(),
     )
   })
+
+  it("opens the Alert window from its own row, and sends nothing", async () => {
+    await openMenu()
+    const row = [...menu().querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Alert the room"),
+    )!
+    expect(row.getAttribute("aria-keyshortcuts")).toBe("A")
+    act(() => row.click())
+    expect(useUiStore.getState()).toMatchObject({ alertOpen: true, screensMenu: false })
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "set_alert")).toEqual([])
+    useUiStore.getState().closeAlert()
+  })
 })

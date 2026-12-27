@@ -84,8 +84,11 @@ async function roomShows(): Promise<string> {
         .filter((layer) => layer.dataset.frameLayer === name)
         .map((layer) => layer.dataset.frameKey)
         .join(" and ")
-    if (layers.some((layer) => getComputedStyle(layer).opacity !== "1")) return "a change halfway"
-    if (keyOf("background") === "__black__" && !keyOf("foreground")) return "nothing"
+    const alert = document.querySelector<HTMLElement>("[data-slot=room-alert]")
+    if ([...layers, alert].some((layer) => layer && getComputedStyle(layer).opacity !== "1"))
+      return "a change halfway"
+    const over = alert ? ` under the alert "${alert.innerText.trim()}"` : ""
+    if (keyOf("background") === "__black__" && !keyOf("foreground")) return `nothing${over}`
     const sent = await hands.ask<{
       backgroundKey: string
       foregroundKey: string | null
@@ -118,7 +121,7 @@ async function roomShows(): Promise<string> {
       : picture
         ? picture.naturalWidth
         : front.innerText.trim().length
-    return painted > 0 ? name.replace(/\s+/g, " ") : `an empty frame for ${name}`
+    return (painted > 0 ? name.replace(/\s+/g, " ") : `an empty frame for ${name}`) + over
   })
 }
 
@@ -215,6 +218,24 @@ async function service(screen: Record<string, string>) {
     await key("b")
   })
   await step("The down arrow shows the next verse", "John 3:17 (KJV)", () => key("ArrowDown"))
+  await step("An alert being typed stays with the operator", onAir, async () => {
+    await key("a")
+    await type("Words", "Car 21 is blocking the gate")
+  })
+  const alerted = 'John 3:17 (KJV) under the alert "Car 21 is blocking the gate"'
+  await step("Show puts the alert over the verse", alerted, async () => {
+    await press("Show to the room", DIALOG)
+    await closeDialog()
+    await sees(ON_SCREEN, "Remove alert")
+  })
+  await step("Blank hides the alert with the verse, and brings both back", alerted, async () => {
+    await key("b")
+    await roomIs("nothing")
+    await key("b")
+  })
+  await step("Shift and A takes the alert down and leaves the verse", "John 3:17 (KJV)", () =>
+    main.run((hands) => hands.key("A", { shiftKey: true })),
+  )
   await step("Turning the main screen off in a service asks first", "John 3:17 (KJV)", async () => {
     await press("Screens")
     await press("Main screen", DIALOG)

@@ -4,7 +4,7 @@ import { create } from "zustand"
 export type KeyPrompt = "deepgram" | null
 
 /** Which screen the Set up screens window opens on. */
-export type ScreensTab = "main" | "stage" | "ndi"
+export type ScreensTab = "main" | "stage" | "ndi" | "alerts"
 
 interface UiState {
   /** Keyboard shortcut cheat-sheet overlay. */
@@ -13,6 +13,11 @@ interface UiState {
   toggleHelp: () => void
   keyPrompt: KeyPrompt
   setKeyPrompt: (prompt: KeyPrompt) => void
+  alertOpen: boolean
+  openAlert: () => void
+  closeAlert: () => void
+  /** The Set up screens window was opened from the Alert window, which comes back after it. */
+  backToAlert: boolean
   /** The Set up screens window is open on this tab. */
   screens: ScreensTab | null
   /** Opening it closes the Screens menu. */
@@ -30,9 +35,19 @@ export const useUiStore = create<UiState>((set) => ({
   toggleHelp: () => set((s) => ({ helpOpen: !s.helpOpen })),
   keyPrompt: null,
   setKeyPrompt: (keyPrompt) => set({ keyPrompt }),
+  alertOpen: false,
+  openAlert: () => set({ alertOpen: true, screensMenu: false }),
+  closeAlert: () => set({ alertOpen: false }),
+  backToAlert: false,
   screens: null,
-  openScreens: (tab = "main") => set({ screens: tab, screensMenu: false }),
-  closeScreens: () => set({ screens: null }),
+  openScreens: (tab = "main") =>
+    set((s) => ({
+      screens: tab,
+      screensMenu: false,
+      alertOpen: false,
+      backToAlert: s.alertOpen || s.backToAlert,
+    })),
+  closeScreens: () => set((s) => ({ screens: null, alertOpen: s.backToAlert, backToAlert: false })),
   screensMenu: false,
   openScreensMenu: () => set({ screensMenu: true }),
   closeScreensMenu: () => set({ screensMenu: false }),

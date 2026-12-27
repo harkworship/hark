@@ -580,6 +580,23 @@ fn each_screen_gets_what_was_sent_to_it() {
     }
 }
 
+/// The room can ask what alert is up but can't put one up, and null takes it down.
+#[test]
+fn an_alert_reaches_the_room_and_comes_down() {
+    let hark = Hark::new();
+    let alert = json!({ "id": "a1", "words": "Lunch is ready in the hall" });
+    let heard = hark.listen(ALERT_CHANGED_EVENT);
+    let room = window(&hark.app, LIVE_LABEL);
+    assert_eq!(ask(&room, "get_alert", json!({})).unwrap(), Value::Null);
+    assert!(ask(&room, "set_alert", json!({ "alert": alert })).is_err());
+
+    hark.ask("set_alert", json!({ "alert": alert })).unwrap();
+    assert_eq!(ask(&room, "get_alert", json!({})).unwrap(), alert);
+    hark.ask("set_alert", json!({ "alert": null })).unwrap();
+    assert_eq!(ask(&room, "get_alert", json!({})).unwrap(), Value::Null);
+    assert_eq!(heard.so_far(), [alert, Value::Null]);
+}
+
 /// Only the main window has the button, and a room window that is gone is said rather than ignored.
 #[test]
 fn only_the_main_window_restarts_the_rooms_page() {
