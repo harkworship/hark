@@ -5,6 +5,7 @@ import { Monitor, OnAirTag } from "@/components/ui/monitor"
 import { CanvasVerse } from "@/components/ui/canvas-verse"
 import { StagePreview, STAGE_FIT } from "@/components/ui/stage-preview"
 import { EdgeGuide } from "@/components/ui/edge-guide"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   fitScreen,
@@ -14,7 +15,10 @@ import {
   screenSize,
   type ScreenSize,
 } from "@/lib/screen-geometry"
+import { SampleSlide } from "./sample-slide"
 import { StageLayout } from "./stage-layout"
+import { TransitionCompositor } from "./transition-compositor"
+import type { Trial } from "./use-transition-trial"
 import {
   Select,
   SelectContent,
@@ -234,21 +238,35 @@ function ScreenFrame({
 /**
  * The Main screen: what the room sees, ringed red while it is on air and
  * amber while its display is lost. A thumbnail drops the tag and the words.
+ * While a transition is tried out it shows that between two sample slides, with
+ * no red, because the room doesn't see them.
  */
 export function MainPreview({
   open,
   size,
   trouble = null,
   thumb = false,
+  trial = null,
 }: {
   open: boolean
   size?: ScreenSize
   /** What to say about its display while that is lost. */
   trouble?: string | null
   thumb?: boolean
+  trial?: Trial | null
 }) {
   const onAir = useOnAir()
   const live = open && onAir && !trouble
+  if (trial)
+    return (
+      <Monitor tag={<Badge data-slot="monitor-tag">Sample</Badge>} className={SHRINK}>
+        <ScreenFrame size={size}>
+          <TransitionCompositor contentKey={`sample-${trial.turn}`} transition={trial.transition}>
+            <SampleSlide variant={trial.turn % 2} />
+          </TransitionCompositor>
+        </ScreenFrame>
+      </Monitor>
+    )
   return (
     <Monitor
       live={live}

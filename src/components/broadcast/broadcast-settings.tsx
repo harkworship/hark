@@ -40,6 +40,7 @@ import { useUiStore, type ScreensTab } from "@/stores/ui-store"
 
 import { DisplayField, Looks, NdiFields, TransitionField } from "./screens-fields"
 import { useDisplays, type Displays } from "./use-displays"
+import { useTransitionTrial, type Trial } from "./use-transition-trial"
 
 const TABS: ScreensTab[] = ["main", "stage", "ndi"]
 
@@ -270,6 +271,7 @@ function ScreenPane({
   const outputOpen = useOutputStore((s) => s.outputOpen)
   const main = useMainSwitch()
   const ndi = useNdiOutput("audience")
+  const { trial, play, finish } = useTransitionTrial()
   const toggle = () => {
     if (selected === "main") main.change(!outputOpen)
     else if (selected === "stage") void outputs.toggle("stage")
@@ -307,13 +309,13 @@ function ScreenPane({
       {/* It never shrinks below its fields, so with the ask up the pane scrolls. */}
       <div className="flex flex-1 gap-6">
         <div className="flex min-w-0 flex-1 flex-col justify-center">
-          <ScreenPicture screen={selected} displays={displays} />
+          <ScreenPicture screen={selected} displays={displays} trial={trial} />
         </div>
         <div className="flex w-[352px] shrink-0 flex-col gap-4">
           {selected === "main" && (
             <>
               <DisplayField screen="main" displays={displays} />
-              <TransitionField />
+              <TransitionField onTry={play} onDone={finish} />
             </>
           )}
           {selected === "stage" && (
@@ -334,7 +336,15 @@ function ScreenPane({
   )
 }
 
-function ScreenPicture({ screen, displays }: { screen: ScreensTab; displays: Displays }) {
+function ScreenPicture({
+  screen,
+  displays,
+  trial,
+}: {
+  screen: ScreensTab
+  displays: Displays
+  trial: Trial | null
+}) {
   const outputOpen = useOutputStore((s) => s.outputOpen)
   const stageOpen = useOutputStore((s) => s.stageOpen)
   const feed = useNdiFeeds((s) => s.audience)
@@ -343,6 +353,7 @@ function ScreenPicture({ screen, displays }: { screen: ScreensTab; displays: Dis
       open={outputOpen}
       size={displays.main.at?.size}
       trouble={displays.main.lost && lostStatus(displays.main.lost, displays.main.why)}
+      trial={trial}
     />
   ) : screen === "stage" ? (
     <StagePicture open={stageOpen} size={displays.stage.at?.size} />

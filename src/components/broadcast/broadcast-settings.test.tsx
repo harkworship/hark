@@ -42,6 +42,7 @@ import { useSettingsStore } from "@/stores/settings-store"
 import { useUiStore } from "@/stores/ui-store"
 import { availableMonitors, currentMonitor } from "@tauri-apps/api/window"
 import { BroadcastSettings } from "./broadcast-settings"
+import { TRIAL_HOLD_MS, TRIAL_REST_MS } from "./use-transition-trial"
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
@@ -775,6 +776,8 @@ describe("the Set up screens window", () => {
       await openScreens()
       await act(async () => button("More transition settings").click())
       const more = document.querySelector('[data-slot="popover-content"]')!
+      // Its controls load the first time More opens.
+      await act(async () => void (await import("./transition-fields")))
       expect(more.textContent).toContain("Duration")
       expect(more.textContent).toContain("Easing")
       await act(async () =>
@@ -782,9 +785,94 @@ describe("the Set up screens window", () => {
       )
       expect(more.textContent).not.toContain("Duration")
       expect(more.textContent).not.toContain("Easing")
+      expect(button("More transition settings").disabled).toBe(true)
     } finally {
       useSettingsStore.setState({ defaultTransition: before })
     }
+  })
+
+  describe("trying a transition", () => {
+    const picture = () =>
+      document.querySelector<HTMLElement>('#screens-panel [data-slot="monitor"]')!
+    const openList = () =>
+      act(async () => {
+        document
+          .getElementById("screens-transition")!
+          .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+      })
+    const row = (name: string) =>
+      [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+        (o) => o.textContent === name,
+      )!
+    const wait = (ms: number) => act(async () => void vi.advanceTimersByTime(ms))
+    const before = useSettingsStore.getState().defaultTransition
+
+    beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }))
+    afterEach(() => {
+      vi.useRealTimers()
+      useSettingsStore.setState({ defaultTransition: before })
+      useBroadcastStore.setState({ programCountdown: null })
+    })
+
+    it("plays the lit one in Main's picture, saves only a pick, then goes back", async () => {
+      useOutputStore.setState({ outputOpen: false })
+      await openScreens()
+      expect(picture().textContent).toBe("Off")
+      await openList()
+      await act(async () => row("Cover").focus())
+      expect(picture().textContent).toContain("Sample")
+      expect(picture().textContent).toContain("Slide A")
+      await wait(TRIAL_REST_MS)
+      expect(picture().textContent).toContain("Slide B")
+      expect(useSettingsStore.getState().defaultTransition).toEqual(before)
+
+      await act(async () => {
+        row("Cover").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+      })
+      expect(useSettingsStore.getState().defaultTransition.type).toBe("cover")
+      await wait(TRIAL_REST_MS + before.durationMs + TRIAL_HOLD_MS)
+      expect(picture().textContent).toBe("Off")
+    })
+
+    it("drops the red and On air while a sample shows, and leaves the room alone", async () => {
+      useBroadcastStore.setState({ programCountdown: { endsAt: Date.now() + 60_000 } as never })
+      const program = useBroadcastStore.getState().programCountdown
+      await openScreens()
+      expect(picture().dataset.live).toBe("true")
+      vi.mocked(invoke).mockClear()
+      await openList()
+      await act(async () => row("Zoom").focus())
+      await wait(TRIAL_REST_MS)
+      expect(picture().dataset.live).toBeUndefined()
+      expect(picture().textContent).not.toContain("On air")
+      expect(useBroadcastStore.getState().programCountdown).toBe(program)
+      expect(invoke).not.toHaveBeenCalled()
+    })
+
+    it("goes back after a letter typed on the closed list picks one", async () => {
+      useOutputStore.setState({ outputOpen: false })
+      await openScreens()
+      await act(async () => {
+        document
+          .getElementById("screens-transition")!
+          .dispatchEvent(new KeyboardEvent("keydown", { key: "z", bubbles: true }))
+      })
+      expect(useSettingsStore.getState().defaultTransition.type).toBe("zoom")
+      expect(picture().textContent).toContain("Sample")
+      await wait(TRIAL_REST_MS + before.durationMs + TRIAL_HOLD_MS)
+      expect(picture().textContent).toBe("Off")
+    })
+
+    it("plays a change made in More", async () => {
+      useSettingsStore.setState({ defaultTransition: { ...before, type: "crossfade" } })
+      await openScreens()
+      await act(async () => button("More transition settings").click())
+      await wait(TRIAL_REST_MS)
+      expect(picture().textContent).toContain("Slide B")
+      expect(document.querySelector('[data-slot="popover-content"]')!.textContent).not.toContain(
+        "Slide",
+      )
+    })
   })
 
   it("counts down while the numbers show, then offers Identify screens again", async () => {
