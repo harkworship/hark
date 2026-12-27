@@ -15,7 +15,7 @@ import { cn, TALL_HIT } from "@/lib/utils"
 import { useBroadcastStore } from "@/stores"
 import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
-import { TransitionFields } from "@/components/broadcast/transition-fields"
+import { loadLater } from "@/components/load-later"
 import { TYPE_OPTIONS, transitionLabel } from "@/lib/transition"
 import { DisplayPicker } from "@/components/broadcast/screens-parts"
 import {
@@ -31,8 +31,12 @@ import type { Displays } from "./use-displays"
 import { FieldLabel, Field } from "@/components/settings/parts"
 import { InfoIcon, PaletteIcon, TriangleAlertIcon } from "lucide-react"
 import { useNdiFeeds } from "@/stores/ndi-store"
-import type { TransitionType } from "@/types/transition"
+import type { TransitionSpec, TransitionType } from "@/types/transition"
 import { type ScreensTab } from "@/stores/ui-store"
+
+const TransitionFields = loadLater(() =>
+  import("@/components/broadcast/transition-fields").then((m) => m.TransitionFields),
+)
 
 /** What to do about a display Hark lost, by why it is lost. */
 function lostNote(why: LostWhy, what: string) {
@@ -174,25 +178,35 @@ export function Looks({ screen, onOpenThemes }: { screen: ScreensTab; onOpenThem
   )
 }
 
-/** How video, pictures and slides come onto Main. Scripture and songs use their theme's. */
-export function TransitionField() {
+/**
+ * How video, pictures and slides come onto Main. Scripture and songs use their
+ * theme's. Each one plays in Main's picture as it is lit in the list or changed.
+ */
+export function TransitionField({
+  onTry,
+  onDone,
+}: {
+  onTry: (transition: TransitionSpec) => void
+  onDone: () => void
+}) {
   const defaultTransition = useSettingsStore((s) => s.defaultTransition)
-  const setTransition = (patch: Partial<typeof defaultTransition>) =>
-    useSettingsStore.getState().setDefaultTransition({
-      ...useSettingsStore.getState().defaultTransition,
-      ...patch,
-    })
+  const setTransition = (patch: Partial<TransitionSpec>) => {
+    const transition = { ...useSettingsStore.getState().defaultTransition, ...patch }
+    useSettingsStore.getState().setDefaultTransition(transition)
+    onTry(transition)
+  }
   return (
     <div className="flex min-w-0 flex-col gap-2 short:gap-1.5">
       <div className="flex items-center justify-between gap-2">
         <FieldLabel htmlFor="screens-transition">
           Video, pictures and slides come in with
         </FieldLabel>
-        <Popover>
+        <Popover onOpenChange={(open) => (open ? onTry(defaultTransition) : onDone())}>
           <PopoverTrigger asChild>
             <Button
               variant="ghost"
               size="xs"
+              disabled={defaultTransition.type === "none"}
               className={cn(TALL_HIT, "-my-1 shrink-0 short:after:-inset-y-1")}
             >
               More
@@ -200,20 +214,29 @@ export function TransitionField() {
             </Button>
           </PopoverTrigger>
           <PopoverContent align="end" className="w-80">
-            <TransitionFields hideType value={defaultTransition} onChange={setTransition} />
+            <TransitionFields value={defaultTransition} onChange={setTransition} />
           </PopoverContent>
         </Popover>
       </div>
       <Select
         value={defaultTransition.type}
-        onValueChange={(v) => setTransition({ type: v as TransitionType })}
+        onValueChange={(v) => {
+          setTransition({ type: v as TransitionType })
+          // A letter typed on the closed list picks one too, and no close follows.
+          onDone()
+        }}
+        onOpenChange={(open) => !open && onDone()}
       >
         <SelectTrigger id="screens-transition" className="w-full">
           <SelectValue>{transitionLabel(defaultTransition)}</SelectValue>
         </SelectTrigger>
         <SelectContent position="popper">
           {TYPE_OPTIONS.map((o) => (
-            <SelectItem key={o.value} value={o.value}>
+            <SelectItem
+              key={o.value}
+              value={o.value}
+              onFocus={() => onTry({ ...defaultTransition, type: o.value })}
+            >
               {o.label}
             </SelectItem>
           ))}

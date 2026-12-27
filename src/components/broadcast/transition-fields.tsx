@@ -6,49 +6,25 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { TransitionPreview } from "@/components/broadcast/transition-preview"
-import { directionMatters, TYPE_OPTIONS } from "@/lib/transition"
-import type { TransitionSpec, TransitionType } from "@/types/transition"
+import { directionMatters } from "@/lib/transition"
+import type { TransitionSpec } from "@/types/transition"
 
 /**
- * Transition editor for type, duration, easing and direction. It has no store
- * of its own and reports one-field patches through `onChange`, so each caller
- * connects it to the theme, the presentation master or slide, or the global
- * default. A `none` transition hides everything but the type.
+ * How long a transition takes, how smooth it is and which way it moves. It has
+ * no store of its own and reports one-field patches through `onChange`. A
+ * `none` transition has none of these.
  */
 export function TransitionFields({
   value,
   onChange,
-  hideType = false,
 }: {
   value: TransitionSpec
   onChange: (patch: Partial<TransitionSpec>) => void
-  /** Leave out the type, for a caller that has it in a picker of its own. */
-  hideType?: boolean
 }) {
   const animated = value.type !== "none"
 
   return (
     <div className="flex flex-col gap-3">
-      <TransitionPreview transition={value} />
-      {!hideType && (
-        <div className="flex flex-col gap-1.5">
-          <label className="text-xs font-medium text-text-3">Type</label>
-          <Select value={value.type} onValueChange={(v) => onChange({ type: v as TransitionType })}>
-            <SelectTrigger className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {TYPE_OPTIONS.map((o) => (
-                <SelectItem key={o.value} value={o.value}>
-                  {o.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      )}
-
       {animated && (
         <>
           <div className="flex flex-col gap-1.5">
