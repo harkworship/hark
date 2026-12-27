@@ -28,7 +28,7 @@ The output windows are separate entries (`output.html`, `stage.html`, through `s
 
 ## Where code lives
 
-- `src/engine/` is runtime behaviour: backend events, detection policy, the sermon loop, keys, remote and outputs. `src/engine/ai-deck/` runs Hark Builder jobs ([spec](../ai-decks-spec.md)).
+- `src/engine/` is runtime behaviour: backend events, detection policy, the sermon loop, keys, remote and outputs. `src/engine/ai-deck/` runs Hark Builder and New look jobs ([spec](../ai-decks-spec.md)).
 - `src/app/` starts the main window: `boot.tsx` and `App.tsx`.
 - `src/stores/` holds Zustand state and actions. `src/desks/` is the desk model and store. `src/search/` is the search model and the Bible and song lookups behind it. Open a saved file with `autoSave: false`. Hark writes it whole (`src-tauri/src/saved_files.rs`), where the store plugin would empty it first.
 - `src/components/` is the UI. `ui/` holds the shared controls, `shell/` the top bar, island and first launch, `panels/` the pieces, `broadcast/` the output rendering and Screens window, `studio/` and `presentation/` the editors, `settings/` the Settings pages.

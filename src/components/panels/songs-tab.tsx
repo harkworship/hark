@@ -34,9 +34,14 @@ import {
 } from "@/stores"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { useSlideFit } from "@/hooks/use-slide-fit"
-import { ManageHymnalsDialog } from "@/components/panels/manage-hymnals-dialog"
+import { loadLater } from "@/components/load-later"
 import { songSlides } from "@/stores/schedule-store"
 import { keepFocus, pickFocus } from "@/engine/key-focus"
+
+/** Opened now and then, so its code waits until it is. */
+const ManageHymnalsDialog = loadLater(() =>
+  import("@/components/panels/manage-hymnals-dialog").then((m) => m.ManageHymnalsDialog),
+)
 
 /** Select value for "All hymnals". Radix Select doesn't allow an empty string. */
 const ALL_HYMNALS = "__all"
@@ -52,12 +57,15 @@ const ALL_HYMNALS = "__all"
 export function SongsTab() {
   const selectedSong = useSongStore((s) => s.selectedSong)
   const searchField = useRef<HTMLInputElement>(null)
-  const [manageOpen, setManageOpen] = useState(false)
+  // Null until it is first opened. After that it stays mounted, so closing still animates.
+  const [manageOpen, setManageOpen] = useState<boolean | null>(null)
 
   return (
     <div className="flex min-h-0 flex-auto flex-col">
       <HymnalSearch field={searchField} onManage={() => setManageOpen(true)} />
-      <ManageHymnalsDialog open={manageOpen} onOpenChange={setManageOpen} />
+      {manageOpen !== null && (
+        <ManageHymnalsDialog open={manageOpen} onOpenChange={setManageOpen} />
+      )}
       <div className="min-h-0 grow basis-12 overflow-y-auto">
         {selectedSong ? (
           <OpenSong song={selectedSong} />

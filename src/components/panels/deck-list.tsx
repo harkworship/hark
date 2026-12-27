@@ -1,7 +1,8 @@
 /** The decks in the library, with their menu and the question before one is removed. */
 import { useState } from "react"
-import { EyeIcon } from "lucide-react"
+import { EyeIcon, WandSparklesIcon } from "lucide-react"
 import { loadLater } from "@/components/load-later"
+import { openNewLook } from "@/engine/ai-deck/new-look-ui"
 import { inUse } from "@/engine/in-use"
 import { wayBack } from "@/engine/key-focus"
 import { usePresentations } from "@/hooks/use-presentations"
@@ -96,7 +97,26 @@ export function DeckList({
           disabled: deck.slides.length === 0,
           onSelect: () => acts.cue(deck),
         },
-        ...entries.slice(0, -1),
+        ...entries.slice(0, 1),
+        // The Builder works on Hark's own slides, not on pictures of PowerPoint's.
+        ...(deck.source?.kind === "pptx"
+          ? []
+          : [
+              {
+                label: "New look",
+                icon: WandSparklesIcon,
+                disabled: deck.slides.length === 0,
+                onSelect: () => {
+                  const back = wayBack(row)
+                  openNewLook(deck.id, () => {
+                    back(false)
+                    // In the Library focus would drop to the page behind it.
+                    if (document.activeElement === document.body) row.focus()
+                  })
+                },
+              },
+            ]),
+        ...entries.slice(1, -1),
         "separator" as const,
         ...entries.slice(-1),
       ],

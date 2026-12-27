@@ -553,6 +553,8 @@ export interface BuilderOrigin {
   /** The model that made the plan. */
   model: string
   at: number
+  /** Id of the deck a new look was made from. Absent for a deck built from a brief. */
+  from?: string
 }
 
 /** The current saved deck format. */

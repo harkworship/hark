@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react"
-import { ArrowUpRightIcon } from "lucide-react"
+import { ArrowUpRightIcon, WandSparklesIcon } from "lucide-react"
 import { loadLater } from "@/components/load-later"
 import { Button } from "@/components/ui/button"
 import { useJobStore } from "@/engine/ai-deck/job-store"
+import { backTo, openNewLook } from "@/engine/ai-deck/new-look-ui"
 import { usePresentations } from "@/hooks/use-presentations"
 import { addDeck } from "@/search/actions"
 import type { Presentation } from "@/types"
@@ -118,7 +119,7 @@ function ActionBar({
       aria-label={`${presentation.title} actions`}
       className="flex shrink-0 flex-wrap items-center gap-2 border-t border-hairline px-3 py-2.5"
     >
-      <div className="mr-auto flex min-w-0 flex-col">
+      <div className="flex min-w-0 flex-1 basis-24 flex-col">
         <span className="truncate text-compact font-semibold text-text">{presentation.title}</span>
         <span className="text-2xs text-text-3">
           {n} {n === 1 ? "slide" : "slides"}
@@ -127,6 +128,18 @@ function ActionBar({
       <Button variant="outline" size="sm" className={PILL} onClick={onAdd}>
         Add to schedule
       </Button>
+      {presentation.source?.kind !== "pptx" && (
+        <Button
+          variant="outline"
+          size="sm"
+          className={PILL}
+          onClick={(e) => openNewLook(presentation.id, backTo(e.currentTarget))}
+          disabled={n === 0}
+        >
+          <WandSparklesIcon />
+          New look
+        </Button>
+      )}
       <Button variant="outline" size="sm" className={PILL} onClick={onEdit}>
         {presentation.source?.kind === "pptx" ? "Edit in PowerPoint" : "Open in Studio"}
       </Button>

@@ -73,6 +73,14 @@ export function startStudio(): () => void {
   }
 }
 
+/** Save what is on the canvas now, without waiting for the deck to sit still. False when it failed. */
+export async function saveNow(): Promise<boolean> {
+  ps().saveEditor()
+  const ok = await flushPresentations()
+  if (!ok) studioUi.set({ saveState: "failed" })
+  return ok
+}
+
 /** True while Done waits on the disk or on the question, so a second press waits too. */
 let leaving = false
 

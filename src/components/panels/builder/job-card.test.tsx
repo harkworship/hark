@@ -43,6 +43,16 @@ const btn = (name: string) =>
   [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === name)!
 
 describe("JobCard while building", () => {
+  it("says it is redesigning when the job is a New look", () => {
+    act(() =>
+      useJobStore.setState({ phase: "running", kind: "newLook", title: "Sunday", progress: 0.4 }),
+    )
+    act(() => root.render(<JobCard />))
+    expect(host.querySelector('[role="progressbar"]')!.getAttribute("aria-label")).toBe(
+      "Redesigning",
+    )
+  })
+
   const running = {
     phase: "running" as const,
     kind: "builder" as const,

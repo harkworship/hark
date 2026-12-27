@@ -10,10 +10,13 @@ import {
   retryJob,
   startJob,
   useJobStore,
+  type BuilderSpec,
   type JobSpec,
 } from "./run"
 import type { Deps } from "./job-deps"
 import { jobError } from "./job-errors"
+import { fakeMeasurer } from "./look-test-helpers"
+import { messyDeck, sermonDeck } from "./test-decks"
 
 const slideOf = (over: Record<string, unknown> = {}) => ({
   role: "title",
@@ -29,6 +32,22 @@ const slideOf = (over: Record<string, unknown> = {}) => ({
   notes: "",
   ...over,
 })
+const NEW_LOOK_REPLY = JSON.stringify({
+  look: {},
+  slides: [
+    {
+      layout: "bullets",
+      title: ["P1"],
+      body: [],
+      second: [],
+      picture: [],
+      table: [],
+      chart: [],
+      notes: [],
+    },
+  ],
+})
+
 const builderReply = (...slides: Record<string, unknown>[]) =>
   JSON.stringify({ kit: "linocut", series: "Hope", slides })
 
@@ -57,6 +76,7 @@ function harness(over: Partial<Deps> = {}) {
     cancel: vi.fn(async () => {}),
     verses: vi.fn(async () => ({ verses: {}, missing: [] })),
     kitFonts: vi.fn(async () => {}),
+    finish: vi.fn(async (deck: Presentation) => deck),
     save: vi.fn((d: Presentation) => void saved.push(d)),
     flush: vi.fn(async () => true),
     now: () => 1000,
@@ -66,7 +86,12 @@ function harness(over: Partial<Deps> = {}) {
   return { deps, gate, saved, send: (e: Event) => onEvent(e) }
 }
 
-const builder = (over: Partial<JobSpec> = {}): JobSpec => ({
+/** New look loads its own code before it asks for the plan. */
+const asked = (h: { deps: Deps }) => vi.waitFor(() => expect(h.deps.design).toHaveBeenCalled())
+
+const measure = () => Promise.resolve(fakeMeasurer)
+const newLook = (): JobSpec => ({ kind: "newLook", deck: sermonDeck(), measure })
+const builder = (over: Partial<BuilderSpec> = {}): BuilderSpec => ({
   kind: "builder",
   brief: "Easter morning",
   pictures: [],
@@ -94,6 +119,112 @@ afterEach(() => {
   resetJobs()
   island.reset()
   vi.useRealTimers()
+})
+
+describe("a New look job", () => {
+  it("shows progress in the store and the island, then saves the deck and records its id", async () => {
+    const h = harness()
+    const done = startJob(newLook(), h.deps)
+
+    expect(useJobStore.getState()).toMatchObject({
+      phase: "running",
+      kind: "newLook",
+      title: "Why We Give",
+      stage: "plan",
+      line: "Planning the slides",
+    })
+    expect(notice()).toMatchObject({
+      tone: "busy",
+      title: "Hark Builder is redesigning Why We Give",
+      detail: "Planning the slides",
+      action: { label: "Cancel" },
+    })
+
+    await asked(h)
+    h.send({ kind: "progress", slides: 2 })
+    const mid = useJobStore.getState()
+    expect(mid.line).toBe("Planning the slides, 2 of 4")
+    expect(mid.progress).toBeGreaterThan(0)
+    expect(mid.progress).toBeLessThan(1)
+    expect(notice()).toMatchObject({
+      detail: "Planning the slides, 2 of 4",
+      progress: mid.progress,
+    })
+
+    h.gate.resolve(NEW_LOOK_REPLY)
+    await done
+
+    expect(h.saved).toHaveLength(1)
+    const deck = h.saved[0]
+    expect(deck.origin).toMatchObject({ kind: "claude", from: "sermon", at: 1000 })
+    expect(useJobStore.getState()).toMatchObject({ phase: "done", deckId: deck.id })
+    expect(notice()).toMatchObject({
+      tone: "success",
+      title: `${deck.title} is ready`,
+      detail: "The original is unchanged.",
+      action: { label: "Show in Presentations" },
+    })
+    expect(h.deps.cancel).not.toHaveBeenCalled()
+  })
+
+  it("keeps a progress count above the expected one from reading past it", async () => {
+    const h = harness()
+    void startJob(newLook(), h.deps)
+    await asked(h)
+    h.send({ kind: "progress", slides: 9 })
+    expect(useJobStore.getState().line).toBe("Planning the slides, 4 of 4")
+    expect(useJobStore.getState().progress).toBeLessThan(1)
+  })
+
+  it("does not read out every new slide count, only a new stage", async () => {
+    const h = harness()
+    void startJob(newLook(), h.deps)
+    await asked(h)
+    const said = island.get().said
+    expect(said).toContain("Hark Builder is redesigning Why We Give")
+    h.send({ kind: "progress", slides: 1 })
+    h.send({ kind: "progress", slides: 2 })
+    h.send({ kind: "progress", slides: 3 })
+    expect(island.get().said).toBe(said)
+    expect(notice()?.detail).toBe("Planning the slides, 3 of 4")
+  })
+
+  it("leaves the original deck as it was", async () => {
+    const source = sermonDeck()
+    const before = JSON.stringify(source)
+    const h = harness()
+    const done = startJob({ kind: "newLook", deck: source, feel: "warm", measure }, h.deps)
+    h.gate.resolve(NEW_LOOK_REPLY)
+    await done
+    expect(JSON.stringify(source)).toBe(before)
+    expect(h.saved[0].id).not.toBe(source.id)
+  })
+
+  it("says there is nothing to redesign when every slide is hidden", async () => {
+    const deck = messyDeck()
+    deck.slides = deck.slides.map((s) => ({ ...s, hidden: true }))
+    const h = harness()
+    await startJob({ kind: "newLook", deck, measure }, h.deps)
+    expect(h.deps.design).not.toHaveBeenCalled()
+    expect(failedNotice()).toMatchObject({
+      title: "Hark Builder couldn't redesign Messy",
+      detail: "Every slide in this deck is hidden or empty, so there is nothing to redesign.",
+    })
+  })
+
+  it("leaves no deck when Cancel comes while the words are being fitted", async () => {
+    const fitting = defer<Presentation | null>()
+    const h = harness({ finish: vi.fn(() => fitting.promise) })
+    const done = startJob(newLook(), h.deps)
+    await asked(h)
+    h.gate.resolve(NEW_LOOK_REPLY)
+    await vi.waitFor(() => expect(h.deps.finish).toHaveBeenCalled())
+    cancelJob()
+    fitting.resolve(null)
+    await done
+    expect(h.saved).toEqual([])
+    expect(useJobStore.getState().phase).toBe("idle")
+  })
 })
 
 describe("a Hark Builder job", () => {
@@ -357,6 +488,18 @@ describe("errors", () => {
       builder(),
     ],
     [
+      "refused, new look",
+      { kind: "refused" },
+      "Hark Builder wouldn't work on this deck. Try it with a different feel.",
+      newLook(),
+    ],
+    [
+      "too long, new look",
+      { kind: "tooLong" },
+      "This deck is too long for one go. Try a shorter one, or split it.",
+      newLook(),
+    ],
+    [
       "too long",
       { kind: "tooLong" },
       "That is too much for one go. Ask for fewer slides, or give it less to work from.",
@@ -392,6 +535,7 @@ describe("errors", () => {
   it.each(cases)("%s", async (_, rejection, message, spec) => {
     const h = harness()
     const done = startJob(spec, h.deps)
+    await asked(h)
     h.gate.reject(rejection)
     await done
 
@@ -403,7 +547,11 @@ describe("errors", () => {
       detail: message,
       amberIcon: true,
     })
-    expect(failedNotice().title).toMatch(/^Hark Builder couldn't make /)
+    expect(failedNotice().title).toMatch(
+      spec.kind === "newLook"
+        ? /^Hark Builder couldn't redesign Why We Give$/
+        : /^Hark Builder couldn't make /,
+    )
   })
 
   it("offers Try again, except when this copy of Hark has no key", async () => {
