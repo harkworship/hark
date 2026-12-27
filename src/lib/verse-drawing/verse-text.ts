@@ -7,8 +7,8 @@ import {
   lineLeft,
   columnLayout,
 } from "./layout"
-import { resolveTextDecoration, fontOf, wrapText, drawTextDecorationLine } from "./words"
-import { composeBlockText } from "./measure"
+import { resolveTextDecoration, fontOf, drawTextDecorationLine } from "./words"
+import { composeBlockText, wrapFor } from "./measure"
 import { verseStyleOf, drawStyledText, drawBlockPlate, drawLinePlate } from "../text-effects"
 
 export function drawVerseText(
@@ -61,7 +61,7 @@ export function drawVerseText(
     }
 
     const fullText = composeBlockText(segments, theme)
-    const wrappedLines = wrapText(ctx, fullText, blockWidth)
+    const wrappedLines = wrapFor(theme, verse)(ctx, fullText, blockWidth)
 
     let currentY = blockStartY
     const x = alignX(verseAlign === "justify" ? "left" : verseAlign, blockX, blockWidth)

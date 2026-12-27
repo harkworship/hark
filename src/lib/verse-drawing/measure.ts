@@ -1,6 +1,13 @@
 /** How many lines a block of words takes, and how tall it is. */
 import type { BroadcastTheme, VerseRenderData, VerseSegment } from "@/types/broadcast"
-import { applyTextTransform, resolveTextTransform, fontOf, wrapText, type TextWidth } from "./words"
+import {
+  applyTextTransform,
+  resolveTextTransform,
+  fontOf,
+  wrapSong,
+  wrapText,
+  type TextWidth,
+} from "./words"
 import { resolveHorizontalAlign, columnLayout, type VerseLayoutRect } from "./layout"
 
 /** Vertical space left for the verse text after the reference and its gap. */
@@ -97,17 +104,17 @@ function setBlockFont(ctx: CanvasRenderingContext2D, theme: BroadcastTheme, font
   }
 }
 
-/** Set a block's font on `ctx` and wrap its words. The caller saves and restores `ctx`. */
-function wrapBlock(
-  ctx: CanvasRenderingContext2D,
-  theme: BroadcastTheme,
-  segments: VerseSegment[],
-  width: number,
-  fontSize: number,
-  textWidth?: TextWidth,
-): string[] {
-  setBlockFont(ctx, theme, fontSize)
-  return wrapText(ctx, composeBlockText(segments, theme), width, textWidth)
+/**
+ * How a verse's words wrap. Measuring and drawing both ask here, so they
+ * agree. Justified rows are stretched to the edge, so they fill up first.
+ */
+export function wrapFor(theme: BroadcastTheme, verse: VerseRenderData): typeof wrapSong {
+  const align = resolveHorizontalAlign(
+    theme.verseText.horizontalAlign,
+    theme.layout.textAlign,
+    true,
+  )
+  return verse.song && align !== "justify" ? wrapSong : wrapText
 }
 
 /** How wide the widest word of a block draws at `fontSize`, as {@link wrapText} splits words. */
@@ -146,7 +153,8 @@ export function verseLines(
 ): string[] {
   ctx.save()
   try {
-    return wrapBlock(ctx, theme, segments, width, fontSize, textWidth)
+    setBlockFont(ctx, theme, fontSize)
+    return wrapText(ctx, composeBlockText(segments, theme), width, textWidth)
   } finally {
     ctx.restore()
   }
@@ -165,12 +173,14 @@ function measureBlockHeight(
   segments: VerseSegment[],
   textRectWidth: number,
   fontSize: number,
+  wrap: typeof wrapSong,
 ): { height: number; maxLineWidth: number } {
   const vt = theme.verseText
   const verseAlign = resolveHorizontalAlign(vt.horizontalAlign, theme.layout.textAlign, true)
   const lineHeightPx = fontSize * vt.lineHeight
   ctx.save()
-  const lines = wrapBlock(ctx, theme, segments, textRectWidth, fontSize)
+  setBlockFont(ctx, theme, fontSize)
+  const lines = wrap(ctx, composeBlockText(segments, theme), textRectWidth)
   let maxLineWidth = 0
   for (const [index, line] of lines.entries()) {
     const isJustifiedLine = verseAlign === "justify" && index < lines.length - 1 && /\s+/.test(line)
@@ -218,16 +228,24 @@ export function measureVerseHeight(
   theme: BroadcastTheme,
   verse: VerseRenderData,
   textRectWidth: number,
+  wrap = wrapFor(theme, verse),
 ): { height: number; maxLineWidth: number } {
   const fontSize = theme.verseText.fontSize
   if (!verse.secondary) {
     // Single-language path, measured at the full text width.
-    const primary = measureBlockHeight(ctx, theme, verse.segments, textRectWidth, fontSize)
+    const primary = measureBlockHeight(ctx, theme, verse.segments, textRectWidth, fontSize, wrap)
     return combineColumnHeights(primary, null, textRectWidth)
   }
   // Bilingual: each column wraps at its half-width budget, equal font size.
   const { columnWidth } = columnLayout(0, textRectWidth)
-  const primary = measureBlockHeight(ctx, theme, verse.segments, columnWidth, fontSize)
-  const secondary = measureBlockHeight(ctx, theme, verse.secondary.segments, columnWidth, fontSize)
+  const primary = measureBlockHeight(ctx, theme, verse.segments, columnWidth, fontSize, wrap)
+  const secondary = measureBlockHeight(
+    ctx,
+    theme,
+    verse.secondary.segments,
+    columnWidth,
+    fontSize,
+    wrap,
+  )
   return combineColumnHeights(primary, secondary, textRectWidth)
 }

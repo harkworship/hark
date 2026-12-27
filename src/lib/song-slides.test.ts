@@ -301,7 +301,82 @@ describe("splitting a section too long to read", () => {
       { titleSlide: false, linesPerSlide: 2 },
       (r) => r.segments.map((g) => g.text).join("").length <= 60,
     )
-    expect(slides.map((s) => linesShown(s.render))).toEqual([2, 1, 1, 1])
+    expect(slides.map((s) => linesShown(s.render))).toEqual([2, 1, 2])
+  })
+
+  describe("where the slides end", () => {
+    const REFRAIN = [
+      "Great is Thy faithfulness!",
+      "Great is Thy faithfulness!",
+      "Morning by morning",
+      "new mercies I see.",
+      "All I have needed",
+      "Thy hand hath provided;",
+      "Great is Thy faithfulness,",
+      "Lord, unto me!",
+    ]
+    const section = (lines: string[]): SongSection[] => [
+      { position: 1, label: "Refrain", kind: "refrain", text: lines.join("\n") },
+    ]
+    const shown = (slides: ReturnType<typeof buildSongSlides>) =>
+      slides.map((s) => s.render.segments[0].text.split("\n"))
+    const upTo = (most: number) => (r: VerseRenderData) => linesShown(r) <= most
+
+    it("ends on a sentence rather than in the middle of one", () => {
+      const src = { song: SONG, id: "g", sections: section(REFRAIN) }
+      expect(shown(buildSongSlides(src, PLAIN_RULES, upTo(4)))).toEqual([
+        REFRAIN.slice(0, 4),
+        REFRAIN.slice(4),
+      ])
+    })
+
+    it("takes one more slide only where the fewest would cut a phrase in two", () => {
+      const sizes = (lines: string[]) => {
+        const src = { song: SONG, id: "g", sections: section(lines) }
+        return shown(buildSongSlides(src, PLAIN_RULES, upTo(3))).map((s) => s.length)
+      }
+      // Three slides would end on "All I have needed".
+      expect(sizes(REFRAIN)).toEqual([2, 2, 2, 2])
+      // Two slides end on a comma. Three would end better, for one more press.
+      const abide = [
+        "Abide with me!",
+        "Fast falls the eventide;",
+        "The darkness deepens,",
+        "Lord, with me abide!",
+        "When other helpers fail,",
+        "and comforts flee,",
+      ]
+      expect(sizes(abide)).toEqual([3, 3])
+    })
+
+    it("does the same for the other language on its own", () => {
+      const src = {
+        song: SONG,
+        id: "g",
+        sections: section(["a", "b"]),
+        mode: "secondary" as const,
+        paired: section(REFRAIN.slice(1, 7)),
+      }
+      expect(shown(buildSongSlides(src, PLAIN_RULES, upTo(5)))).toEqual([
+        REFRAIN.slice(1, 4),
+        REFRAIN.slice(4, 7),
+      ])
+    })
+
+    it("cuts only the line that runs over and keeps the rest together", () => {
+      const long = "When the trumpet of the Lord shall sound, and time shall be no more,"
+      const slides = buildSongSlides(
+        { song: SONG, id: "g", sections: section([long, "Glory!", "Amen!"]) },
+        PLAIN_RULES,
+        (r) => r.segments[0].text.length <= 45,
+      )
+      expect(shown(slides)).toEqual([
+        ["When the trumpet of the Lord shall sound,"],
+        ["and time shall be no more,"],
+        ["Glory!", "Amen!"],
+      ])
+      expect(new Set(slides.map((s) => s.id)).size).toBe(3)
+    })
   })
 
   it("counts both languages, so neither side runs over", () => {

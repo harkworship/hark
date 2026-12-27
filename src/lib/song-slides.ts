@@ -6,7 +6,7 @@
 import type { BroadcastTheme, VerseRenderData } from "@/types/broadcast"
 import type { SongSection, SongSummary } from "@/types/song"
 import { bilingualRenderData, type HymnDisplayMode } from "@/lib/hymn-pairing"
-import { breakCost, cheapestCuts, UNEVEN } from "@/lib/passage-reflow"
+import { fewestCuts, WHOLE_PHRASE } from "@/lib/song-breaks"
 
 /** The slide settings a song theme keeps. */
 export interface SongSlideRules {
@@ -126,10 +126,11 @@ export function titleRender(song: SongSummary, credit?: string): VerseRenderData
 /**
  * Build a hymn's slides from its sections and the theme's slide rules. The
  * theme's line limit is the most a slide holds. `fits` says when that is still
- * too long for the screen, and the section goes onto the fewest even parts,
- * split at its own line breaks, whose words all fit. A line too long for a
+ * too long for the screen, and the section goes onto the fewest slides whose
+ * words all fit, or one more to keep a phrase whole. It splits at its own line
+ * breaks, after a sentence or a clause where it can. A line too long for a
  * slide on its own, such as on a lower third at a big Word size, is cut into
- * pieces the same way, after a comma or a clause where it can.
+ * pieces the same way.
  */
 export function buildSongSlides(
   src: SongSlideSource,
@@ -163,19 +164,17 @@ export function buildSongSlides(
     }
     const least = countOf(rules.linesPerSlide)
     let parts = evenParts(section, paired, mode, least)
-    if (fits) {
-      const fitsPart = (part: Part) => fits(partRender(src, section, paired, mode, part))
-      const most = countOf(1)
-      for (let count = least + 1; count <= most && !parts.every(fitsPart); count++) {
-        parts = evenParts(section, paired, mode, count)
-      }
-      // Past one line a slide, the line itself is cut. Both languages at once
-      // keep their lines side by side, so they shrink instead, as does a
-      // line that runs over even with one word a slide.
-      if (!(mode === "both" && paired)) {
-        parts = parts.flatMap((part) =>
-          fitsPart(part) ? [part] : (cutLine(part, mode, fitsPart) ?? [part]),
-        )
+    const fitsPart = (part: Part) => fits!(partRender(src, section, paired, mode, part))
+    if (fits && !parts.every(fitsPart)) {
+      if (mode === "both" && paired) {
+        // Both languages at once keep their lines side by side, so past one
+        // line a slide they shrink.
+        const most = countOf(1)
+        for (let count = least + 1; count <= most && !parts.every(fitsPart); count++) {
+          parts = evenParts(section, paired, mode, count)
+        }
+      } else {
+        parts = fittingParts(section, paired, mode, rules.linesPerSlide, fitsPart)
       }
     }
     parts.forEach((part, n) => {
@@ -233,61 +232,45 @@ function evenParts(
 }
 
 /**
- * The fewest pieces a part's line cuts into whose words all fit, close in
- * length. A piece ends on a comma or a clause where that leaves every piece
- * fitting. Null when a word on its own runs over.
+ * The words on show on the fewest slides that hold them, or one more where the
+ * fewest would cut a phrase in two. A line that runs over on its own is cut
+ * into pieces that fit, unless a word of it runs over by itself: then it
+ * shrinks.
  */
-function cutLine(
-  part: Part,
+function fittingParts(
+  section: SongSection,
+  paired: SongSection | null,
   mode: HymnDisplayMode,
+  limit: number | null,
   fitsPart: (part: Part) => boolean,
-): Part[] | null {
-  const theirs = mode === "secondary" && part.theirs !== null
-  const words = (theirs ? part.theirs! : part.mine).split(/\s+/).filter(Boolean)
-  const n = words.length
-  const piece = (from: number, to: number, i: number): Part => {
-    const text = words.slice(from, to).join(" ")
-    const key = `${part.key}/${i}`
-    return theirs ? { ...part, key, theirs: text } : { ...part, key, mine: text }
-  }
-  const longest = words.reduce((a, word, i) => (word.length > words[a]!.length ? i : a), 0)
-  if (n < 2 || !fitsPart(piece(longest, longest + 1, 0))) return null
-  // Each piece takes as many words as fit. More words never fit where fewer
-  // don't, so no cut has fewer pieces, and it costs about one measurement a
-  // word, however long the line.
-  const greedy = [0]
-  while (greedy[greedy.length - 1]! < n) {
-    const from = greedy[greedy.length - 1]!
-    let to = from + 1
-    while (to < n && fitsPart(piece(from, to + 1, 0))) to++
-    greedy.push(to)
-  }
-  const fewest = greedy.length - 1
-  // No piece needs more words than the most greedy took, since the greedy
-  // pieces are already a cut that short. It keeps the search small.
-  const most = Math.max(...greedy.slice(1).map((to, i) => to - greedy[i]!))
-  // Characters up to each word, so pieces come out close in drawn length.
-  const at = [0]
-  for (const word of words) at.push(at[at.length - 1]! + word.length + 1)
-  // Pieces as even as that count, or one more, allows. Past that the greedy
-  // pieces stand, since trying every count froze Hark on a long line.
-  for (const count of [fewest, fewest + 1]) {
-    if (count < 2 || count > n) continue
-    const even = at[n]! / count
-    for (const breaks of [true, false]) {
-      const cuts = cheapestCuts(n, count, most, (from, to) => {
-        const off = (at[to]! - at[from]! - even) / even
-        return UNEVEN * off * off + (breaks && to < n ? breakCost(words[to - 1]!) : 0)
-      })
-      // The longest piece is the likeliest to run over, so it's tried first.
-      const order = cuts.slice(1).map((to, i) => ({ i, size: at[to]! - at[cuts[i]!]! }))
-      order.sort((a, b) => b.size - a.size)
-      if (order.every(({ i }) => fitsPart(piece(cuts[i]!, cuts[i + 1]!, i)))) {
-        return cuts.slice(1).map((to, i) => piece(cuts[i]!, to, i))
-      }
-    }
-  }
-  return greedy.slice(1).map((to, i) => piece(greedy[i]!, to, i))
+): Part[] {
+  const theirs = mode === "secondary" && paired
+  const slide = (text: string, key = ""): Part =>
+    theirs ? { key, mine: "", theirs: text } : { key, mine: text, theirs: null }
+  const holds = (text: string) => fitsPart(slide(text))
+  const lines = linesOf(theirs ? paired.text : section.text)
+  const cuts = fewestCuts(
+    lines,
+    () => 1,
+    (from, to) => to - from <= (limit || to) && holds(lines.slice(from, to).join("\n")),
+    { spare: WHOLE_PHRASE },
+  )
+  return cuts.slice(1).flatMap((to, i) => {
+    const text = lines.slice(cuts[i], to).join("\n")
+    const key = cuts.length > 2 ? `:${i}` : ""
+    if (!text.trim()) return []
+    if (holds(text)) return [slide(text, key)]
+    const words = text.split(/\s+/).filter(Boolean)
+    const longest = words.reduce((a, word) => (word.length > a.length ? word : a))
+    if (words.length < 2 || !holds(longest)) return [slide(text, key)]
+    const ends = fewestCuts(
+      words,
+      (word) => word.length + 1,
+      (from, end) => holds(words.slice(from, end).join(" ")),
+      { spare: 0 },
+    )
+    return ends.slice(1).map((end, j) => slide(words.slice(ends[j], end).join(" "), `${key}/${j}`))
+  })
 }
 
 /** What a part shows, labelled `label`. */

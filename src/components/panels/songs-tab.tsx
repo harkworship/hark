@@ -1,5 +1,6 @@
 import { memo, useMemo, useRef, useState } from "react"
 import { ArrowLeftIcon, MusicIcon, SearchIcon, ListPlusIcon, FolderInputIcon } from "lucide-react"
+import { loadLater } from "@/components/load-later"
 import { EmptyState } from "@/components/ui/empty-state"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
@@ -34,9 +35,12 @@ import {
 } from "@/stores"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { useSlideFit } from "@/hooks/use-slide-fit"
-import { ManageHymnalsDialog } from "@/components/panels/manage-hymnals-dialog"
 import { songSlides } from "@/stores/schedule-store"
 import { keepFocus, pickFocus } from "@/engine/key-focus"
+
+const ManageHymnals = loadLater(() =>
+  import("@/components/panels/manage-hymnals-dialog").then((m) => m.ManageHymnalsDialog),
+)
 
 /** Select value for "All hymnals". Radix Select doesn't allow an empty string. */
 const ALL_HYMNALS = "__all"
@@ -57,7 +61,7 @@ export function SongsTab() {
   return (
     <div className="flex min-h-0 flex-auto flex-col">
       <HymnalSearch field={searchField} onManage={() => setManageOpen(true)} />
-      <ManageHymnalsDialog open={manageOpen} onOpenChange={setManageOpen} />
+      <ManageHymnals open={manageOpen} onOpenChange={setManageOpen} />
       <div className="min-h-0 grow basis-12 overflow-y-auto">
         {selectedSong ? (
           <OpenSong song={selectedSong} />
