@@ -149,8 +149,11 @@ function placeSongWords(
       widestWord(ctx, at(size), lyrics.segments, size),
       lyrics.secondary ? widestWord(ctx, at(size), lyrics.secondary.segments, size) : 0,
     )
+  // Plain wrapping takes the same number of rows as a hymn's own, and is
+  // quicker to ask while looking for a size.
   const fitsDown = (size: number) =>
-    measureVerseHeight(ctx, at(size), lyrics, boxes.lyrics.width).height <= boxes.lyrics.height
+    measureVerseHeight(ctx, at(size), lyrics, boxes.lyrics.width, wrapText).height <=
+    boxes.lyrics.height
   // Height first. At a big size it is the one that fails, and it spares
   // measuring every word.
   const fits = (size: number) => fitsDown(size) && widest(size) <= across + 0.5

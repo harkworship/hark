@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { ThemeOverlay, VerseRenderData } from "@/types/broadcast"
+import type { BroadcastTheme, ThemeOverlay, VerseRenderData } from "@/types/broadcast"
 import { adaptThemeToScreen } from "./screen-geometry"
 import { BUILTIN_THEMES } from "./builtin-themes"
 import { SONG_MIN_PT, songBoxes, songDesignOf } from "./song-style"
@@ -631,6 +631,45 @@ describe("where words and lines land", () => {
       wrapText({} as CanvasRenderingContext2D, text, 14, (t) => t.length)
     expect(wrap("he said to all men")).toEqual(["he said to", "all men"])
     expect(wrap("he is called Mesopotamia")).toEqual(["he is called", "Mesopotamia"])
+  })
+
+  describe("a hymn line too long for the screen", () => {
+    const line = "Amazing grace! How sweet the sound"
+    /** The rows it is drawn on, from the top. A justified row is drawn a word at a time. */
+    const rows = (theme: BroadcastTheme, verse: VerseRenderData) => {
+      const { ctx, words } = sheet()
+      renderVerse(ctx, theme, verse)
+      const drawn = words.filter((w) => line.includes(w.text))
+      return [...new Set(drawn.map((w) => w.top))].map((top) =>
+        drawn
+          .filter((w) => w.top === top)
+          .map((w) => w.text)
+          .join(" "),
+      )
+    }
+    const big = (theme: BroadcastTheme): BroadcastTheme => ({
+      ...theme,
+      verseText: { ...theme.verseText, fontSize: 130 },
+    })
+
+    it("breaks where a singer would pause", () => {
+      expect(rows(big(base), hymn("verse", "Amazing Grace", 108, line))).toEqual([
+        "Amazing grace!",
+        "How sweet the sound",
+      ])
+    })
+
+    it("still fills each row first when the rows are justified", () => {
+      const filled = ["Amazing grace! How", "sweet the sound"]
+      expect(rows(big(themed("justify")), hymn("verse", "Amazing Grace", 108, line))).toEqual(
+        filled,
+      )
+    })
+
+    it("leaves scripture to fill each row", () => {
+      const filled = ["Amazing grace! How", "sweet the sound"]
+      expect(rows(big(base), { ...passage, segments: [{ text: line }] })).toEqual(filled)
+    })
   })
 
   it("centres a hymn's number and title as one block on its title slide", () => {

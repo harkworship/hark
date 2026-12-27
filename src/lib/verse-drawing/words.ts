@@ -1,5 +1,6 @@
 /** Fonts, text case, underlines and wrapping. */
 import type { BroadcastTheme } from "@/types/broadcast"
+import { phraseRows } from "../song-breaks"
 import { titleCase } from "../song-style"
 
 /** The canvas font for a text role at a given size. */
@@ -58,6 +59,18 @@ export function wrapText(
   }
 
   return lines
+}
+
+/**
+ * {@link wrapText} for a hymn. A line too long for the screen takes the same
+ * number of rows, broken where a singer would pause.
+ */
+export function wrapSong(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+  const width = (t: string) => ctx.measureText(t).width
+  return text.split("\n").flatMap((line) => {
+    const rows = wrapText(ctx, line, maxWidth)
+    return rows.length > 1 ? phraseRows(line, rows, maxWidth, width) : rows
+  })
 }
 
 export function resolveTextTransform(
