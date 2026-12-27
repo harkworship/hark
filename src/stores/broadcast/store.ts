@@ -1,5 +1,5 @@
 import { create } from "zustand"
-import { blank } from "./blank"
+import { cover } from "./cover"
 import { designer } from "./designer"
 import { preview } from "./preview"
 import { program } from "./program"
@@ -10,6 +10,6 @@ export const useBroadcastStore = create<BroadcastState>((...api) => ({
   ...themeLibrary(...api),
   ...preview(...api),
   ...program(...api),
-  ...blank(...api),
+  ...cover(...api),
   ...designer(...api),
 }))

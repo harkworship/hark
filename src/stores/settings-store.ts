@@ -6,11 +6,17 @@ import { invoke } from "@tauri-apps/api/core"
 import { DEFAULT_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
 import { normalizeLegacyTransition } from "@/lib/transition"
+import { savedLogo, type Logo } from "@/lib/logo"
 import {
+  ARROWS_MOVED,
   clashedOverrides,
+  GIVES_WAY,
+  holderOf,
   KEY_LAYOUT,
   sanitizeOverrides,
+  type ActionId,
   type KeyClash,
+  type NewAction,
   type Overrides,
 } from "@/lib/hotkeys"
 
@@ -114,6 +120,8 @@ interface SettingsState {
   summaryFolder: string
   /** Look for sermon summary slides. Empty means the Notes built-in. */
   summaryThemeId: string
+  /** The Library item kept as the logo. Null until the operator chooses one. */
+  logo: Logo | null
 
   setDeepgramApiKey: (key: string | null) => void
   setAudioDeviceId: (id: string | null) => void
@@ -143,6 +151,7 @@ interface SettingsState {
   setAutoSaveSummaries: (on: boolean) => void
   setSummaryFolder: (folder: string) => void
   setSummaryThemeId: (id: string) => void
+  setLogo: (logo: Logo | null) => void
 }
 
 export const useSettingsStore = create<SettingsState>((set) => ({
@@ -174,6 +183,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   autoSaveSummaries: false,
   summaryFolder: "",
   summaryThemeId: "",
+  logo: null,
 
   setDeepgramApiKey: (deepgramApiKey) => set({ deepgramApiKey }),
   setAudioDeviceId: (audioDeviceId) => set({ audioDeviceId }),
@@ -215,6 +225,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setAutoSaveSummaries: (autoSaveSummaries) => set({ autoSaveSummaries }),
   setSummaryFolder: (summaryFolder) => set({ summaryFolder }),
   setSummaryThemeId: (summaryThemeId) => set({ summaryThemeId }),
+  setLogo: (logo) => set({ logo }),
 }))
 
 /** Mic boost runs from nothing to twice as loud, and 1 leaves the mic as it is. */
@@ -256,6 +267,7 @@ const SAVED = {
   autoSaveSummaries: flag,
   summaryFolder: text,
   summaryThemeId: text,
+  logo: savedLogo,
 } satisfies { [K in keyof SettingsState]?: (saved: unknown) => SettingsState[K] | undefined }
 
 type PersistedKey = keyof typeof SAVED
@@ -277,6 +289,8 @@ export interface KeyNotice {
   moved: boolean
   /** Their own keys that clashed and are back to their defaults. */
   clashed: KeyClash[]
+  /** New actions that came without a key, as the operator already used it for another. */
+  taken: { action: NewAction; by: ActionId }[]
 }
 
 let keyNotice: KeyNotice | null = null
@@ -332,10 +346,15 @@ export function hydrateSettings(): Promise<void> {
     }
     // Someone past setup on an older layout learned other keys. A fresh
     // install has nothing to unlearn.
-    const moved = patch.setupDone === true && (patch.keyLayout ?? 1) < KEY_LAYOUT
+    const layout = patch.setupDone === true ? (patch.keyLayout ?? 1) : KEY_LAYOUT
+    const moved = layout < ARROWS_MOVED
     const clashed = clashedOverrides(saved.hotkeys, patch.hotkeys ?? {})
-    keyNotice = moved || clashed.length > 0 ? { moved, clashed } : null
-    if (moved) patch.keyLayout = KEY_LAYOUT
+    const taken = (layout < KEY_LAYOUT ? GIVES_WAY : []).flatMap((action) => {
+      const by = holderOf(action, patch.hotkeys ?? {})
+      return by ? [{ action, by }] : []
+    })
+    keyNotice = moved || taken.length + clashed.length > 0 ? { moved, clashed, taken } : null
+    if (layout < KEY_LAYOUT) patch.keyLayout = KEY_LAYOUT
     if (Object.keys(patch).length > 0) {
       useSettingsStore.setState(patch)
     }
@@ -358,7 +377,7 @@ export function hydrateSettings(): Promise<void> {
       if (PERSISTED_KEYS.some((k) => state[k] !== prevState[k])) scheduleSave()
     })
     // Save what the one-time notice announced.
-    if (moved || clashed.length > 0 || retiredOnDisk) scheduleSave()
+    if (keyNotice || retiredOnDisk) scheduleSave()
   })()
   return hydrationPromise
 }

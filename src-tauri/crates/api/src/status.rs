@@ -175,6 +175,10 @@ pub struct Sermon {
 pub struct StatusSnapshot {
     pub service: Option<String>,
     pub blanked: bool,
+    /// The operator took the words off and left the background.
+    pub cleared: bool,
+    /// The logo covers what is on screen.
+    pub logo: bool,
     pub on_air: bool,
     /// Hark's main screen window is closed, so the room sees nothing. Every
     /// role gets it, so no phone shows red then.
@@ -185,8 +189,8 @@ pub struct StatusSnapshot {
     pub can_show: bool,
     /// Changes whenever Preview holds something else. A phone sends it with Show.
     pub preview_rev: u64,
-    /// Changes whenever the screen changes, Blank included. A phone sends it
-    /// with an unblank.
+    /// Changes whenever the screen changes, Blank, Clear and Logo included. A
+    /// phone sends it with a press that may bring something back.
     pub screen_rev: u64,
     pub heard: Option<Heard>,
     pub stage_message: Option<String>,
@@ -415,6 +419,7 @@ mod tests {
         assert!(old.live.is_none() && !old.policy.preacher_blank);
         // A push from before screen_closed existed reads as open.
         assert!(!old.screen_closed);
+        assert!(!old.cleared && !old.logo);
         let odd: Item = serde_json::from_str(r#"{"kind":"poem","title":"x"}"#).unwrap();
         assert_eq!(odd.kind, Kind::Other);
     }

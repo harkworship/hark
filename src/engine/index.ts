@@ -7,6 +7,7 @@ import { refreshRenderedDeck } from "./deck-render"
 import { startDetectionEvents } from "./detection"
 import { startHeardShown } from "./heard-shown"
 import { startKeymap } from "./keymap"
+import { startLogoSlides } from "./logo"
 import { startMicWatch } from "./mic"
 import { startOutputEvents } from "./outputs"
 import { startPressAfterDrag } from "./press-after-drag"
@@ -50,6 +51,7 @@ const parts: Record<string, () => () => void> = {
   "lost screens": startScreenWatch,
   countdown: startCountdownWatch,
   "program video": startProgramVideo,
+  "logo slides": startLogoSlides,
   // A live or cued deck saved in the Studio: the strip follows the saved slides.
   "live deck": startDeckFollow,
   // The song theme's slide settings changed: a live or cued hymn keeps its place.

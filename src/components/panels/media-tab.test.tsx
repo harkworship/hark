@@ -22,9 +22,11 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 
 import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
+import { newLogo } from "@/lib/logo"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useMediaStore } from "@/stores/media-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import { dragAcross } from "@/test/drag-files"
 import { clickInto, doubleClick, press, tabTo } from "@/test/keys"
 import type { MediaItem } from "@/types"
@@ -222,6 +224,54 @@ describe("removing a file", () => {
     await remove()
     expect(files()).toEqual(["Welcome loop"])
     expect(question()!.textContent).toContain("It is on screen now")
+  })
+})
+
+describe("the logo in Media", () => {
+  const question = () => document.querySelector('[role="alertdialog"]')
+  const row = () => host.querySelector<HTMLElement>("[data-row]")!
+  const useAsLogo = () => {
+    act(() => void row().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })))
+    return menuItem("Use as logo")!
+  }
+
+  beforeEach(mountEnv)
+  afterEach(() => {
+    useSettingsStore.setState({ logo: null })
+    localStorage.clear()
+    island.reset()
+  })
+
+  it.each(["medium", "list"])(
+    "is set from the menu and marked in %s, and Undo unsets it",
+    async (view) => {
+      localStorage.setItem("hark.mediaView", view)
+      const before = useBroadcastStore.getState()
+      await act(async () => root.render(<MediaTab />))
+      expect(row().textContent).not.toContain("Logo")
+      const item = useAsLogo()
+      await act(async () => item.click())
+      await settle()
+      expect(useSettingsStore.getState().logo).toMatchObject({ kind: "media", id: "v1" })
+      expect(row().textContent).toContain("Logo")
+      expect(useBroadcastStore.getState()).toBe(before)
+      const notice = island.get().notice!
+      expect(notice.title).toBe("Welcome loop is now your logo")
+      expect(useAsLogo().getAttribute("aria-disabled")).toBe("true")
+
+      act(() => notice.action!.run())
+      expect(useSettingsStore.getState().logo).toBeNull()
+      expect(row().textContent).not.toContain("Logo")
+    },
+  )
+
+  it("is asked about before it leaves the Library", async () => {
+    useSettingsStore.setState({ logo: newLogo("media", "v1") })
+    await act(async () => root.render(<MediaTab />))
+    await act(async () => button("Remove from library").click())
+    expect(useMediaStore.getState().items).toHaveLength(1)
+    expect(question()!.textContent).toContain("It's your logo")
+    expect(question()!.textContent).toContain("You can't undo this.")
   })
 })
 

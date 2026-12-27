@@ -18,7 +18,10 @@ import {
 } from "./transition-compositor"
 
 beforeEach(() => vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true))
-afterEach(() => {
+/** The screens a test put up. Left running, they'd break the tests after it. */
+const open: (() => Promise<void>)[] = []
+afterEach(async () => {
+  for (const end of open.splice(0)) await end()
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -65,6 +68,12 @@ function layer(type: TransitionSpec["type"]) {
     for (let left = ms; left > 0; left -= DRAW)
       await act(() => vi.advanceTimersByTimeAsync(Math.min(DRAW, left)))
   }
+  /** Takes the layer down, and lets the animation loop finish on this clock. */
+  const end = async () => {
+    await act(() => root.unmount())
+    await wait(100)
+  }
+  open.push(end)
   return {
     wait,
     /** Asks for `key` after `ms`, before the page draws what else changed just then. */
@@ -84,11 +93,6 @@ function layer(type: TransitionSpec["type"]) {
       [...host.querySelectorAll("i")]
         .map((i) => `${i.textContent} at ${i.parentElement?.style.opacity || "1"}`)
         .join(", "),
-    /** Takes the layer down, and lets the animation loop finish on this clock. */
-    end: async () => {
-      await act(() => root.unmount())
-      await wait(100)
-    },
   }
 }
 
@@ -108,7 +112,6 @@ describe("quick steps", () => {
       await room.show("verse 3", ms)
       await room.wait(2000)
       if (room.up() !== "verse 3 at 1") wrong.push(`${ms} ms: ${room.up()}`)
-      await room.end()
     }
     expect(wrong).toEqual([])
   })
@@ -124,7 +127,6 @@ describe("quick steps", () => {
         await room.show("verse 1", ms)
         await room.wait(2000)
         if (room.up() !== "verse 1 at 1") wrong.push(`${ms} ms: ${room.up()}`)
-        await room.end()
       }
       expect(wrong).toEqual([])
     },
@@ -142,6 +144,10 @@ function screen(type: TransitionSpec["type"]) {
     for (let left = ms; left > 0; left -= DRAW)
       await act(() => vi.advanceTimersByTimeAsync(Math.min(DRAW, left)))
   }
+  open.push(async () => {
+    await act(() => root.unmount())
+    await wait(100)
+  })
   return {
     wait,
     show: ({ on, words }: Up) =>
@@ -162,10 +168,7 @@ function screen(type: TransitionSpec["type"]) {
       return i && Number(i.parentElement!.style.opacity || "1")
     },
     background: () => host.querySelector("b")?.textContent,
-    end: async () => {
-      await act(() => root.unmount())
-      await wait(100)
-    },
+    node: () => host.querySelector("b"),
   }
 }
 
@@ -184,7 +187,7 @@ describe("words on a screen that had none", () => {
     await room.show({ on: before })
     await room.wait(1000)
     await room.show({ on, words: "John 3:16" })
-    expect(room.words()).toBeNull()
+    expect(room.words() ?? 0).toBe(0)
     const seen: number[] = []
     for (let ms = 0; ms < 1200; ms += DRAW) {
       await room.wait(DRAW)
@@ -196,14 +199,26 @@ describe("words on a screen that had none", () => {
     expect(seen.filter((x) => x > 0.1 && x < 0.9).length).toBeGreaterThan(5)
     expect(seen).toEqual([...seen].sort((a, b) => a - b))
     expect(seen.at(-1)).toBe(1)
-    await room.end()
+  })
+
+  it("don't wait to come back over the background they left", async () => {
+    const room = screen("fade")
+    await room.show({ on: "gold", words: "John 3:16" })
+    await room.wait(1000)
+    await room.show({ on: "gold" })
+    await room.wait(1500)
+    expect(room.words()).toBeNull()
+    await room.show({ on: "gold", words: "John 3:16" })
+    await room.wait(6 * DRAW)
+    expect(room.words()).toBeGreaterThan(0)
+    await room.wait(1500)
+    expect(room.words()).toBe(1)
   })
 
   it("are up at once when the screen opens with them", async () => {
     const room = screen("fade")
     await room.show({ on: "gold", words: "John 3:16" })
     expect(room.words()).toBe(1)
-    await room.end()
   })
 
   it("are up at once with no transition", async () => {
@@ -212,7 +227,26 @@ describe("words on a screen that had none", () => {
     await room.show({ on: "gold", words: "John 3:16" })
     await room.wait(3 * DRAW)
     expect(room.words()).toBe(1)
-    await room.end()
+  })
+
+  it("go out with the transition when only they are cleared, over a background that stays", async () => {
+    const room = screen("fade")
+    await room.show({ on: "gold", words: "John 3:16" })
+    const background = room.node()
+    await room.show({ on: "gold" })
+    const seen: number[] = []
+    for (let ms = 0; ms < 1200; ms += DRAW) {
+      await room.wait(DRAW)
+      expect(room.node()).toBe(background)
+      seen.push(room.words() ?? 0)
+    }
+    expect(seen.filter((x) => x > 0.1 && x < 0.9).length).toBeGreaterThan(5)
+    expect(seen.at(-1)).toBe(0)
+
+    await room.show({ on: "gold", words: "John 3:16" })
+    await room.wait(1500)
+    expect(room.words()).toBe(1)
+    expect(room.node()).toBe(background)
   })
 
   it("leave at once, and come up again", async () => {
@@ -225,6 +259,5 @@ describe("words on a screen that had none", () => {
     expect(room.words() ?? 0).toBe(0)
     await room.wait(1500)
     expect(room.words()).toBe(1)
-    await room.end()
   })
 })

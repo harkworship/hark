@@ -55,8 +55,14 @@ export function StageLayout({
   return (
     <div className="absolute inset-0 flex flex-col gap-[2cqmin] overflow-hidden p-[4cqmin] font-sans text-white">
       <div className="flex shrink-0 items-center justify-between gap-[3cqmin]">
-        <div className="min-w-0 truncate text-[3cqmin] font-semibold tracking-widest text-white/50 uppercase">
-          {current.label}
+        <div className="min-w-0 text-[3cqmin] leading-tight font-semibold tracking-widest uppercase">
+          {current.room && (
+            <div className="flex items-center gap-[1cqmin]">
+              <span className="size-[1.6cqmin] shrink-0 rounded-full bg-live" />
+              <span className="truncate">{current.room}</span>
+            </div>
+          )}
+          <div className="truncate text-white/50">{current.label}</div>
         </div>
         <div className="shrink-0 text-[7cqmin] leading-none font-bold tabular-nums">{clock}</div>
       </div>

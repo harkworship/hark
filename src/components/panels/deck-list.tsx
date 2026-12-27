@@ -1,14 +1,17 @@
 /** The decks in the library, with their menu and the question before one is removed. */
 import { useState } from "react"
-import { EyeIcon } from "lucide-react"
+import { ChurchIcon, EyeIcon } from "lucide-react"
 import { loadLater } from "@/components/load-later"
 import { inUse } from "@/engine/in-use"
 import { wayBack } from "@/engine/key-focus"
+import { logoGoes, setAsLogo } from "@/engine/logo"
 import { usePresentations } from "@/hooks/use-presentations"
 import { cn } from "@/lib/utils"
+import { visibleSlides } from "@/lib/presentation-migrate"
 import { addDeck } from "@/search/actions"
 import { scheduleActions } from "@/stores"
 import { usePresentationStore } from "@/stores/presentation-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import type { Presentation } from "@/types"
 import { deckActions, type DeckActs } from "./deck-actions"
 import { DeckCard, DeckRow } from "./deck-items"
@@ -47,6 +50,7 @@ export function DeckList({
   const { present, remove, edit, editInPowerPoint, rerender, exportDeck } = usePresentations()
   const [removal, setRemoval] = useState<Removal | null>(null)
   const { renaming, startRename, endRename } = useRowRename()
+  const logoId = useSettingsStore((s) => s.logo?.id)
 
   // Made once, so the cards that didn't change aren't drawn again.
   const [acts] = useState<DeckActs>(() => ({
@@ -72,7 +76,7 @@ export function DeckList({
       )
       setRemoval({
         name: deck.title,
-        body: `${used} You can't undo this.`.trimStart(),
+        body: [logoGoes(deck.id), used, "You can't undo this."].filter(Boolean).join(" "),
         remove: () => void remove(deck.id),
         back: wayBack(row),
       })
@@ -87,6 +91,7 @@ export function DeckList({
       icon,
       onSelect: () => run(deck, row),
     }))
+    const rename = entries.findIndex((e) => e.label === "Rename")
     return {
       title: deck.title,
       spec: [
@@ -96,7 +101,15 @@ export function DeckList({
           disabled: deck.slides.length === 0,
           onSelect: () => acts.cue(deck),
         },
-        ...entries.slice(0, -1),
+        ...entries.slice(0, rename),
+        {
+          label: "Use as logo",
+          icon: ChurchIcon,
+          // With every slide hidden there is nothing to show.
+          disabled: deck.id === logoId || visibleSlides(deck.slides).length === 0,
+          onSelect: () => setAsLogo({ deck }),
+        },
+        ...entries.slice(rename, -1),
         "separator" as const,
         ...entries.slice(-1),
       ],
@@ -125,6 +138,7 @@ export function DeckList({
                 deck,
                 acts,
                 selected: deck.id === selectedId,
+                isLogo: deck.id === logoId,
                 renaming: deck.id === renaming,
                 tabStop: deck.id === stop,
               }

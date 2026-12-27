@@ -1,4 +1,5 @@
 import { useBroadcastStore } from "@/stores"
+import { countdownGone } from "@/stores/broadcast-store"
 import type { CountdownState } from "@/types"
 
 type Slot = "programCountdown" | "preBlackCountdown"
@@ -30,7 +31,7 @@ function watch(slot: Slot): () => void {
         const store = useBroadcastStore.getState()
         if (store[slot] !== countdown) return
         if (slot === "programCountdown") store.stopCountdown()
-        else useBroadcastStore.setState({ preBlackCountdown: null })
+        else useBroadcastStore.setState(countdownGone(store))
       },
       Math.max(0, countdown.endsAtEpochMs - Date.now()),
     )

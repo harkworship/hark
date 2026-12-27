@@ -3,10 +3,18 @@ import type { ScheduleItem } from "@/types"
 import type { SongSlideInfo } from "@/types/broadcast"
 import { useIsland, island } from "@/engine/island"
 import { cn } from "@/lib/utils"
-import { useBroadcastStore, isOnAir, isHeld, feedCarries } from "@/stores/broadcast-store"
+import {
+  isCleared,
+  isHeld,
+  isLogoUp,
+  isOnAir,
+  roomSees,
+  useBroadcastStore,
+} from "@/stores/broadcast-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { roomKeptFrame, useOutputStore } from "@/stores/output-store"
 import { useNdiFeeds } from "@/stores/ndi-store"
+import { useFeedCarries } from "@/stores/reaches-room"
 import { useUiStore } from "@/stores/ui-store"
 import { useSummaryDeck, summaryPillFor } from "@/engine/summary-deck"
 
@@ -141,14 +149,16 @@ function AirName({
 }
 
 /**
- * On air with what, off air, or blank with something held to come back.
+ * On air with what, off air, or blank with something held to come back. With
+ * the words cleared the room still sees the background, so that is on air, and
+ * so is the logo.
  * After this window reloads, Program is empty while the room screen can still
  * show the frame it had. That is not off air, so the pill says so in amber.
  * It says so only for that kept frame. Once the backend has taken a push
  * since, the pill follows Program.
  */
 function AirPill() {
-  const air = useBroadcastStore((s) => (isOnAir(s) ? "on" : isHeld(s) ? "held" : "off"))
+  const air = useBroadcastStore((s) => (roomSees(s) ? "on" : isHeld(s) ? "held" : "off"))
   const label = useBroadcastStore((s) => {
     const held = !isOnAir(s)
     if (held ? s.preBlackCountdown : s.programCountdown) return "Countdown"
@@ -156,7 +166,9 @@ function AirPill() {
     const media = held ? s.preBlackMedia : s.programMedia
     return verse?.reference ?? media?.name ?? null
   })
-  const song = useBroadcastStore((s) => (isOnAir(s) ? s.program : s.preBlackProgram)?.song)
+  const song = useBroadcastStore((s) =>
+    isCleared(s) || isLogoUp(s) ? undefined : (isOnAir(s) ? s.program : s.preBlackProgram)?.song,
+  )
   const liveTitle = useScheduleStore((s) => itemLabel(s.liveItem))
   const retained = useOutputStore(roomKeptFrame)
   // Main and its NDI feed are what the room sees. With both off, what was
@@ -164,19 +176,21 @@ function AirPill() {
   const mainOn = useOutputStore((s) => s.outputOpen)
   // The feed draws verses and song words only.
   const feedRuns = useNdiFeeds((s) => s.audience.on || s.audience.unknown)
-  const feedOn = useBroadcastStore(feedCarries) && feedRuns
+  const feedOn = useFeedCarries() && feedRuns
   const hasSlide = useBroadcastStore((s) => !!(s.programSlide ?? s.preBlackSlide))
-  const what = label ?? (hasSlide ? liveTitle : null)
+  const cleared = useBroadcastStore(isCleared)
+  const logo = useBroadcastStore(isLogoUp)
+  const what = logo ? "Logo" : cleared ? "Words cleared" : (label ?? (hasSlide ? liveTitle : null))
   const onAirSlide = useBroadcastStore((s) => (isOnAir(s) ? (s.programSlide?.id ?? null) : null))
   const stale = useSummaryDeck((s) => s.stale)
-  const summary = onAirSlide ? summaryPillFor(onAirSlide, stale) : null
+  const summary = onAirSlide && !cleared ? summaryPillFor(onAirSlide, stale) : null
 
   if (air === "off" && retained) {
     return (
       <span
         role="group"
-        aria-label="Still on room screen. Hark reloaded, and the room screen kept what was showing. Press Clear slide in On screen to clear it, or take something from Preview."
-        title="Hark reloaded, and the room screen kept what was showing. Press Clear slide in On screen to clear it, or take something from Preview."
+        aria-label="Still on room screen. Hark reloaded, and the room screen kept what was showing. Press Remove in On screen to take it off, or take something from Preview."
+        title="Hark reloaded, and the room screen kept what was showing. Press Remove in On screen to take it off, or take something from Preview."
         className="flex h-9 items-center gap-2 rounded-full border-2 border-warning px-3.5 text-sm font-semibold whitespace-nowrap"
       >
         <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />

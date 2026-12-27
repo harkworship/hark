@@ -6,6 +6,7 @@ import {
   bindingFromEvent,
   conflictOf,
   formatBinding,
+  holderOf,
   matchAction,
   matchBinding,
   parseBinding,
@@ -193,6 +194,31 @@ describe("saved overrides", () => {
   it("does not store a key that is the default", () => {
     expect(withBinding({ blank: "KeyH" }, "blank", parseBinding("KeyB")!)).toEqual({})
     expect(withBinding({}, "blank", parseBinding("KeyH")!)).toEqual({ blank: "KeyH" })
+  })
+})
+
+describe("Clear on C, for an operator who already used C", () => {
+  const theirs = { findSong: "KeyC" }
+
+  it("leaves their key alone, and Clear without one", () => {
+    expect(sanitizeOverrides(theirs)).toEqual(theirs)
+    const keys = resolveBindings(theirs)
+    expect(matchAction(keys, key({ code: "KeyC" }))).toBe("findSong")
+    expect(formatBinding(keys.clear)).toBe("")
+    expect(holderOf("clear", theirs)).toBe("findSong")
+  })
+
+  it("answers to no key at all, not even one with no code", () => {
+    const { clear } = resolveBindings(theirs)
+    expect(matchBinding(clear, key({ code: "KeyC" }))).toBeNull()
+    expect(matchBinding(clear, key({ code: "", key: "" }))).toBeNull()
+  })
+
+  it("has C once theirs moves off it, or the key they choose", () => {
+    expect(formatBinding(resolveBindings({ findSong: "KeyH" }).clear)).toBe("C")
+    expect(holderOf("clear", { findSong: "KeyH" })).toBeNull()
+    expect(formatBinding(resolveBindings({ ...theirs, clear: "KeyX" }).clear)).toBe("X")
+    expect(holderOf("clear", { ...theirs, clear: "KeyX" })).toBeNull()
   })
 })
 

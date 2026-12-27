@@ -31,7 +31,7 @@ const ROLE_ABOUT: Record<RemoteRole, string> = {
   preacher:
     "Sees On screen and what's next, and steps through slides. Can't blank or show heard verses, hymns or songs unless you allow it below.",
   operator:
-    "Full control: Preview, Show, Blank, the schedule and search. Give this code only to whoever runs the screens.",
+    "Full control: Preview, Show, Blank, Clear, Logo, the schedule and search. Give this code only to whoever runs the screens.",
 }
 
 /**

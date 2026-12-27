@@ -1,7 +1,14 @@
 import { useMemo, useRef, useState, type DragEvent } from "react"
 import { exists } from "@tauri-apps/plugin-fs"
 import { EmptyObject, EmptyState } from "@/components/ui/empty-state"
-import { EyeIcon, ImagePlusIcon, ListPlusIcon, PencilIcon, Trash2Icon } from "lucide-react"
+import {
+  ChurchIcon,
+  EyeIcon,
+  ImagePlusIcon,
+  ListPlusIcon,
+  PencilIcon,
+  Trash2Icon,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { dragLeft, noteDragEnter } from "@/lib/drag-leave"
 import { cn } from "@/lib/utils"
@@ -11,9 +18,11 @@ import { scheduleActions } from "@/stores"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useMediaStore } from "@/stores/media-store"
 import { useReachesRoom } from "@/stores/reaches-room"
+import { useSettingsStore } from "@/stores/settings-store"
 import type { MediaItem } from "@/types"
 import { inUse } from "@/engine/in-use"
 import { keepFocus, stepOff, wayBack } from "@/engine/key-focus"
+import { logoGoes, setAsLogo } from "@/engine/logo"
 import { inOrder, type LibraryView } from "./library-look"
 import { useRowRename } from "./library-rows"
 import { MediaBar } from "./media-bar"
@@ -94,6 +103,7 @@ function MediaList({
   const { present, remove } = useMedia()
   const liveId = useBroadcastStore((s) => s.programMedia?.id)
   const roomOff = !useReachesRoom()
+  const logoId = useSettingsStore((s) => s.logo?.id)
   const [removal, setRemoval] = useState<Removal | null>(null)
   const { renaming, startRename, endRename } = useRowRename()
 
@@ -108,9 +118,11 @@ function MediaList({
     edit: (media, row) => startRename(media.id, row),
     rename: (media, name) => useMediaStore.getState().renameItem(media.id, name),
     endEdit: endRename,
-    /** A file nothing uses goes at once. One on screen or in the schedule is asked about. */
+    /** A file nothing uses goes at once. The logo, or one on screen or in the schedule, is asked about. */
     remove: (media, row) => {
-      const body = inUse((i) => i.kind === "media" && i.media.id === media.id)
+      const used = inUse((i) => i.kind === "media" && i.media.id === media.id)
+      const logo = logoGoes(media.id)
+      const body = logo ? [logo, used, "You can't undo this."].filter(Boolean).join(" ") : used
       if (body) {
         const back = wayBack(row)
         return setRemoval({ name: media.name, body, remove: () => remove(media.id), back })
@@ -130,6 +142,12 @@ function MediaList({
       spec: [
         { label: "Send to Preview", icon: EyeIcon, onSelect: () => acts.cue(media) },
         { label: "Add to schedule", icon: ListPlusIcon, onSelect: () => acts.add(media) },
+        {
+          label: "Use as logo",
+          icon: ChurchIcon,
+          disabled: media.id === logoId,
+          onSelect: () => setAsLogo({ media }),
+        },
         // Small icons show no name to change.
         ...(view === "small" ? [] : [rename]),
         "separator" as const,
@@ -162,6 +180,7 @@ function MediaList({
               media,
               acts,
               isLive,
+              isLogo: logoId === media.id,
               roomOff: isLive && roomOff,
               broken: broken.get(media.id),
               editing: renaming === media.id,

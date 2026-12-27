@@ -21,7 +21,11 @@ import { Layout, CARD, Glow } from "./layout"
 /** What each tile on the Keys step shows. */
 const TILE_INFO: Record<Tile, { keys: Array<ActionId | "take">; title: string; detail: string }> = {
   take: { keys: ["take"], title: "Show", detail: "Preview goes on screen" },
-  blank: { keys: ["blank"], title: "Blank", detail: "Press again to bring it back" },
+  blank: {
+    keys: ["blank", "clear"],
+    title: "Blank or clear",
+    detail: "Press again to bring it back",
+  },
   heard: { keys: ["showHeard"], title: "Show what Hark heard", detail: "From the card at the top" },
   preview: {
     keys: ["prevSlide", "nextSlide"],
@@ -66,7 +70,7 @@ export function KeysStep() {
       if (!key) return
       e.preventDefault()
       e.stopPropagation()
-      if (e.repeat && (key === "take" || key === "blank")) return
+      if (e.repeat && (key === "take" || key === "blank" || key === "clear")) return
       setP((s) => press(s, key))
     }
     window.addEventListener("keydown", onKey, true)
@@ -118,8 +122,14 @@ export function KeysStep() {
               <Monitor
                 slot="practice-screen"
                 label="Practice screen"
-                text={p.blank ? "Blank" : (onScreen ?? "Nothing yet")}
-                dim={p.blank || onScreen === null}
+                text={
+                  p.cover === "black"
+                    ? "Blank"
+                    : p.cover === "clear"
+                      ? "Words cleared"
+                      : (onScreen ?? "Nothing yet")
+                }
+                dim={p.cover !== "none" || onScreen === null}
               />
             </div>
           </div>
@@ -176,7 +186,7 @@ function KeyTile({ tile, tried, next }: { tile: Tile; tried: boolean; next: bool
   const info = TILE_INFO[tile]
   // Each key as its keycaps, so "Ctrl K" is two caps and ← is one.
   const caps = info.keys.flatMap((id) =>
-    id === "take" ? ["Space"] : formatBinding(bindings[id]).split(" "),
+    id === "take" ? ["Space"] : formatBinding(bindings[id]).split(" ").filter(Boolean),
   )
   return (
     <li

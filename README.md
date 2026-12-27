@@ -18,7 +18,7 @@ When Hark hears "John 3:16" or "turn to hymn 250", a card opens in the island at
 
 The main window is made of pieces: Schedule, Transcript, Live captions, Preview, On screen, Search, Slides, Heard today, Sermon timer and Sermon summary. You can move, resize, add and remove them, and save arrangements as desks that you switch with Alt+1 to Alt+9.
 
-B blanks the room without losing what was up. Press it again to bring the same item back.
+B blanks the room without losing what was up. C clears the words and keeps the background. L puts your logo up. Press the same key again to bring the same item back.
 
 [documentation/how-hark-works.md](documentation/how-hark-works.md) covers the full interface, and [documentation/desks.md](documentation/desks.md) covers layouts.
 

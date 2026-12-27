@@ -14,8 +14,8 @@ import { notWritten, saveLatest } from "@/lib/save-latest"
 import { flushDesks } from "@/desks/store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { useBroadcastStore } from "@/stores"
-import { isDirty as sceneThemeDirty } from "./theme/actions"
-import { isDirty as presThemeDirty } from "./pres-theme/actions"
+import { isDirty as sceneThemeDirty } from "./theme/dirty"
+import { isDirty as presThemeDirty } from "./pres-theme/ui"
 
 /** True while a Scripture, Song or Presentation theme Studio holds changes that are not saved. */
 function themeDraftUnsaved(): boolean {

@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils"
  * The column inside Preview and On screen (Figma "Monitor" and "Monitor
  * controls"): the monitor on top, the 40px control row at the bottom, at least
  * 8 apart. At strip height the monitor shrinks to the strip and the controls
- * sit beside it. The controls keep room for Show or Clear slide, and the monitor
+ * sit beside it. The controls keep room for Show or Remove, and the monitor
  * gives way first. A tiny piece keeps the row (the shell would hide it), and
  * a short slim one, a tiny one or a strip one side column wide drops the
  * monitor and keeps the controls.
@@ -128,11 +128,11 @@ export function RoomOffTag({ brief, className }: { brief?: boolean; className?: 
   )
 }
 
-/** The "On air" tag on On screen (Tag Live). */
-export function OnAirTag() {
+/** The "On air" tag on On screen (Tag Live), and what of it the room sees when that is not the whole item. */
+export function OnAirTag({ only }: { only?: string | null }) {
   return (
-    <Badge data-slot="monitor-tag" variant="live" className={OFF_THE_WORDS}>
-      On air
+    <Badge data-slot="monitor-tag" variant="live" className={only ? undefined : OFF_THE_WORDS}>
+      {only ? `On air · ${only}` : "On air"}
     </Badge>
   )
 }

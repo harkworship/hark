@@ -113,6 +113,14 @@ function loadedBy(page: string): Set<string> {
   return loaded
 }
 
+it("leaves Settings' sections and the Studios out of what the main window starts with", () => {
+  const loaded = [...loadedBy("app/boot.tsx")]
+  expect(loaded).toContain("components/settings/settings-dialog.tsx")
+  const later =
+    /^components\/(settings\/[^/]+-(body|section)\.tsx|studio\/(theme|pres-theme|slides)\/(actions|[^/]*studio\.tsx))/
+  expect(loaded.filter((file) => later.test(file))).toEqual([])
+})
+
 it.each(["output.tsx", "stage.tsx"])("keeps the stores and the engine out of %s", (screen) => {
   const loaded = loadedBy(screen)
   expect(loaded).toContain("lib/screens.ts")

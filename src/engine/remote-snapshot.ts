@@ -2,14 +2,17 @@ import { computeNextTarget, useStageStore } from "@/lib/stage-sync"
 import { oneLine, slideWords, wordsOf } from "@/lib/stage-text"
 import {
   currentProgramRevision,
+  isCleared,
   isHeld,
   isOnAir,
+  roomSees,
   pickThemeForKind,
   useBroadcastStore,
 } from "@/stores/broadcast-store"
 import { itemSlides, useScheduleStore } from "@/stores/schedule-store"
 import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
+import type { LogoUp } from "@/lib/logo"
 import type { CountdownState, MediaItem, ScheduleItem, Slide, VerseRenderData } from "@/types"
 import { island } from "./island"
 import { currentSermon, type RemoteSermon } from "./remote-sermon"
@@ -61,6 +64,10 @@ export interface RemoteRow {
 export interface RemoteSnapshot {
   service: string | null
   blanked: boolean
+  /** The words are off and the background stays. */
+  cleared: boolean
+  /** The logo covers what is on screen. */
+  logo: boolean
   on_air: boolean
   /** Hark's main screen window is closed, so the room sees nothing. */
   screen_closed: boolean
@@ -70,7 +77,7 @@ export interface RemoteSnapshot {
   can_show: boolean
   /** Changes whenever Preview holds something else, so Show can tell a phone looked at the same thing. */
   preview_rev: number
-  /** Changes whenever the screen changes, Blank included. A phone sends it with an unblank. */
+  /** Changes whenever the screen changes. A phone sends it with Blank, Clear and Logo. */
   screen_rev: number
   heard: RemoteHeard | null
   stage_message: string | null
@@ -116,7 +123,7 @@ type BroadcastNow = ReturnType<typeof useBroadcastStore.getState>
 
 /** The screens are dark and Blank holds something to bring back. */
 export function isBlanked(b: BroadcastNow): boolean {
-  return !isOnAir(b) && isHeld(b)
+  return !roomSees(b) && isHeld(b)
 }
 
 /** Preview holds something Show could put on screen. */
@@ -183,7 +190,7 @@ function onScreenFrame(b: BroadcastNow): Frame | null {
       source: b.programSource,
     }
   }
-  if (isHeld(b)) {
+  if (isBlanked(b)) {
     return {
       verse: b.preBlackProgram,
       media: b.preBlackMedia,
@@ -237,6 +244,15 @@ function itemOf(f: Frame, sched: ScheduleItem | null, index: number): RemoteItem
   }
   return { kind, title: trim(title), text, ...placed(kind, sched, index) }
 }
+
+/** The logo while it is up. A deck's slides move on their own, so a phone gets no slide number. */
+const logoItem = ({ name }: LogoUp): RemoteItem => ({
+  kind: "media",
+  title: "Logo",
+  text: orNull(name),
+  slide_index: null,
+  slide_count: null,
+})
 
 /** The kind a schedule item shows as. */
 function kindOf(item: ScheduleItem): RemoteKind {
@@ -356,17 +372,26 @@ export function snapshot(): RemoteSnapshot {
   const b = useBroadcastStore.getState()
   const s = useScheduleStore.getState()
   const settings = useSettingsStore.getState()
-  const onAir = isOnAir(b)
+  const onAir = roomSees(b)
   const blanked = isBlanked(b)
 
   const frame = onScreenFrame(b)
   const liveSched =
     frame && s.liveItem && frame.source?.startsWith(`${s.liveItem.id}|`) ? s.liveItem : null
-  const shown = frame ? itemOf(frame, liveSched, s.liveSlideIndex) : null
+  const shown = b.logoUp
+    ? logoItem(b.logoUp)
+    : frame
+      ? itemOf(frame, liveSched, s.liveSlideIndex)
+      : null
   const clip =
     shown?.kind === "media" && frame?.media?.kind === "video" ? videoOf(frame.media, onAir) : null
   sentVideo = clip ? { ...clip, at: performance.now(), ended: programEnded() } : null
-  const live = shown && clip ? { ...shown, video: clip } : shown
+  const live =
+    shown && clip
+      ? { ...shown, video: clip }
+      : shown && isCleared(b)
+        ? { ...shown, text: "Words cleared" }
+        : shown
   const cuedSong = s.cuedItem?.kind === "song" ? s.cuedItem : null
   const staged = previewHolds(b)
     ? itemOf(
@@ -403,11 +428,13 @@ export function snapshot(): RemoteSnapshot {
   return {
     service: null,
     blanked,
+    cleared: isCleared(b),
+    logo: b.logoUp !== null,
     on_air: onAir,
     screen_closed: !useOutputStore.getState().outputOpen,
     live,
-    // Next does nothing with nothing on screen to step from.
-    next: onAir || blanked ? nextItem() : null,
+    // Next does nothing under the logo, or with nothing on screen to step from.
+    next: !b.logoUp && (onAir || blanked) ? nextItem() : null,
     preview,
     can_show: preview !== null && !blanked,
     preview_rev: previewRevision(),

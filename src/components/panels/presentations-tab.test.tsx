@@ -31,6 +31,7 @@ import { startKeymap } from "@/engine/keymap"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import { dragAcross } from "@/test/drag-files"
 import { clickInto, press, tabTo } from "@/test/keys"
 import { menuItem, openMenu, settle, type } from "./builder/test-helpers"
@@ -658,6 +659,33 @@ describe("the deck library from the keyboard", () => {
     await settle()
     expect(titles()).toEqual(["a", "c", "d", "e"])
     expect(focused()).toBe("c")
+  })
+
+  it.each(["small", "list"])("sets the logo from the menu in %s, and marks it", async (view) => {
+    const air = onScreen()
+    await show(view)
+    menuOn("b")
+    await pick("Use as logo")
+    expect(useSettingsStore.getState().logo).toMatchObject({ kind: "presentation", id: "b" })
+    expect([cued(), onScreen()]).toEqual([null, air])
+    expect(names.filter((id) => card(id).textContent!.includes("Logo"))).toEqual(["b"])
+    expect(island.get().notice?.title).toBe("b is now your logo")
+
+    menuOn("b")
+    await pick("Remove from library")
+    const question = document.querySelector('[role="alertdialog"]')!
+    expect(question.textContent).toContain("It's your logo")
+    useSettingsStore.setState({ logo: null })
+    island.reset()
+  })
+
+  it("can't use a deck with every slide hidden as the logo", async () => {
+    usePresentationStore.setState((s) => ({
+      items: s.items.map((d) => ({ ...d, slides: d.slides.map((x) => ({ ...x, hidden: true })) })),
+    }))
+    await show("small")
+    menuOn("a")
+    expect(menuItem("Use as logo")!.getAttribute("aria-disabled")).toBe("true")
   })
 
   it("offers a PowerPoint deck its own edit and refresh, and no export", async () => {

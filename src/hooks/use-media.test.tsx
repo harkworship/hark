@@ -20,7 +20,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ open }))
 import { island } from "@/engine/island"
 import { useMediaStore } from "@/stores/media-store"
 import { pass } from "@/test/clock"
-import { useMedia } from "./use-media"
+import { importMediaPaths, useMedia } from "./use-media"
 
 /** The files that can't be copied, by name. */
 const unreadable = new Set<string>()
@@ -65,6 +65,15 @@ describe("importing media", () => {
     await act(() => media.importFiles())
     expect(names()).toEqual(["a.png", "b.png"])
     expect(error()).toBeNull()
+  })
+
+  it("gives back what is in the library for each file, one that was there already too", async () => {
+    const [first] = await act(() => importMediaPaths(["/usb/a.png"]))
+    unreadable.add("b.png")
+    const got = await act(() => importMediaPaths(["/usb/a.png", "/usb/b.png", "/usb/c.png"]))
+    expect(got.map((m) => m.name).sort()).toEqual(["a.png", "c.png"])
+    expect(got).toContainEqual(first)
+    expect(names()).toEqual(["a.png", "c.png"])
   })
 
   it("adds the files it can copy and names the ones it can't", async () => {

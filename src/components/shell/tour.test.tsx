@@ -63,7 +63,9 @@ beforeEach(() => {
   useBroadcastStore.setState(offAir)
   useOutputStore.setState({ outputOpen: false, retainedOnAir: false })
   desk = document.body.appendChild(document.createElement("div"))
-  part('<header data-slot="top-bar"><button data-tour="settings">Settings</button></header>')
+  part(
+    '<header data-slot="top-bar"><button data-tour="settings" data-settings-gear>Settings</button></header>',
+  )
   part('<div data-slot="island"></div>')
   part('<section data-piece="schedule"></section>')
   part('<section data-piece="preview"></section>')
@@ -152,7 +154,7 @@ describe("the tour", () => {
     const caps = () => [...card()!.querySelectorAll("kbd")].map((k) => k.textContent)
     expect(caps()).toEqual(["PgUp", "PgDn"])
     key("ArrowRight")
-    expect(caps()).toEqual(["Space", "B"])
+    expect(caps()).toEqual(["Space", "B", "C"])
     key("ArrowRight")
     key("ArrowRight")
     expect(title()).toBe("Every key, any time")

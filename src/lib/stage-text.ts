@@ -28,11 +28,20 @@ export interface LivePayload {
   media?: MediaItem | null
   slide?: Slide | null
   countdown?: CountdownState | null
+  /** Clear is on: the room sees the background, and the stage keeps the words. */
+  cleared?: boolean
+  /** The logo is up in place of this, and the stage keeps it. */
+  held?: HeldFrame
 }
+
+/** An item off the screen, as the frame that had it. */
+export type HeldFrame = Pick<Required<LivePayload>, "verse" | "media" | "slide" | "countdown">
 
 export interface StageCurrent {
   label: string
   text: string
+  /** What the room sees instead, when it can't see these words. */
+  room?: string
 }
 
 /** The line that says what comes next. Empty when Hark can't say. */
@@ -87,6 +96,11 @@ export const oneLine = (words: string[]): string => words.join("   ")
 
 /** Reduce the live payload to what the presenter needs to read. */
 export function currentOf(p: LivePayload | null, now: number): StageCurrent {
+  if (p?.held) return { ...shownOf({ ...p, ...p.held }, now), room: "Room: logo" }
+  return { ...shownOf(p, now), room: p?.cleared ? "Room: words cleared" : undefined }
+}
+
+function shownOf(p: LivePayload | null, now: number): StageCurrent {
   if (!p?.theme) return { label: "", text: "" }
   if (p.slide) return { label: "Slide", text: oneLine(mainWords(p.slide.elements)) }
   if (p.media) return { label: "Media", text: p.media.name }

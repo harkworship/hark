@@ -69,11 +69,11 @@ const push = (payload: Record<string, unknown>) =>
   )
 
 /** Turn the NDI feeds on or off, as the operator does under Screens. */
-const feeds = async (active: boolean) => {
+const feeds = async (active: boolean, seeThrough = false) => {
   vi.mocked(invoke).mockImplementation((command) =>
     Promise.resolve(
       command === "get_ndi_status"
-        ? { active, width: 1920, height: 1080, fps: 30, seeThrough: false }
+        ? { active, width: 1920, height: 1080, fps: 30, seeThrough }
         : null,
     ),
   )
@@ -154,6 +154,150 @@ describe("the room window", () => {
   })
 })
 
+describe("the words cleared off the screen", () => {
+  const verse = { reference: "John 3:16", segments: [{ text: "For God so loved the world" }] }
+  const words = (what: Record<string, unknown>) => ({
+    ...what,
+    backgroundKey: "b",
+    foregroundKey: "w",
+  })
+  const cleared = (what: Record<string, unknown>) => ({
+    ...what,
+    cleared: true,
+    backgroundKey: "b",
+    foregroundKey: null,
+  })
+  const slide = {
+    id: "s1",
+    size: { w: 1920, h: 1080 },
+    background: { type: "video", color: "#000", video: { path: "/media/clouds.mp4", src: "" } },
+    elements: [
+      {
+        id: "t",
+        type: "text",
+        text: "Welcome to church",
+        x: 200,
+        y: 300,
+        w: 900,
+        h: 200,
+        rotation: 0,
+        opacity: 1,
+        zIndex: 1,
+        fontFamily: "Geist",
+        fontSize: 80,
+        fontWeight: 600,
+        color: "#fff",
+        align: "left",
+        vAlign: "top",
+        lineHeight: 1.2,
+      },
+    ],
+  }
+  const loop = {
+    ...BUILTIN_THEMES[0],
+    background: {
+      ...BUILTIN_THEMES[0].background,
+      type: "video",
+      video: { path: "/media/sea.mp4" },
+    },
+  }
+
+  it.each([
+    ["a slide", { slide }],
+    ["a verse", { verse, theme: loop }],
+  ])("leave the moving background of %s playing, there and back", (_, what) => {
+    const over = () => host.querySelectorAll("[data-frame-layer=foreground]").length
+    settle(words(what))
+    const clip = document.querySelector("video")
+    expect(clip).not.toBeNull()
+    expect(over()).toBe(1)
+
+    push(cleared(what))
+    expect(document.querySelector("video")).toBe(clip)
+    // The words are still fading. A cut drops them alone.
+    settle(cleared(what))
+    expect(over()).toBe(0)
+    expect(document.querySelector("video")).toBe(clip)
+
+    push(words(what))
+    expect(over()).toBe(1)
+    expect(document.querySelector("video")).toBe(clip)
+  })
+
+  it("hide a countdown's numbers and message, and let it run on", () => {
+    vi.useFakeTimers()
+    onTestFinished(() => void vi.useRealTimers())
+    const countdown = {
+      endsAtEpochMs: Date.now() + 65_000,
+      message: "Starting soon",
+      onZero: "hold",
+    }
+    const seen = () =>
+      [...host.querySelectorAll<HTMLElement>("div")].find((d) => d.style.textShadow)!
+    settle({ countdown, backgroundKey: "c" })
+    const shown = seen()
+    expect(shown.style.opacity).toBe("1")
+    expect(shown.textContent).toContain("1:05")
+
+    settle({ countdown, backgroundKey: "c", cleared: true })
+    expect(seen()).toBe(shown)
+    expect(shown.style.opacity).toBe("0")
+    act(() => vi.advanceTimersByTime(5000))
+    settle({ countdown, backgroundKey: "c" })
+    expect(shown.style.opacity).toBe("1")
+    expect(shown.textContent).toContain("1:00")
+  })
+
+  describe("on the NDI feed", () => {
+    /** What the last picture for the feed was drawn with. */
+    let drawn: string[] = []
+    beforeEach(() => {
+      const ctx: Record<string, unknown> = new Proxy(
+        {},
+        {
+          get: (_, name: string) =>
+            name === "measureText"
+              ? (t: string) => ({ width: t.length * 20 })
+              : (...args: unknown[]) => {
+                  if (name !== "clearRect")
+                    drawn.push(name === "fillText" ? `words: ${String(args[0])}` : name)
+                  return { addColorStop: () => {} }
+                },
+          set: () => true,
+        },
+      )
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (
+        this: HTMLCanvasElement,
+      ) {
+        return (this.ariaHidden ?? this.getAttribute("aria-hidden")) ? (ctx as never) : null
+      })
+    })
+    afterEach(() => feeds(false))
+    const send = (payload: Record<string, unknown>) => {
+      drawn = []
+      push(payload)
+    }
+    const drawnWords = () => drawn.filter((d) => d.startsWith("words"))
+
+    it("leave the background alone in a full picture", async () => {
+      await feeds(true)
+      send(words({ verse }))
+      expect(drawnWords()).not.toEqual([])
+      send(cleared({ verse }))
+      expect(drawnWords()).toEqual([])
+      expect(drawn).toContain("fillRect")
+    })
+
+    it("leave nothing in a see-through one", async () => {
+      await feeds(true, true)
+      send(words({ verse }))
+      expect(drawnWords()).not.toEqual([])
+      send(cleared({ verse }))
+      expect(drawn).toEqual([])
+    })
+  })
+})
+
 describe("the answer that says the room is still going", () => {
   it("names the newest frame, including the one the page found as it started", async () => {
     vi.useFakeTimers()
@@ -213,12 +357,14 @@ describe("a cut to the frame a push without a cut just brought", () => {
   it("drops an old foreground still going out over the same background", () => {
     const verse = (text: string) => ({ reference: text, segments: [{ verse: 1, text }] })
     settle({ verse: verse("old"), backgroundKey: "bg", foregroundKey: "old" })
+    const back = document.querySelectorAll("canvas")[1]
     push({ verse: verse("new"), backgroundKey: "bg", foregroundKey: "new" })
     expect(document.querySelectorAll("canvas")).toHaveLength(4)
 
     push({ verse: verse("new"), backgroundKey: "bg", foregroundKey: "new", cut: 15 })
     // The NDI canvas, the background and the new foreground.
     expect(document.querySelectorAll("canvas")).toHaveLength(3)
+    expect(document.querySelectorAll("canvas")[1]).toBe(back)
     expect(emitted).toEqual([{ event: "live-output-applied", payload: 15, images: [] }])
   })
 

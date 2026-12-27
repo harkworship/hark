@@ -23,6 +23,7 @@ import { SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
+import { loadSettingsSections } from "@/test/settings-sections"
 import { SettingsDialog } from "./settings-dialog"
 
 declare global {
@@ -41,7 +42,7 @@ beforeAll(() => {
   }
 })
 
-beforeEach(() => {
+beforeEach(async () => {
   invoke
     .mockReset()
     .mockImplementation((cmd: string) =>
@@ -87,6 +88,7 @@ beforeEach(() => {
   document.body.appendChild(host)
   root = createRoot(host)
   act(() => root.render(<SettingsDialog />))
+  await loadSettingsSections()
 })
 
 afterEach(() => {

@@ -77,7 +77,11 @@ export function Half({
           aria-hidden
           data-dot={view.heard ? "heard" : side}
           // Contrast Themes keep the red of a dot over words on screen.
-          data-slot={side === "screen" && !roomOff && view.kind === "list" ? "live-dot" : undefined}
+          data-slot={
+            side === "screen" && !roomOff && !view.cleared && view.kind === "list"
+              ? "live-dot"
+              : undefined
+          }
           className={cn(
             "size-2 shrink-0 rounded-full",
             view.heard
@@ -86,7 +90,9 @@ export function Half({
                 ? "bg-chalk"
                 : roomOff
                   ? "bg-warning"
-                  : "bg-live",
+                  : view.cleared
+                    ? "bg-off"
+                    : "bg-live",
           )}
         />
         <h3 className="min-w-0 shrink font-display text-xl leading-tight font-medium text-text">
@@ -210,7 +216,13 @@ function PartList({ side, view, roomOff }: { side: Side; view: SideView; roomOff
     })
   }, [at, parts])
   const where =
-    side === "preview" ? "in Preview" : roomOff ? "on screen, room screen off" : "on screen"
+    side === "preview"
+      ? "in Preview"
+      : roomOff
+        ? "on screen, room screen off"
+        : view.cleared
+          ? "cleared from the screen"
+          : "on screen"
   // The dim column is as wide as its longest label, so the words line up
   // when verse 9 is followed by verse 10.
   const labelWidth = Math.max(0, ...parts.map((part) => part.label.length))
@@ -237,6 +249,7 @@ function PartList({ side, view, roomOff }: { side: Side; view: SideView; roomOff
             past={at >= 0 && i < at}
             tabStop={i === Math.max(at, 0)}
             roomOff={roomOff && i === at}
+            cleared={!!view.cleared && i === at}
             builds={i === at ? view.builds : null}
             pageWords={i === at ? view.pageWords : undefined}
             pageLabel={i === at ? view.pageLabel : undefined}
@@ -263,7 +276,7 @@ type RowState = "default" | "in-preview" | "on-screen"
  * A row (30 px): the dim column, then the words on one line. The ring is
  * drawn inside, so the outline never moves a row: chalk for the part Preview
  * holds, red for the part the room sees, amber for the part it would see if a
- * screen were on. Past rows are dimmer than the ones
+ * screen were on, grey for the part whose words are cleared. Past rows are dimmer than the ones
  * to come. On the Preview side Enter shows the row, and is kept from the
  * global keys so it never Takes twice.
  */
@@ -274,6 +287,7 @@ const PartRow = memo(function PartRow({
   past,
   tabStop,
   roomOff,
+  cleared,
   builds,
   pageWords,
   pageLabel,
@@ -286,6 +300,7 @@ const PartRow = memo(function PartRow({
   past: boolean
   tabStop: boolean
   roomOff: boolean
+  cleared: boolean
   builds: string | null
   pageWords?: string
   pageLabel?: string
@@ -307,7 +322,7 @@ const PartRow = memo(function PartRow({
         tabIndex={tabStop ? 0 : -1}
         data-state={state}
         data-cursor={current || undefined}
-        data-live={(state === "on-screen" && !roomOff) || undefined}
+        data-live={(state === "on-screen" && !roomOff && !cleared) || undefined}
         aria-current={current ? "true" : undefined}
         aria-label={`${part.label}, ${words}${pageLabel ? `, ${pageLabel}` : ""}${current ? `, ${where}` : ""}`}
         onClick={part.go}
@@ -317,7 +332,10 @@ const PartRow = memo(function PartRow({
           "flex h-7.5 w-full min-w-0 items-center gap-3 rounded-sm px-3 text-left text-sm leading-none outline-none focus-visible:shadow-focus",
           SKIP_OUT_OF_VIEW,
           state === "on-screen"
-            ? cn("inset-ring-2", roomOff ? "inset-ring-warning" : "inset-ring-live")
+            ? cn(
+                "inset-ring-2",
+                roomOff ? "inset-ring-warning" : cleared ? "inset-ring-off" : "inset-ring-live",
+              )
             : state === "in-preview"
               ? "inset-ring-2 inset-ring-chalk"
               : "hover:bg-control",

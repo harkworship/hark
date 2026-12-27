@@ -4,6 +4,7 @@ import {
   ACTIONS,
   conflictOf,
   formatBinding,
+  GIVES_WAY,
   matchAction,
   matchBinding,
   resolveBindings,
@@ -11,6 +12,7 @@ import {
   type ActionId,
   type Binding,
   type Bindings,
+  type Overrides,
 } from "./hotkeys"
 import { ALT, type Shortcut } from "./keys"
 
@@ -45,11 +47,26 @@ export function keyLabel(id: ActionId): string {
   return formatBinding(currentBindings()[id])
 }
 
-/** An action's key as `aria-keyshortcuts` writes it, such as "Control+K". */
-export function useAriaKeys(id: ActionId): string {
+/** An action's key as `aria-keyshortcuts` writes it, such as "Control+K". None for one with no key. */
+export function useAriaKeys(id: ActionId): string | undefined {
   const b = useBindings()[id]
+  if (!b.key) return undefined
   const key = b.key.replace(/^(Key|Digit)/, "")
   return [b.mod && "Control", b.alt && "Alt", b.shift && "Shift", key].filter(Boolean).join("+")
+}
+
+const DEFAULTS = resolveBindings({})
+
+/** Put `id` back on its default in `next`, and each action found on that key after it. Returns those. */
+function putBack(next: Overrides, id: ActionId): ActionId[] {
+  const others: ActionId[] = []
+  // Default keys never clash, so each turn puts back one more changed key.
+  for (let at: ActionId | null = id; at; ) {
+    delete next[at]
+    at = conflictOf(at, DEFAULTS[at], resolveBindings(next))
+    if (at) others.push(at)
+  }
+  return others
 }
 
 export const hotkeys = {
@@ -58,13 +75,19 @@ export const hotkeys = {
     const { hotkeys: now, setHotkeys } = useSettingsStore.getState()
     setHotkeys(withBinding(now, id, b))
   },
-  /** Give `id` the key `b` and give the action that had it the key `id` had. */
+  /**
+   * Give `id` the key `b` and give the action that had it the key `id` had, or
+   * its own default when `id` had none.
+   */
   swap(id: ActionId, b: Binding) {
     const { hotkeys: now, setHotkeys } = useSettingsStore.getState()
     const bindings = resolveBindings(now)
     const other = conflictOf(id, b, bindings)
     if (!other) return setHotkeys(withBinding(now, id, b))
-    setHotkeys(withBinding(withBinding(now, id, b), other, bindings[id]))
+    const next = withBinding(now, id, b)
+    if (bindings[id].key) return setHotkeys(withBinding(next, other, bindings[id]))
+    putBack(next, other)
+    setHotkeys(next)
   },
   /**
    * Give `id` its own key back. An action that has taken that key gets its own
@@ -73,14 +96,7 @@ export const hotkeys = {
   reset(id: ActionId): ActionId[] {
     const { hotkeys: now, setHotkeys } = useSettingsStore.getState()
     const next = { ...now }
-    const others: ActionId[] = []
-    // Default keys never clash, so each turn puts back one more changed key.
-    for (let at: ActionId | null = id; at; ) {
-      delete next[at]
-      const bindings = resolveBindings(next)
-      at = conflictOf(at, bindings[at], bindings)
-      if (at) others.push(at)
-    }
+    const others = putBack(next, id)
     setHotkeys(next)
     return others
   },
@@ -105,6 +121,7 @@ export function shortcutList(bindings: Bindings): Shortcut[] {
     { label: "Previous or next schedule item, into Preview", keys: both("prevItem", "nextItem") },
     { label: "First or last part on screen", keys: both("firstSlide", "lastSlide") },
     { label: ACTIONS.blank.label, keys: k("blank") },
+    ...GIVES_WAY.filter(k).map((id) => ({ label: ACTIONS[id].label, keys: k(id) })),
     { label: ACTIONS.sermon.label, keys: k("sermon") },
     { label: "Find a hymn or song", keys: k("findSong") },
     { label: "Open the Bible", keys: k("openBible") },

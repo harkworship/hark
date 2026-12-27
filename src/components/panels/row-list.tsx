@@ -8,24 +8,13 @@ import {
 } from "react"
 import { StudioContextMenu, type MenuSpec } from "@/components/ui/menu"
 import { focusHoldsKeys, isField, keepFocus } from "@/engine/key-focus"
+import { overOrUnder } from "@/lib/over-or-under"
 
 /** What a screen reader says after a row's name. */
 export const ROW_HELP = "Enter puts it in Preview. Shift F10 opens its menu."
 
 const rowOf = (el: EventTarget) =>
   el instanceof Element ? el.closest<HTMLElement>("[data-row]") : null
-
-/**
- * The tile over or under `row`: the last one on that line that starts no
- * further right, or the first one there. Read from where the tiles are, since
- * a grid can hold cells that aren't rows, such as the card of a deck being built.
- */
-function overOrUnder(rows: HTMLElement[], row: HTMLElement, by: 1 | -1): HTMLElement {
-  const past = rows.filter((r) => (r.offsetTop - row.offsetTop) * by > 0)
-  const top = past.at(by === 1 ? 0 : -1)?.offsetTop
-  const line = past.filter((r) => r.offsetTop === top)
-  return line.filter((r) => r.offsetLeft <= row.offsetLeft).at(-1) ?? line[0] ?? row
-}
 
 /** The row a key moves to from `row`, or null for a key that isn't the list's. */
 function step(key: string, rows: HTMLElement[], row: HTMLElement, grid: boolean) {

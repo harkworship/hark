@@ -73,6 +73,9 @@ beforeEach(() => {
     preBlackSlide: null,
     preBlackCountdown: null,
     preBlackSource: null,
+    preBlackCleared: false,
+    cover: "none",
+    logoUp: null,
   })
 })
 
@@ -1337,6 +1340,171 @@ describe("remote v2", () => {
     expect(useBroadcastStore.getState().program).toBeNull()
   })
 
+  it("tells phones the words are cleared, on air and not blanked, and refuses Next and Previous", async () => {
+    const { send } = await running()
+    useBroadcastStore.setState({ program: verse("John 3:16") })
+    useBroadcastStore.getState().toggleClear()
+    await flush()
+    expect(lastStatus()).toMatchObject({
+      on_air: true,
+      blanked: false,
+      cleared: true,
+      logo: false,
+      live: { kind: "verse", title: "John 3:16", text: "Words cleared" },
+    })
+
+    for (const command of ["next", "prev"]) {
+      send(command)
+      expect(lastLog()).toMatchObject({
+        command,
+        outcome: "refused",
+        reason: "The words are cleared. Bring them back first.",
+      })
+    }
+    expect(useBroadcastStore.getState().cover).toBe("clear")
+  })
+
+  it("tells phones the logo is up, on air and not blanked, and lets them blank it", async () => {
+    const { send } = await running()
+    useBroadcastStore.setState({ program: verse("John 3:16") })
+    const logo = { id: "x", name: "Church front", slideSeconds: 10, sound: false, index: 0 }
+    useBroadcastStore.getState().showLogo({ ...logo, slides: [], media: null })
+    await flush()
+    expect(lastStatus()).toMatchObject({
+      on_air: true,
+      blanked: false,
+      cleared: false,
+      logo: true,
+      next: null,
+      live: { title: "Logo", text: "Church front" },
+    })
+
+    send("next")
+    expect(lastLog()).toMatchObject({
+      outcome: "refused",
+      reason: "Your logo is up. Take it down first.",
+    })
+    send("blank", '{"value":true}')
+    await flush()
+    expect(lastStatus()).toMatchObject({ on_air: false, blanked: true })
+    expect(useBroadcastStore.getState()).toMatchObject({ cover: "black", logoUp: null })
+    useBroadcastStore.getState().clearProgram()
+  })
+
+  it("clears the words from a phone or a pad, and brings the same ones back", async () => {
+    const { send } = await running()
+    const rev = () => (lastStatus() as unknown as { screen_rev: number }).screen_rev
+    useBroadcastStore.setState({ program: verse("John 3:16") })
+    send("clear", '{"value":true}', "operator")
+    expect(lastLog()).toMatchObject({ command: "clear", outcome: "done" })
+    expect(useBroadcastStore.getState().cover).toBe("clear")
+
+    // Pressed again on a phone that hasn't caught up, it stays cleared.
+    send("clear", '{"value":true}', "operator")
+    expect(useBroadcastStore.getState().cover).toBe("clear")
+
+    await flush()
+    send("clear", JSON.stringify({ value: false, screen_rev: rev() }), "operator")
+    expect(useBroadcastStore.getState()).toMatchObject({
+      cover: "none",
+      program: { reference: "John 3:16" },
+    })
+
+    send("clear")
+    send("clear")
+    expect(useBroadcastStore.getState().cover).toBe("none")
+  })
+
+  it("says why there is nothing to clear, and puts no card up on the computer", async () => {
+    const { send } = await running()
+    island.reset()
+    send("clear", '{"value":true}', "operator")
+    expect(lastLog()).toMatchObject({ outcome: "refused", reason: "There is nothing to clear" })
+
+    const picture = { id: "p1", kind: "image", src: "a", path: "a", name: "Church" } as MediaItem
+    useBroadcastStore.setState({ programMedia: picture })
+    send("clear", '{"value":true}', "operator")
+    expect(lastLog()).toMatchObject({
+      outcome: "refused",
+      reason: "There are no words to clear. Blank or Logo hides it.",
+    })
+    expect(useBroadcastStore.getState().cover).toBe("none")
+    expect(island.get().notice).toBeNull()
+  })
+
+  it("shows the logo from a phone, and takes it down again", async () => {
+    const { send } = await running()
+    const rev = () => (lastStatus() as unknown as { screen_rev: number }).screen_rev
+    const decks = usePresentationStore.getState().items
+    onTestFinished(() => {
+      usePresentationStore.setState({ items: decks })
+      useSettingsStore.setState({ logo: null })
+      useBroadcastStore.getState().clearProgram()
+    })
+    useBroadcastStore.setState({ program: verse("John 3:16") })
+    island.reset()
+
+    send("logo", '{"value":true}', "operator")
+    await flush()
+    expect(lastLog()).toMatchObject({
+      command: "logo",
+      outcome: "refused",
+      reason: "No logo chosen yet. Choose one on the computer.",
+    })
+    expect(island.get().notice).toBeNull()
+
+    usePresentationStore.setState({ items: [plainDeck("d1", ["a", "b"])] })
+    useSettingsStore.setState({
+      logo: { kind: "presentation", id: "d1", slideSeconds: 10, sound: false },
+    })
+    send("logo", '{"value":true}', "operator")
+    await flush()
+    await flush()
+    expect(useBroadcastStore.getState()).toMatchObject({ cover: "logo", logoUp: { name: "d1" } })
+    expect(lastLog()).toMatchObject({ command: "logo", outcome: "done" })
+
+    send("logo", JSON.stringify({ value: false, screen_rev: rev() }), "operator")
+    expect(useBroadcastStore.getState()).toMatchObject({
+      cover: "none",
+      logoUp: null,
+      program: { reference: "John 3:16" },
+    })
+  })
+
+  it("refuses a phone's late Clear or Logo once the booth has covered the screen", async () => {
+    const { send } = await running()
+    useBroadcastStore.setState({ program: verse("John 3:16") })
+    await flush()
+    const seen = (lastStatus() as unknown as { screen_rev: number }).screen_rev
+    useBroadcastStore.getState().toggleBlack()
+
+    for (const command of ["clear", "logo"]) {
+      send(command, JSON.stringify({ value: true, screen_rev: seen }), "operator")
+      expect(lastLog()).toMatchObject({
+        command,
+        outcome: "refused",
+        reason: "The screen changed. Look at it, then try again.",
+      })
+    }
+    expect(useBroadcastStore.getState().cover).toBe("black")
+  })
+
+  it("brings back words that were cleared before Blank still cleared", async () => {
+    const { send } = await running()
+    useBroadcastStore.setState({ program: verse("John 3:16") })
+    useBroadcastStore.getState().toggleClear()
+    send("blank", '{"value":true}')
+    await flush()
+    expect(lastStatus()).toMatchObject({ blanked: true, on_air: false })
+
+    send("blank", '{"value":false}')
+    expect(lastLog()).toMatchObject({ outcome: "done" })
+    expect(useBroadcastStore.getState()).toMatchObject({
+      cover: "clear",
+      program: { reference: "John 3:16" },
+    })
+  })
+
   it("refuses a phone's late unblank once the booth changed the screen behind Blank", async () => {
     const { send } = await running()
     const b0 = useBroadcastStore.getState()
@@ -1357,7 +1525,7 @@ describe("remote v2", () => {
     send("blank", JSON.stringify({ value: false, screen_rev: seen }), "preacher")
     expect(lastLog()).toMatchObject({
       outcome: "refused",
-      reason: "The screen changed. Check what Blank is holding, then try again.",
+      reason: "The screen changed. Look at it, then try again.",
     })
     expect(useBroadcastStore.getState().program).toBeNull()
 

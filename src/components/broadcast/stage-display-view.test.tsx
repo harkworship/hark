@@ -78,6 +78,8 @@ beforeEach(() => {
     beginPath: () => {},
     moveTo: () => {},
     lineTo: () => {},
+    arc: () => {},
+    fill: () => {},
     stroke: () => {},
   }
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx as never)
@@ -157,6 +159,21 @@ it("fits the words on the stage page again each time they change", async () => {
   expect(parseFloat(sizeOnPage(LONGEST))).toBeLessThan(45)
   await show("Jesus wept.")
   expect(sizeOnPage("Jesus wept.")).toBe("80px")
+})
+
+it("keeps the words while they are cleared, and says on the page and in the stream that the room can't see them", async () => {
+  await lines("Jesus wept.")
+  expect(page.textContent).not.toMatch(/words cleared/i)
+
+  drawn = []
+  const payload = { ...(state.live as object), cleared: true }
+  await act(async () => state.heard.get("live-output-changed")!({ payload }))
+  expect(page.textContent).toContain("Room: words cleared")
+  expect(page.textContent).toContain("Jesus wept.")
+  expect(page.textContent).toContain("And he wrote")
+  const stream = drawn.map((d) => d.text)
+  expect(stream).toContain("ROOM: WORDS CLEARED")
+  expect(stream).toContain("Jesus wept.")
 })
 
 describe("the line for what comes next", () => {

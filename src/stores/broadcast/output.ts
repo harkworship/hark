@@ -2,11 +2,15 @@
 import { invoke } from "@tauri-apps/api/core"
 import type { BroadcastTheme, VerseRenderData, MediaItem, Slide, CountdownState } from "@/types"
 import { notify } from "@/engine/notify"
+import { totalClickSteps } from "@/lib/element-builds"
+import type { LogoUp } from "@/lib/logo"
+import type { HeldFrame } from "@/lib/stage-text"
 import { resolveTransition } from "@/lib/transition"
 import { slideFrameKeys } from "@/lib/slide-frame"
 import { useSettingsStore } from "@/stores/settings-store"
 import { BLACK_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
+import { hasVerseText, isCleared } from "./on-air"
 import type { BroadcastState, ThemeKind } from "./state"
 
 /** The default broadcast theme for a content kind. Scripture is the fallback. */
@@ -52,6 +56,10 @@ interface Frame {
   media: MediaItem | null
   slide: Slide | null
   countdown: CountdownState | null
+  /** Clear is on: every output draws the background only. The content stays, for the stage display. */
+  cleared: boolean
+  /** The logo is up, and this is what it covers. Only the stage display shows it. */
+  held?: HeldFrame
   backgroundKey: string
   foregroundKey: string | null
   transition: TransitionSpec
@@ -210,17 +218,14 @@ function deriveProgramFrame(
       transition: resolveTransition({ slide: s.programSlide.transition, global: globalDefault }),
     }
   }
-  // A hymn's title slide has no lyric lines, but its number and title are words on the slide.
-  const hasVerseText =
-    !!s.program && (s.program.segments.length > 0 || s.program.song?.kind === "title")
-  if (s.programMedia && !hasVerseText) {
+  if (s.programMedia && !hasVerseText(s.program)) {
     return {
       backgroundKey: `media:${s.programMedia.id}`,
       foregroundKey: null,
       transition: mediaTransition(globalDefault),
     }
   }
-  if (hasVerseText && s.program) {
+  if (hasVerseText(s.program)) {
     const sig = `${s.program.reference}|${s.program.segments.map((seg) => seg.text).join("¶")}`
     return {
       backgroundKey: `versebg:${theme.id}:${theme.background.type}`,
@@ -231,15 +236,55 @@ function deriveProgramFrame(
   return { backgroundKey: "__black__", foregroundKey: null, transition: BLACK_TRANSITION }
 }
 
-/** What is on Program now, drawn in `theme`. */
+/** The logo as a frame. Its slide comes with every build shown, as nobody presses through it. */
+export function logoFrame({ slides, index, media }: LogoUp) {
+  const slide = slides[index] ?? null
+  const global = useSettingsStore.getState().defaultTransition
+  return {
+    media,
+    slide,
+    ...(slide
+      ? slideFrameKeys(slide)
+      : { backgroundKey: `media:${media?.id}`, foregroundKey: null }),
+    transition: slide
+      ? resolveTransition({ slide: slide.transition, global })
+      : mediaTransition(global),
+    buildStep: totalClickSteps(slide),
+  }
+}
+
+/** What Blank or Logo is holding. */
+export function heldFrame(
+  s: Pick<
+    BroadcastState,
+    "preBlackProgram" | "preBlackMedia" | "preBlackSlide" | "preBlackCountdown"
+  >,
+): HeldFrame {
+  return {
+    verse: s.preBlackProgram,
+    media: s.preBlackMedia,
+    slide: s.preBlackSlide,
+    countdown: s.preBlackCountdown,
+  }
+}
+
+/** What the room sees now, drawn in `theme`: Program, or the logo over it. Clear drops the words layer and leaves the background's key alone. */
 export function programFrame(s: BroadcastState, theme: BroadcastTheme): Frame {
+  if (s.logoUp) {
+    const logo = logoFrame(s.logoUp)
+    return { theme, verse: null, countdown: null, cleared: false, held: heldFrame(s), ...logo }
+  }
+  const cleared = isCleared(s)
+  const keys = deriveProgramFrame(s, theme, useSettingsStore.getState().defaultTransition)
   return {
     theme,
     verse: s.program,
     media: s.programMedia,
     slide: s.programSlide,
     countdown: s.programCountdown,
-    ...deriveProgramFrame(s, theme, useSettingsStore.getState().defaultTransition),
+    cleared,
+    ...keys,
+    foregroundKey: cleared ? null : keys.foregroundKey,
     buildStep: s.programBuildStep,
   }
 }

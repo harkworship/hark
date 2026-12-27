@@ -319,8 +319,8 @@ async function service(screen: Record<string, string>) {
     await closeDialog()
   })
   await step("Show puts the picture on screen", "Harvest", () => key(" "))
-  await step("Clear slide empties the room", "nothing", async () => {
-    await press("Clear slide")
+  await step("Remove empties the room", "nothing", async () => {
+    await press("Remove")
     await sees(ON_SCREEN, "Nothing on screen")
   })
   await step("Listening with no speech model says why it can't", "nothing", async () => {

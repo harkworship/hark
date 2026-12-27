@@ -35,21 +35,31 @@ describe("the practice on the Keys step", () => {
       `Psalm 23:1 is on the practice screen. ${SCHEDULE[1].title} is cued in Preview.`,
     )
     const blank = press(shown, "blank")
-    expect(blank.blank).toBe(true)
+    expect(blank.cover).toBe("black")
     expect(screenPart(blank)).toBe("Psalm 23:1")
     const back = press(blank, "blank")
-    expect(back.blank).toBe(false)
+    expect(back.cover).toBe("none")
     expect(back.said).toBe("Psalm 23:1 is back.")
     // Show after Blank puts the screen back too.
-    expect(run("blank", "take").blank).toBe(false)
+    expect(run("blank", "take").cover).toBe("none")
   })
 
   it("keeps the same part while blanked, like the real screen", () => {
     const p = run("blank", "liveNext", "lastSlide")
-    expect(p.blank).toBe(true)
+    expect(p.cover).toBe("black")
     expect(screenPart(p)).toBe("John 3:16")
     expect(p.said).toBe("The screen is blanked. Press Blank to bring it back.")
     expect(screenPart(press(p, "blank"))).toBe("John 3:16")
+  })
+
+  it("clears the words, keeps the part, and takes the place of Blank", () => {
+    const p = run("blank", "clear", "liveNext")
+    expect(p.cover).toBe("clear")
+    expect(screenPart(p)).toBe("John 3:16")
+    expect(p.said).toBe("The words are cleared. Press Clear to bring them back.")
+    expect(press(p, "blank").cover).toBe("black")
+    expect(press(p, "clear")).toMatchObject({ cover: "none", said: "John 3:16 is back." })
+    expect(run("clear", "take").cover).toBe("none")
   })
 
   it("steps Preview and On screen apart, and stops at the ends", () => {
@@ -98,7 +108,7 @@ describe("the practice on the Keys step", () => {
   it("shows what Hark heard from either heard key", () => {
     expect(screenPart(run("showHeard"))).toBe(HEARD.parts[0])
     expect(screenPart(run("blank", "showTopHeard"))).toBe(HEARD.parts[0])
-    expect(run("blank", "showTopHeard").blank).toBe(false)
+    expect(run("blank", "showTopHeard").cover).toBe("none")
   })
 
   it("only says what the finder keys open", () => {

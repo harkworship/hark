@@ -210,7 +210,7 @@ export const scheduleActions = {
     // This sits before the liveItem check so it works for ephemeral takes too.
     if (useBroadcastStore.getState().stepProgramBuild(delta > 0 ? 1 : -1)) return
     const s = useScheduleStore.getState()
-    if (!s.liveItem || !liveOnAir()) return
+    if (!liveOnAir() || !s.liveItem) return
     if (singleVerse(s.liveItem)) {
       stepInChapter("live", s.liveItem, s.liveSlideIndex, delta)
       return

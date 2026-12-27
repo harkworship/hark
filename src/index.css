@@ -277,7 +277,7 @@
 @custom-variant squeezed (@media (max-height: 599px));
 /* The top bar's right side has no room for its button labels beside the island.
    With Remote there too, all of them need an 1856px window, and while a desk is
-   edited Blank screen, Add piece and Done need about 1584px. */
+   edited Blank, Clear, Add piece and Done need about 1584px. */
 @custom-variant bar-tight {
   @media (width < 1439px) {
     @slot;

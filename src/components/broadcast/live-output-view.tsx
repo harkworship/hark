@@ -37,7 +37,11 @@ import { slideLayers } from "@/components/broadcast/slide-layers"
 import { slidePictures } from "@/components/broadcast/slide-picture"
 import { CountdownView } from "@/components/broadcast/countdown-view"
 import { IdentifyBadge } from "@/components/broadcast/identify-badge"
-import { LayeredTransition, BlackFrame } from "@/components/broadcast/transition-compositor"
+import {
+  LayeredTransition,
+  BlackFrame,
+  type Layer,
+} from "@/components/broadcast/transition-compositor"
 import { verseFrames } from "@/components/broadcast/verse-frames"
 import { useNdiCapture } from "@/hooks/use-ndi-capture"
 import { NDI_OUTPUT_IDS } from "@/lib/ndi-status"
@@ -53,6 +57,8 @@ interface LivePayload {
   mediaRev?: number
   slide?: Slide | null
   countdown?: CountdownState | null
+  /** Clear is on: draw the background and nothing over it. */
+  cleared?: boolean
   /** Keys for the background and optional foreground frames, plus the resolved transition. */
   backgroundKey?: string
   foregroundKey?: string | null
@@ -75,20 +81,18 @@ function foregroundOf(p: LivePayload | null): string | null {
 }
 
 /**
- * True when `root` holds the frame for `p` and nothing else: one background
- * layer with its key, its foreground layer if it has one, and no layer still
- * going out. This reads what is mounted, so it holds whichever way the
- * frames before it went.
+ * What a cut to `p` has to mount again: nothing when `root` holds its frame
+ * alone, the words when only they differ or are still going out, else the whole
+ * frame. This reads what is mounted, so it holds whichever way the frames
+ * before it went.
  */
-function showsOnly(root: HTMLElement | null, p: LivePayload | null): boolean {
-  if (!root) return false
-  const mounted = [...root.querySelectorAll<HTMLElement>("[data-frame-layer]")].map(
-    (el) => `${el.dataset.frameLayer} ${el.dataset.frameKey}`,
-  )
-  const want = [`background ${p?.backgroundKey ?? "__black__"}`]
-  const fg = foregroundOf(p)
-  if (fg !== null) want.push(`foreground ${fg}`)
-  return mounted.length === want.length && want.every((w) => mounted.includes(w))
+function staleFor(root: HTMLElement | null, p: LivePayload | null): "frame" | "words" | null {
+  const holds = (layer: Layer, key: string | null) => {
+    const up = root?.querySelectorAll<HTMLElement>(`[data-frame-layer=${layer}]`) ?? []
+    return key === null ? up.length === 0 : up.length === 1 && up[0]!.dataset.frameKey === key
+  }
+  if (!holds("background", p?.backgroundKey ?? "__black__")) return "frame"
+  return holds("foreground", foregroundOf(p)) ? null : "words"
 }
 
 /** True when the verse canvas is live. NDI shows nothing else. */
@@ -114,8 +118,8 @@ function isVerseLive(p: LivePayload | null): boolean {
  */
 export function LiveOutputView() {
   const [payload, setPayload] = useState<LivePayload | null>(null)
-  /** Bumped by a cut, so the old frame is dropped rather than animated out. */
-  const [cuts, setCuts] = useState(0)
+  /** Bumped by a cut, so what was up is dropped rather than animated out. */
+  const [cuts, setCuts] = useState({ frame: 0, words: 0 })
   const [viewport, setViewport] = useState<ScreenSize>(WIDE)
   const rootRef = useRef<HTMLDivElement>(null)
   const payloadRef = useRef<LivePayload | null>(null)
@@ -136,8 +140,8 @@ export function LiveOutputView() {
   // Paint the current verse into the hidden NDI canvas, or clear it when no
   // verse is live. Clear goes out black on an opaque feed and fully keyed out
   // on an alpha feed. A see-through feed gets the words and their box without
-  // the theme background, for keying over a camera. Slides and media are DOM,
-  // so NDI only gets the verse layer.
+  // the theme background, for keying over a camera, and once those are cleared
+  // it gets nothing. Slides and media are DOM, so NDI only gets the verse layer.
   const drawNdi = useCallback(
     (p: LivePayload | null) => {
       const canvas = ndiCanvasRef.current
@@ -148,10 +152,12 @@ export function LiveOutputView() {
       canvas.width = p?.theme?.resolution.width ?? 1920
       canvas.height = p?.theme?.resolution.height ?? 1080
       if (!isVerseLive(p) || !p?.theme) return
+      const seeThrough = seeThroughRef.current
+      if (seeThrough && p.cleared) return
       const result = renderVerse(ctx, p.theme, p.verse, {
         scale: 1,
         imageCache: imageCacheRef.current,
-        layer: seeThroughRef.current ? "foreground" : "all",
+        layer: seeThrough ? "foreground" : p.cleared ? "background" : "all",
       })
       if (!result) ctx.clearRect(0, 0, canvas.width, canvas.height)
     },
@@ -188,13 +194,13 @@ export function LiveOutputView() {
       const cut = p?.cut
       const keys = `${p?.backgroundKey}|${p?.foregroundKey}`
       if (cut !== undefined) {
-        // A cut to the frame already up alone keeps it mounted, so a video on
-        // air plays on rather than restart from its in-point. With anything
-        // else up, or going out, it mounts the frame alone.
-        const keep = showsOnly(rootRef.current, p)
+        // A cut keeps what is already up alone mounted, so a video on air plays
+        // on rather than restart from its in-point. With anything else up, or
+        // going out, it mounts that part again.
+        const stale = staleFor(rootRef.current, p)
         flushSync(() => {
           setPayload(p)
-          if (!keep) setCuts((n) => n + 1)
+          if (stale) setCuts((n) => ({ ...n, [stale]: n[stale] + 1 }))
         })
         void emit(FRAME_APPLIED, cut).catch(() => {})
         withPicture(p?.slide, keys, () => {})
@@ -281,7 +287,8 @@ export function LiveOutputView() {
         }}
       />
       <LayeredTransition
-        key={cuts}
+        key={cuts.frame}
+        wordsCut={cuts.words}
         transition={payload?.transition ?? DEFAULT_TRANSITION}
         backgroundKey={payload?.backgroundKey ?? "__black__"}
         background={frame.background}
@@ -304,7 +311,8 @@ export function LiveOutputView() {
 /**
  * Splits one live frame into a background and a foreground that animates in
  * after it. The frame shows the first of slide, media, countdown, verse or
- * black. Media, countdown and black have no separate foreground.
+ * black. Under Clear only the background is left. Media, countdown and black have
+ * no separate foreground.
  */
 function renderFrame(
   payload: LivePayload | null,
@@ -314,11 +322,15 @@ function renderFrame(
   foreground: ReactNode | null
 } {
   if (!payload?.theme) return { background: <BlackFrame />, foreground: null }
-  const { theme, verse, media, slide, countdown } = payload
+  const { theme, verse, media, slide, countdown, cleared } = payload
+  const wordsOf = (layers: { background: ReactNode; foreground: ReactNode }) =>
+    cleared ? { ...layers, foreground: null } : layers
   if (slide) {
-    return slideLayers(slide, payload.transition ?? DEFAULT_TRANSITION, payload.buildStep ?? 0, {
-      playAudio: true,
-    })
+    return wordsOf(
+      slideLayers(slide, payload.transition ?? DEFAULT_TRANSITION, payload.buildStep ?? 0, {
+        playAudio: true,
+      }),
+    )
   }
   if (media) {
     return {
@@ -328,15 +340,24 @@ function renderFrame(
   }
   if (countdown) {
     return {
-      background: <CountdownView countdown={countdown} theme={theme} className="h-full w-full" />,
+      background: (
+        <CountdownView
+          countdown={countdown}
+          theme={theme}
+          cleared={cleared}
+          className="h-full w-full"
+        />
+      ),
       foreground: null,
     }
   }
   if (verse) {
-    return verseFrames(
-      adaptThemeToScreen(theme, viewport),
-      verse,
-      payload.transition ?? DEFAULT_TRANSITION,
+    return wordsOf(
+      verseFrames(
+        adaptThemeToScreen(theme, viewport),
+        verse,
+        payload.transition ?? DEFAULT_TRANSITION,
+      ),
     )
   }
   return { background: <BlackFrame />, foreground: null }

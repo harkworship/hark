@@ -57,7 +57,7 @@ Drag a piece to move it. Pull an edge or corner to resize it. Use Undo to revers
 
 Removing On screen or Preview opens a confirmation popover. Removing On screen does not stop the output; it only removes that piece from the desk. Undo restores a removed piece.
 
-Blank screen remains available during layout editing so the operator can blank the live output in an emergency.
+Blank, Clear and Logo remain available during layout editing so the operator can cover the live output in an emergency.
 
 ## Responsive behavior and visual rules
 

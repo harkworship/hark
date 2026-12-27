@@ -488,7 +488,7 @@ it("shows the Preacher code first, and each role's own code, QR and words when c
   expect(tab("Operator").getAttribute("aria-selected")).toBe("true")
   expect(document.body.textContent).toContain("333 444")
   expect(document.body.textContent).not.toContain("111 222")
-  expect(document.body.textContent).toContain("Full control: Preview, Show, Blank")
+  expect(document.body.textContent).toContain("Full control: Preview, Show, Blank, Clear, Logo")
   expect(document.body.textContent).toContain("Give this code only to whoever runs the screens.")
   expect(document.body.textContent).toContain("Scan it, or type this Operator code")
   expect(alt()).toContain("key=op&role=operator")

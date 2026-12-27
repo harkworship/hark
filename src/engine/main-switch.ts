@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react"
 import { create } from "zustand"
-import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import { roomSees, useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { outputs } from "./outputs"
 
@@ -41,7 +41,7 @@ export const mainSwitch = {
 export function useMainSwitch() {
   const open = useOutputStore((s) => s.outputOpen)
   const asking = useMainAsk((s) => s.asking) && open
-  const onAir = useBroadcastStore(isOnAir)
+  const onAir = useBroadcastStore(roomSees)
   const switchRef = useRef<HTMLButtonElement>(null)
   const keepRef = useRef<HTMLButtonElement>(null)
 

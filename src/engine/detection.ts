@@ -1,7 +1,12 @@
 import { invoke } from "@tauri-apps/api/core"
 import { bibleActions } from "@/search/bible"
 import { useBibleStore } from "@/stores/bible-store"
-import { currentProgramRevision, isHeld, useBroadcastStore } from "@/stores/broadcast-store"
+import {
+  currentProgramRevision,
+  isCleared,
+  isHeld,
+  useBroadcastStore,
+} from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import {
   followLivePassage,
@@ -114,10 +119,13 @@ let lastAutoTake = Number.NEGATIVE_INFINITY
 const handsOff = () => useSettingsStore.getState().autoTake && !practicing()
 
 /**
- * Hands-off mode may put something on screen now. While Blank is on it may
- * not: the operator made the room dark, so only the operator brings it back.
+ * Hands-off mode may put something on screen now. While Blank or Clear is
+ * on it may not: the operator took the words away, so only they bring them back.
  */
-const mayTake = () => handsOff() && !isHeld(useBroadcastStore.getState())
+function mayTake(): boolean {
+  const s = useBroadcastStore.getState()
+  return handsOff() && !isHeld(s) && !isCleared(s)
+}
 
 /**
  * Hands-off mode takes a sure hit live on its own, but no sooner than the

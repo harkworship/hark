@@ -11,6 +11,7 @@ import {
 } from "../summary-editing"
 import { isRepeat } from "@/lib/double-click"
 import { cn, TALL_HIT } from "@/lib/utils"
+import { isCleared, useBroadcastStore } from "@/stores/broadcast-store"
 import { useReachesRoom } from "@/stores/reaches-room"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import type { DeckMarks } from "./shared"
@@ -24,15 +25,20 @@ const typedText = () => useSermonSummaryStore.getState().editorText
 /** The tag of the point on screen. */
 function AirTag() {
   const roomOff = !useReachesRoom()
+  const cleared = useBroadcastStore(isCleared)
   return (
     <span
       title={roomOff ? ROOM_OFF_WHY : undefined}
       className={cn(
         "inline-block rounded-full px-2 py-0.5 text-2xs font-semibold",
-        roomOff ? "bg-warning/15 text-warning" : "bg-live text-on-live",
+        roomOff
+          ? "bg-warning/15 text-warning"
+          : cleared
+            ? "bg-control text-text"
+            : "bg-live text-on-live",
       )}
     >
-      {roomOff ? "Screen off" : "On air"}
+      {roomOff ? "Screen off" : cleared ? "Cleared" : "On air"}
     </span>
   )
 }

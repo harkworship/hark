@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import type { Verse } from "@/types"
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
@@ -924,6 +924,21 @@ describe("operator keys", () => {
     expect(black).not.toHaveBeenCalled()
     press(document.body, { code: "KeyB", key: "b" })
     expect(black).toHaveBeenCalledTimes(1)
+  })
+
+  it("clears the words on C, once however long it is held, and leaves C to a text field", () => {
+    const real = useBroadcastStore.getState().toggleClear
+    const clear = vi.fn<() => void>()
+    useBroadcastStore.setState({ toggleClear: clear })
+    onTestFinished(() => useBroadcastStore.setState({ toggleClear: real }))
+    const input = document.body.appendChild(document.createElement("input"))
+    press(input, { code: "KeyC", key: "c" })
+    press(document.body, { code: "KeyC", key: "c", ctrlKey: true })
+    press(document.body, { code: "KeyC", key: "c", repeat: true })
+    expect(clear).not.toHaveBeenCalled()
+    press(document.body, { code: "KeyC", key: "c" })
+    expect(clear).toHaveBeenCalledTimes(1)
+    expect(black).not.toHaveBeenCalled()
   })
 
   it("ignores typing in a field", () => {

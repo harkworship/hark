@@ -1,11 +1,18 @@
 import { chapterOf } from "@/search/data"
 import { sendSong, sendVerses } from "@/search/actions"
-import { currentProgramRevision, useBroadcastStore } from "@/stores/broadcast-store"
+import {
+  clearTrouble,
+  currentProgramRevision,
+  isCleared,
+  isLogoUp,
+  useBroadcastStore,
+} from "@/stores/broadcast-store"
 import { useRemoteStore, type RemoteSource } from "@/stores/remote-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { island } from "../island"
+import { showLogoFromAfar } from "../logo"
 import {
   currentHeardId,
   isBlanked,
@@ -23,13 +30,22 @@ const broadcast = () => useBroadcastStore.getState()
 type Refusal = string | null
 
 const BLANKED = "Screen is blanked"
-const SCREEN_MOVED = "The screen changed. Check what Blank is holding, then try again."
+const CLEARED = "The words are cleared. Bring them back first."
+const LOGO_UP = "Your logo is up. Take it down first."
+const SCREEN_MOVED = "The screen changed. Look at it, then try again."
 
 /** Run `act` unless Blank is on. */
 function unlessBlanked(act: () => void): Refusal {
   if (isBlanked(broadcast())) return BLANKED
   act()
   return null
+}
+
+/** Next and Previous only move what the room can see. */
+function step(delta: 1 | -1): Refusal {
+  if (isCleared(broadcast())) return CLEARED
+  if (isLogoUp(broadcast())) return LOGO_UP
+  return unlessBlanked(() => scheduleActions.liveAdvance(delta))
 }
 
 /** A song from the phone's Search: "<hymnal>:<id>". */
@@ -122,12 +138,22 @@ function withHeardCard(id: unknown, act: () => Refusal): Refusal {
 /** Whether the server run a command came through is still the current one. */
 type Sent = () => boolean
 
+/**
+ * A phone's press on Blank, Clear or Logo while one of them is up can bring
+ * something back, so it carries the screen it saw. One that arrives late then
+ * can't bring back something the booth put up and hid meanwhile.
+ */
+function sawAnother(source: RemoteSource, rev: unknown): boolean {
+  const phone = source === "operator" || source === "preacher"
+  return phone && broadcast().cover !== "none" && rev !== currentProgramRevision()
+}
+
 const commands: Record<
   string,
   (p: Record<string, unknown>, source: RemoteSource, sent: Sent) => Refusal | Promise<Refusal>
 > = {
-  next: () => unlessBlanked(() => scheduleActions.liveAdvance(1)),
-  prev: () => unlessBlanked(() => scheduleActions.liveAdvance(-1)),
+  next: () => step(1),
+  prev: () => step(-1),
   show: (p, source) => show(source, p.preview_rev),
   hide: () => {
     broadcast().clearProgram()
@@ -152,16 +178,37 @@ const commands: Record<
     useSettingsStore.getState().setConfidenceThreshold(p.value)
     return null
   },
-  // True blanks, false brings the screen back, anything else toggles. A
-  // phone's unblank carries the screen it saw, so one that arrives late can't
-  // bring back something the booth put up and hid meanwhile.
+  // True blanks, false brings the screen back, anything else toggles.
   blank: (p, source) => {
     const want = typeof p.value === "boolean" ? p.value : null
     const blanked = isBlanked(broadcast())
     if (want !== null && want === blanked) return null
-    const phone = source === "operator" || source === "preacher"
-    if (blanked && phone && p.screen_rev !== currentProgramRevision()) return SCREEN_MOVED
+    if (blanked && sawAnother(source, p.screen_rev)) return SCREEN_MOVED
+    // Words cleared before Blank come back cleared, so a preacher who may
+    // blank can't bring back words the booth took off.
+    if (blanked && broadcast().preBlackCleared) {
+      broadcast().toggleClear()
+      return isCleared(broadcast()) ? null : SCREEN_MOVED
+    }
     broadcast().toggleBlack()
+    return null
+  },
+  clear: (p, source) => {
+    const cleared = isCleared(broadcast())
+    if (p.value === cleared) return null
+    if (sawAnother(source, p.screen_rev)) return SCREEN_MOVED
+    const trouble = cleared ? null : clearTrouble(broadcast())
+    if (trouble === "nothing") return "There is nothing to clear"
+    if (trouble) return "There are no words to clear. Blank or Logo hides it."
+    broadcast().toggleClear()
+    return null
+  },
+  logo: (p, source) => {
+    const up = isLogoUp(broadcast())
+    if (p.value === up) return null
+    if (sawAnother(source, p.screen_rev)) return SCREEN_MOVED
+    if (!up) return showLogoFromAfar()
+    broadcast().hideLogo()
     return null
   },
   cue_item: (p) => {

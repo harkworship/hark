@@ -3,6 +3,7 @@ import { convertFileSrc } from "@tauri-apps/api/core"
 import { formatRemaining } from "@/lib/countdown"
 import { loopProps, playable } from "@/lib/playable"
 import type { BroadcastTheme, CountdownState } from "@/types"
+import { BLACK_TRANSITION } from "@/types/transition"
 
 /**
  * A pre-service countdown that runs locally from its end time, so there is no
@@ -12,10 +13,13 @@ import type { BroadcastTheme, CountdownState } from "@/types"
 export function CountdownView({
   countdown,
   theme,
+  cleared = false,
   className,
 }: {
   countdown: CountdownState
   theme: BroadcastTheme | null
+  /** Hide the message and the digits, and leave the background. The count runs on. */
+  cleared?: boolean
   className?: string
 }) {
   const { endsAtEpochMs, onZero } = countdown
@@ -88,6 +92,8 @@ export function CountdownView({
           color,
           textAlign: "center",
           textShadow: "0 2px 12px rgba(0,0,0,0.6)",
+          opacity: cleared ? 0 : 1,
+          transition: `opacity ${BLACK_TRANSITION.durationMs}ms ease-in-out`,
         }}
       >
         {showEndMessage ? (

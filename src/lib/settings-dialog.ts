@@ -4,6 +4,7 @@ import { notify } from "@/engine/notify"
 import { useAudioStore } from "@/stores/audio-store"
 import { keysTaken } from "./close-focus"
 import { serviceKeys } from "./service-keys"
+import type { ActionId } from "./hotkeys"
 import type { DeviceInfo } from "@/types"
 
 /** The Settings sections, in the order the nav lists them. */
@@ -26,6 +27,8 @@ export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]
 interface SettingsDialogState {
   isOpen: boolean
   activeSection: SettingsSection
+  /** The action whose new key the next press gives, in Shortcuts. */
+  changingKey: ActionId | null
   openSettings: (section?: SettingsSection) => void
   closeSettings: () => void
   setActiveSection: (section: SettingsSection) => void
@@ -38,17 +41,21 @@ interface SettingsDialogState {
  */
 let opener: HTMLElement | null = null
 
-/** The top bar's Settings gear, where focus goes when the opener is gone. */
-const GEAR = "[data-settings-gear]"
+/** What opens Settings in the top bar: the gear, or the More button in a window too narrow for the gear. */
+export function settingsButton(): HTMLElement | null {
+  const gear = document.querySelector<HTMLElement>("[data-settings-gear]")
+  if (!gear || getComputedStyle(gear).display !== "none") return gear
+  return document.querySelector<HTMLElement>('[data-slot="top-bar"] [data-more]')
+}
 
 /**
  * Put focus back where it was when Settings opened. When that is gone, such
- * as Fix mic leaving once the mic came back, it goes to the Settings gear.
+ * as Fix mic leaving once the mic came back, it goes to {@link settingsButton}.
  * What the operator pressed to close Settings keeps the keys if it took them.
  * False when neither is on the page, so Radix can put focus somewhere itself.
  */
 export function restoreSettingsFocus(): boolean {
-  const back = opener?.isConnected ? opener : document.querySelector<HTMLElement>(GEAR)
+  const back = opener?.isConnected ? opener : settingsButton()
   opener = null
   if (!keysTaken()) back?.focus()
   return back !== null
@@ -57,27 +64,38 @@ export function restoreSettingsFocus(): boolean {
 export const useSettingsDialogStore = create<SettingsDialogState>((set, get) => ({
   isOpen: false,
   activeSection: "audio",
+  changingKey: null,
   openSettings: (section) => {
     if (!get().isOpen) {
       const focused = document.activeElement
       opener = focused instanceof HTMLElement ? focused : null
     }
-    set((state) => ({ isOpen: true, activeSection: section ?? state.activeSection }))
+    set((state) => ({
+      isOpen: true,
+      activeSection: section ?? state.activeSection,
+      changingKey: null,
+    }))
     void refreshDevices()
   },
   closeSettings: () => {
-    set({ isOpen: false })
+    set({ isOpen: false, changingKey: null })
     // A half-typed key would still be there, unexplained, the next time Settings opens.
     serviceKeys.cancelDrafts()
   },
   setActiveSection: (activeSection) => {
-    set({ activeSection })
+    set({ activeSection, changingKey: null })
     if (activeSection === "audio") void refreshDevices()
   },
 }))
 
 export function openSettings(section?: SettingsSection) {
   useSettingsDialogStore.getState().openSettings(section)
+}
+
+/** Open Settings on Shortcuts, waiting for the new key for `id`. */
+export function chooseKey(id: ActionId) {
+  openSettings("shortcuts")
+  useSettingsDialogStore.setState({ changingKey: id })
 }
 
 /** Counts the looks, so a slow older one can't bring back an unplugged mic. */

@@ -313,7 +313,7 @@ mod tests {
 
     #[test]
     fn zero_still_turns_a_switch_off() {
-        for addr in ["/hark/blank", "/hark/on_air", "/hark/confidence"] {
+        for addr in ["/hark/blank", "/hark/clear", "/hark/logo", "/hark/on_air", "/hark/confidence"] {
             let sink = MockSink::new();
             handle_message(&message(addr, vec![OscType::Float(0.0)]), &sink);
             assert_eq!(sink.command_count(), 1, "{addr}");

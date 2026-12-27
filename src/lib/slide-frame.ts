@@ -66,6 +66,12 @@ export function coveringPicture(slide: Slide): ImageElement | undefined {
   return hidesBackground(lowest, w, h) ? lowest : undefined
 }
 
+/** Whether a slide has anything over its background, so clearing it leaves something behind. */
+export function hasWordsOver(slide: Slide): boolean {
+  const { w, h } = slide.size ?? { w: SLIDE_W, h: SLIDE_H }
+  return slide.elements.some((el) => !el.hidden && !hidesBackground(el, w, h))
+}
+
 /** What tells one covering picture from another: the file, and how it is laid and treated. */
 function coverSig(el: ImageElement): string {
   const laid = [el.x, el.y, el.w, el.h, el.fit, el.crop, el.flipX, el.flipY, el.frame]

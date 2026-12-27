@@ -3,7 +3,7 @@ import type { ScheduleItem, ScheduleSlide, Verse } from "@/types"
 import { notify } from "@/engine/notify"
 import { totalClickSteps } from "@/lib/element-builds"
 import { slidesForItem } from "@/lib/schedule-slides"
-import { useBroadcastStore } from "@/stores/broadcast-store"
+import { isCleared, useBroadcastStore } from "@/stores/broadcast-store"
 import { itemSlides, currentItem, scriptureTheme, songTheme, themeKindOf } from "./slides"
 import { useScheduleStore } from "./store"
 import { programSourceKey, liveSteps, programShowsItem } from "./on-screen"
@@ -118,7 +118,8 @@ export function takeCued(scheduled: ScheduleItem, index: number): boolean {
 /**
  * Whether the passage on screen, or held behind Blank, holds this verse in any
  * translation, so the operator can page to it. With `step`, a passage the room
- * sees moves to the slide holding the verse. One held behind Blank stays held.
+ * sees moves to the slide holding the verse. One held behind Blank or
+ * with its words cleared stays where it is.
  */
 export function followLivePassage(
   verse: Pick<Verse, "book_number" | "chapter" | "verse">,
@@ -132,7 +133,8 @@ export function followLivePassage(
       v.book_number === verse.book_number && v.chapter === verse.chapter && v.verse === verse.verse,
   )
   if (!holds) return false
-  if (!step || !programShowsItem(useBroadcastStore.getState(), liveItem)) return true
+  const bs = useBroadcastStore.getState()
+  if (!step || isCleared(bs) || !programShowsItem(bs, liveItem)) return true
   const index = liveSlidesOf(liveItem).findIndex((s) =>
     s.render?.segments.some((seg) => seg.verseNumber === verse.verse),
   )

@@ -7,7 +7,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 import { useBroadcastStore } from "@/stores"
-import { isHeld } from "@/stores/broadcast-store"
+import { isCleared, isHeld } from "@/stores/broadcast-store"
 import { startCountdownWatch } from "./countdown"
 import type { CountdownState } from "@/types"
 
@@ -22,7 +22,7 @@ describe("countdown watch", () => {
 
   beforeEach(() => {
     vi.useFakeTimers()
-    useBroadcastStore.setState({ programCountdown: null, preBlackCountdown: null })
+    useBroadcastStore.setState({ programCountdown: null, preBlackCountdown: null, cover: "none" })
     stop = startCountdownWatch()
   })
 
@@ -47,6 +47,16 @@ describe("countdown watch", () => {
     vi.advanceTimersByTime(5000)
     expect(useBroadcastStore.getState().preBlackCountdown).toBeNull()
     expect(isHeld(useBroadcastStore.getState())).toBe(false)
+  })
+
+  it("leaves no words cleared once a black-at-zero countdown ends under Clear", () => {
+    useBroadcastStore.getState().startCountdown(countdown("black", 5000))
+    useBroadcastStore.getState().toggleClear()
+    vi.advanceTimersByTime(4999)
+    expect(isCleared(useBroadcastStore.getState())).toBe(true)
+
+    vi.advanceTimersByTime(1)
+    expect(useBroadcastStore.getState()).toMatchObject({ cover: "none", programCountdown: null })
   })
 
   it.each(["hold", "message"] as const)("leaves a %s countdown on screen", (onZero) => {

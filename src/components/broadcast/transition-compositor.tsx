@@ -25,6 +25,8 @@ interface TransitionCompositorProps {
   transition: TransitionSpec
   /** Seconds to delay the enter animation so the background can lead. */
   enterDelaySeconds?: number
+  /** Lets an empty frame leave at once, where nothing has to settle before the next. */
+  dropEmpty?: boolean
   /** The layer this is, set on each frame with its key so the live output can see what is mounted. */
   layer?: Layer
   children: ReactNode
@@ -45,6 +47,7 @@ export function TransitionCompositor({
   contentKey,
   transition,
   enterDelaySeconds = 0,
+  dropEmpty = false,
   layer,
   children,
 }: TransitionCompositorProps) {
@@ -65,9 +68,14 @@ export function TransitionCompositor({
       transition: { duration, ease, delay, ...baseCenter.transition },
     },
   }
+  // A leaving frame keeps the variants it had, so it's told through `custom`.
+  if (children == null) {
+    variants.exit = (drop: boolean) =>
+      drop ? { opacity: 0, transition: { duration: 0 } } : (base.exit as TargetAndTransition)
+  }
 
   return (
-    <AnimatePresence mode={animatePresenceMode(spec)} initial={false}>
+    <AnimatePresence mode={animatePresenceMode(spec)} initial={false} custom={dropEmpty}>
       <MotionDiv
         key={contentKey}
         data-frame-layer={layer}
@@ -98,8 +106,10 @@ const NO_WORDS = "no words"
  * the text changes.
  *
  * Without words the foreground holds an empty frame, so the next words come in
- * after it as they would after others. Words that go for good go at once: a new
- * layer takes the place of theirs.
+ * after it as they would after others. Words that go with their background go at
+ * once: a new layer takes the place of theirs. Words cleared off a background
+ * that stays go out with the transition, and words over one already up come in
+ * without waiting, as there is nothing to settle first.
  */
 export function LayeredTransition({
   transition,
@@ -107,18 +117,28 @@ export function LayeredTransition({
   background,
   foregroundKey,
   foreground,
+  wordsCut = 0,
 }: {
   transition: TransitionSpec
   backgroundKey: string
   background: ReactNode
   foregroundKey?: string | null
   foreground?: ReactNode
+  /** Bumped to drop the words that were up at once, whatever the transition. */
+  wordsCut?: number
 }) {
   const fgDelay = transitionDurationSeconds(transition) * FOREGROUND_DELAY_RATIO
   const words = foreground == null ? null : (foregroundKey ?? null)
-  const [last, setLast] = useState({ empty: words === null, layer: 0 })
-  if (last.empty !== (words === null)) {
-    setLast({ empty: words === null, layer: last.layer + (words === null ? 1 : 0) })
+  const empty = words === null
+  const [last, setLast] = useState({ words, backgroundKey, layer: 0, back: false })
+  if (last.words !== words || last.backgroundKey !== backgroundKey) {
+    const stays = last.backgroundKey === backgroundKey
+    setLast({
+      words,
+      backgroundKey,
+      layer: last.layer + (empty && last.words !== null && !stays ? 1 : 0),
+      back: stays && last.words === null,
+    })
   }
   return (
     <>
@@ -126,13 +146,14 @@ export function LayeredTransition({
         {background}
       </TransitionCompositor>
       <TransitionCompositor
-        key={last.layer}
+        key={`${last.layer}.${wordsCut}`}
         contentKey={words ?? NO_WORDS}
         transition={transition}
-        enterDelaySeconds={fgDelay}
-        layer={words === null ? undefined : "foreground"}
+        enterDelaySeconds={last.back ? 0 : fgDelay}
+        dropEmpty={last.back}
+        layer={empty ? undefined : "foreground"}
       >
-        {words === null ? null : foreground}
+        {empty ? null : foreground}
       </TransitionCompositor>
     </>
   )

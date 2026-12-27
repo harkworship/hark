@@ -1,6 +1,7 @@
 /** Opening, saving, making and deleting themes. */
 import { refocusIfLost } from "../focus"
 import { themeUi } from "../studio-ui"
+import { isDirty } from "../dirty"
 import type { BroadcastTheme } from "@/types/broadcast"
 import { createSave } from "../../theme-session"
 import { saveBroadcastThemes } from "@/stores/broadcast-store"
@@ -14,12 +15,6 @@ import { stopPlay } from "./play"
 import { withLogo } from "./layers"
 
 // Saving
-
-/** Unsaved when the draft is not the copy that was opened or last saved. */
-export function isDirty(): boolean {
-  const d = draft()
-  return !!d && d !== themeUi.get().savedDraft
-}
 
 /** Run `go` now, or once the leave question is answered when there are unsaved changes. */
 export function askToLeave(go: () => void): void {

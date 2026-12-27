@@ -41,10 +41,18 @@ export interface SideView {
   ending: string | null
   /** What this side says about itself in the other side's header when alone. */
   status: string
-  /** While the screen is blank, what brings back what, or null. */
-  blank: string | null
+  /** On screen without its words, so its row is not marked as what the room sees. */
+  cleared?: boolean
+  /** While Blank or Logo holds the item: which one, and what brings it back. Else null. */
+  held: HeldNote | null
   /** Something outside the lists is on screen, such as the countdown. */
   busy?: boolean
+}
+
+/** "Screen is blank" or "Your logo is on screen", and "B brings John 3:16 back." */
+export interface HeldNote {
+  title: string
+  back: string
 }
 
 /** The live key of an action, as its chip reads. */

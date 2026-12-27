@@ -4,7 +4,8 @@ import { keepFocus } from "@/engine/key-focus"
 import { PIECE_NAME, altKey, type PieceId } from "@/desks/model"
 import { setup } from "@/engine/first-launch"
 import { keyLabel } from "@/lib/hotkeys-live"
-import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import { settingsButton } from "@/lib/settings-dialog"
+import { roomSees, useBroadcastStore } from "@/stores/broadcast-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 
 /**
@@ -56,6 +57,9 @@ export const TOUR_STEPS: TourStep[] = [
     keys: () => [
       { keys: ["Space"], label: "Show what's in Preview" },
       { keys: [keyLabel("blank")], label: "Blank the screen, and again to bring it back" },
+      ...(keyLabel("clear")
+        ? [{ keys: [keyLabel("clear")], label: "Clear the words, and again to bring them back" }]
+        : []),
     ],
   },
   {
@@ -133,7 +137,7 @@ export const useTour = create<TourState>(() => ({ steps: null, at: 0 }))
  * that counts too.
  */
 function roomBusy(): boolean {
-  return isOnAir(useBroadcastStore.getState()) || roomShowsRetained(useOutputStore.getState())
+  return roomSees(useBroadcastStore.getState()) || roomShowsRetained(useOutputStore.getState())
 }
 
 /**
@@ -148,7 +152,7 @@ const urgent = () => standing(island.get())
 
 /** Why the tour can't start now, or null when it can. */
 export function useTourBlocked(): string | null {
-  const onAir = useBroadcastStore(isOnAir)
+  const onAir = useBroadcastStore(roomSees)
   const retained = useOutputStore(roomShowsRetained)
   const busy = useIsland(standing)
   if (onAir || retained) return "The tour can start once nothing is on air."
@@ -259,7 +263,7 @@ export const tour = {
     useTour.setState({ steps: null, at: 0 })
     const el = returnTo
     returnTo = null
-    const to = el?.isConnected ? el : document.querySelector<HTMLElement>('[data-tour="settings"]')
+    const to = el?.isConnected ? el : settingsButton()
     if (!to) return
     if (byKey) keepFocus(to, true)
     else to.focus()

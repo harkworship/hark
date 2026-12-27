@@ -98,7 +98,15 @@ export function StageDisplayView() {
     ctx.textAlign = "left"
     ctx.fillStyle = "rgba(255,255,255,0.55)"
     ctx.font = "600 44px system-ui, sans-serif"
-    ctx.fillText(current.label.toUpperCase(), 80, 84, W - 760)
+    ctx.fillText(current.label.toUpperCase(), 80, current.room ? 122 : 84, W - 760)
+    if (current.room) {
+      ctx.fillStyle = "#ff3b30"
+      ctx.beginPath()
+      ctx.arc(92, 84, 12, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.fillStyle = "#fff"
+      ctx.fillText(current.room.toUpperCase(), 120, 62, W - 800)
+    }
 
     let y = 210
     if (data?.message) {

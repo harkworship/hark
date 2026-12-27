@@ -61,7 +61,8 @@ export interface Practice {
   movedAt: number | null
   /** On the practice screen, or null when nothing has been shown. */
   screen: Showing | null
-  blank: boolean
+  /** What covers the practice screen, as Blank and Clear do the real ones. */
+  cover: "none" | "black" | "clear"
   tried: ReadonlySet<Tile>
   /** What the last key did, read out to a screen reader. */
   said: string
@@ -71,7 +72,7 @@ export const START: Practice = {
   preview: { at: 0, part: 0 },
   movedAt: null,
   screen: { item: SCHEDULE[1]!, part: 0 },
-  blank: false,
+  cover: "none",
   tried: new Set(),
   said: "",
 }
@@ -82,6 +83,7 @@ export type PracticeKey = "take" | ActionId
 const TILE_OF: Partial<Record<PracticeKey, Tile>> = {
   take: "take",
   blank: "blank",
+  clear: "blank",
   showHeard: "heard",
   showTopHeard: "heard",
   prevSlide: "preview",
@@ -131,10 +133,10 @@ export function press(p: Practice, key: PracticeKey, now = Date.now()): Practice
       // is shown, and empties after the last one.
       const name = previewPart(p)
       const at = cued.at + 1
-      const shown = {
+      const shown: Practice = {
         ...next,
         screen: { item: SCHEDULE[cued.at]!, part: cued.part },
-        blank: false,
+        cover: "none",
         movedAt: now,
       }
       if (at >= SCHEDULE.length) {
@@ -148,15 +150,24 @@ export function press(p: Practice, key: PracticeKey, now = Date.now()): Practice
     }
     case "blank":
       if (!p.screen) return { ...next, said: "Nothing to blank yet." }
-      return p.blank
-        ? { ...next, blank: false, said: `${screenPart(p)} is back.` }
-        : { ...next, blank: true, said: "Blanked. Press it again to bring it back." }
+      return p.cover === "black"
+        ? { ...next, cover: "none", said: `${screenPart(p)} is back.` }
+        : { ...next, cover: "black", said: "Blanked. Press it again to bring it back." }
+    case "clear":
+      if (!p.screen) return { ...next, said: "Nothing to clear yet." }
+      return p.cover === "clear"
+        ? { ...next, cover: "none", said: `${screenPart(p)} is back.` }
+        : {
+            ...next,
+            cover: "clear",
+            said: "Only the background stays. Press it again for the words.",
+          }
     case "showHeard":
     case "showTopHeard":
       return {
         ...next,
         screen: { item: HEARD, part: 0 },
-        blank: false,
+        cover: "none",
         said: `${HEARD.title}, which Hark heard, is on the practice screen.`,
       }
     case "prevSlide":
@@ -177,8 +188,12 @@ export function press(p: Practice, key: PracticeKey, now = Date.now()): Practice
     case "firstSlide":
     case "lastSlide": {
       if (!p.screen) return { ...next, said: "Nothing on the practice screen yet." }
-      // Like the real screen: a blanked screen doesn't move under the operator.
-      if (p.blank) return { ...next, said: "The screen is blanked. Press Blank to bring it back." }
+      // Like the real screen: it doesn't move while the operator can't see the part.
+      if (p.cover === "clear") {
+        return { ...next, said: "The words are cleared. Press Clear to bring them back." }
+      }
+      if (p.cover === "black")
+        return { ...next, said: "The screen is blanked. Press Blank to bring it back." }
       const last = p.screen.item.parts.length - 1
       const part =
         key === "firstSlide"

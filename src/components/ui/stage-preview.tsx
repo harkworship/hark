@@ -7,7 +7,7 @@ import {
   BackgroundMotionLayer,
 } from "@/components/broadcast/transition-compositor"
 import type { BroadcastTheme, VerseRenderData, MediaItem, Slide, CountdownState } from "@/types"
-import type { TransitionSpec } from "@/types/transition"
+import { DEFAULT_TRANSITION, type TransitionSpec } from "@/types/transition"
 import { mediaStyle } from "@/lib/media-frame"
 import { loopFromOut, loopFromStart, nativeLoop, reachedOut, seekToStart } from "@/lib/media-trim"
 import { pause, playable } from "@/lib/playable"
@@ -29,6 +29,8 @@ interface StagePreviewProps {
   media: MediaItem | null
   slide: Slide | null
   countdown?: CountdownState | null
+  /** Clear is on, so only the background shows. */
+  cleared?: boolean
   /**
    * Set on the Program monitor. A live video shows the engine's program
    * video, which drives the progress bar and the end behavior. The Preview
@@ -86,6 +88,7 @@ export function StagePreview({
   media,
   slide,
   countdown,
+  cleared,
   program,
   transition,
   backgroundKey,
@@ -114,6 +117,7 @@ export function StagePreview({
       media,
       slide: silentSlide,
       countdown,
+      cleared,
       program,
       transition,
       buildStep,
@@ -125,13 +129,30 @@ export function StagePreview({
           backgroundKey={backgroundKey}
           background={frame.background}
           foregroundKey={foregroundKey}
-          foreground={frame.foreground}
+          foreground={cleared ? null : frame.foreground}
         />
       </div>
     )
   }
 
   // The Preview monitor and other static uses swap instantly.
+  if (cleared) {
+    const { background } = stageFrame({
+      theme: silentTheme,
+      verse,
+      media,
+      slide: silentSlide,
+      countdown,
+      cleared,
+      transition: DEFAULT_TRANSITION,
+    })
+    return (
+      <div className={cn(frameClass, className)} style={boxStyle}>
+        {background}
+      </div>
+    )
+  }
+
   if (countdown) {
     return (
       <div className={cn(frameClass, className)} style={boxStyle}>
@@ -189,6 +210,7 @@ function stageFrame({
   media,
   slide,
   countdown,
+  cleared,
   program,
   transition,
   buildStep,
@@ -198,6 +220,7 @@ function stageFrame({
   media: MediaItem | null
   slide: Slide | null
   countdown?: CountdownState | null
+  cleared?: boolean
   program?: boolean
   transition: TransitionSpec
   buildStep?: number
@@ -206,7 +229,12 @@ function stageFrame({
     return {
       background: (
         <div className="absolute inset-0">
-          <CountdownView countdown={countdown} theme={theme} className="h-full w-full" />
+          <CountdownView
+            countdown={countdown}
+            theme={theme}
+            cleared={cleared}
+            className="h-full w-full"
+          />
         </div>
       ),
       foreground: null,

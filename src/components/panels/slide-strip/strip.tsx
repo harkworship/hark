@@ -74,11 +74,11 @@ const PICK = "Pick something from the Schedule, Search or a Heard card."
 
 /** The bar's one line when nothing is cued and no list is on screen. */
 function aloneLine(screen: SideView): { title: string; detail: string } {
-  if (screen.blank) {
+  if (screen.held) {
     // "B brings John 3:16 back. Or pick something…"
     return {
-      title: "Screen is blank",
-      detail: `${screen.blank} Or ${PICK.charAt(0).toLowerCase()}${PICK.slice(1)}`,
+      title: screen.held.title,
+      detail: `${screen.held.back} Or ${PICK.charAt(0).toLowerCase()}${PICK.slice(1)}`,
     }
   }
   if (screen.busy) return { title: "Nothing cued", detail: `${screen.status} ${PICK}` }

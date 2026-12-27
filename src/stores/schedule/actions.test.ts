@@ -229,6 +229,47 @@ describe("a verse on screen and its chapter", () => {
     expect(words("program")).toBe("John three verse 2.")
   })
 
+  it("stays on its verse while the words are cleared, and offers to bring them back", async () => {
+    await showVerse(3)
+    useBroadcastStore.getState().toggleClear()
+    for (const step of [
+      () => scheduleActions.liveAdvance(1),
+      () => scheduleActions.liveAdvance(-1),
+      () => scheduleActions.liveChapterVerse(CHAPTER[1]),
+    ]) {
+      island.reset()
+      step()
+      expect(words("program")).toBe("John three verse 3.")
+      expect(useBroadcastStore.getState().cover).toBe("clear")
+      expect(island.get().notice).toMatchObject({
+        title: "The words are still cleared",
+        detail: "The arrows wait until you bring them back with C.",
+        action: { label: "Bring back" },
+      })
+    }
+
+    island.get().notice!.action!.run()
+    expect(useBroadcastStore.getState().cover).toBe("none")
+    expect(island.get().notice).toBeNull()
+    scheduleActions.liveAdvance(1)
+    expect(words("program")).toBe("John three verse 4.")
+  })
+
+  it("stays on its verse under the logo, and offers to bring it back", async () => {
+    await showVerse(3)
+    const logo = { id: "x", name: "Church", slideSeconds: 10, sound: false, index: 0 }
+    useBroadcastStore.getState().showLogo({ ...logo, slides: [], media: null })
+    scheduleActions.liveAdvance(1)
+    expect(useBroadcastStore.getState().cover).toBe("logo")
+    expect(island.get().notice).toMatchObject({
+      title: "Your logo is still up",
+      detail: "The arrows wait until you take it down with L.",
+    })
+
+    island.get().notice!.action!.run()
+    expect(words("program")).toBe("John three verse 3.")
+  })
+
   it("keeps calling the book what the first verse called it", async () => {
     await fetchChapter(1, 43, 3)
     scheduleActions.showVerse(verse(3), "Gospel of John 3:3")
@@ -283,6 +324,13 @@ describe("a verse heard from the passage on screen", () => {
     scheduleActions.showPassage(CHAPTER.slice(0, 2), "John 3:1-2")
     expect(heard(2, true)).toBe(true)
     expect(words("program")).toBe("John three verse 2.")
+  })
+
+  it("stays on its page while the words are cleared", () => {
+    useBroadcastStore.getState().toggleClear()
+    expect(heard(3, true)).toBe(true)
+    expect(words("program")).toBe("John three verse 1.")
+    expect(useBroadcastStore.getState().cover).toBe("clear")
   })
 
   it("leaves a blank screen blank, and a verse outside the passage to the heard card", () => {

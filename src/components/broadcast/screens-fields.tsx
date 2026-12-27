@@ -29,10 +29,13 @@ import { useNdiOutput } from "@/lib/use-ndi-output"
 import { NdiCredit } from "@/components/broadcast/ndi-credit"
 import type { Displays } from "./use-displays"
 import { FieldLabel, Field } from "@/components/settings/parts"
-import { InfoIcon, PaletteIcon, TriangleAlertIcon } from "lucide-react"
+import { fieldClass } from "@/components/ui/input"
+import { nameOf } from "@/engine/logo"
+import { useLogo } from "@/hooks/use-logo"
+import { ChevronRightIcon, InfoIcon, PaletteIcon, TriangleAlertIcon } from "lucide-react"
 import { useNdiFeeds } from "@/stores/ndi-store"
 import type { TransitionType } from "@/types/transition"
-import { type ScreensTab } from "@/stores/ui-store"
+import { useUiStore, type ScreensTab } from "@/stores/ui-store"
 
 /** What to do about a display Hark lost, by why it is lost. */
 function lostNote(why: LostWhy, what: string) {
@@ -161,16 +164,38 @@ export function Looks({ screen, onOpenThemes }: { screen: ScreensTab; onOpenThem
         )}
       </div>
       {screen === "main" && (
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-3 gap-3">
           <Field id="screens-scripture-theme" label="Scripture">
             {themePicker("screens-scripture-theme", scriptureThemeId, "scripture")}
           </Field>
           <Field id="screens-song-theme" label="Songs">
             {themePicker("screens-song-theme", songThemeId, "song")}
           </Field>
+          <LogoField />
         </div>
       )}
     </section>
+  )
+}
+
+/** The logo's name. It opens the Logo window over this one. */
+function LogoField() {
+  const logo = useLogo()
+  return (
+    <Field id="screens-logo" label="Logo">
+      <button
+        id="screens-logo"
+        type="button"
+        aria-haspopup="dialog"
+        onClick={() => useUiStore.getState().openLogo()}
+        className={cn(fieldClass, "flex h-10 cursor-pointer items-center gap-2 text-left")}
+      >
+        <span className="min-w-0 flex-1 truncate">
+          {logo ? nameOf(logo.item) : "Choose a logo"}
+        </span>
+        <ChevronRightIcon className="size-4 shrink-0 text-text-2" />
+      </button>
+    </Field>
   )
 }
 

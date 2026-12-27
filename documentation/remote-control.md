@@ -7,7 +7,7 @@ Hark can be run from a phone, a tablet, a Stream Deck, TouchOSC, a lighting desk
 Open Settings, then Remote control, and turn on Phone & tablet remote. Above the QR code, choose who the code is for:
 
 - **Preacher.** For the pulpit. Next and Previous, what's on screen, what's up next and any message from the booth. The screen stays awake while the page is open over HTTPS (through the relay, below). The preacher can't blank the room or show a heard verse, hymn or song unless the booth allows it with the two switches under the code.
-- **Operator.** For a second operator or someone walking the room. Preview, On screen, Show, Blank, the heard card and the whole schedule, and a small live picture of the main screen.
+- **Operator.** For a second operator or someone walking the room. Preview, On screen, Show, Blank, Clear, Logo, the heard card and the whole schedule, and a small live picture of the main screen.
 
 Hark shows the QR code and the 6-digit code for that role only. On the phone, either scan the QR with the camera or open the address shown under the code and type the code. The code sets the view: a phone that pairs with a Preacher code is a Preacher phone, and one that pairs with an Operator code is an Operator phone. The phone has no way to switch. Its menu shows which view it has, a line saying how to get the other one, and Disconnect. To change a phone's view, press Disconnect on it and pair again with the other code.
 
@@ -59,6 +59,8 @@ Every OSC address starts with `/hark/`. Over HTTP, send the body to `POST /api/v
 | show | `/hark/show` | `{"command":"show"}` | Puts what's in Preview on screen, like pressing Enter. The phone page adds `"value"`, the `preview_rev` from the status it last drew, and Hark refuses with "Preview changed. Check it and press Show again." when Preview has moved on. A phone's `show` without it, and a phone's `on_air` with `true`, are refused the same way. OSC and scripts have no screen to look at, so they need none. |
 | hide | `/hark/hide` | `{"command":"hide"}` | Clears the room screen. |
 | blank | `/hark/blank` or `/hark/blank 1` | `{"command":"blank"}` or `{"command":"blank","value":true}` | With no value, toggles Blank. `true` blanks and `false` brings the same item back. |
+| clear | `/hark/clear` or `/hark/clear 1` | `{"command":"clear"}` or `{"command":"clear","value":true}` | With no value, toggles Clear. `true` takes the words off and keeps the background, and `false` brings the same words back. Operators, pads and scripts only. |
+| logo | `/hark/logo` or `/hark/logo 1` | `{"command":"logo"}` or `{"command":"logo","value":true}` | With no value, toggles the logo. `true` puts your logo up and `false` brings back what was there before. Operators, pads and scripts only. |
 | on_air | `/hark/on_air true` | `{"command":"on_air","value":true}` | `true` works like show and `false` works like hide. |
 | theme | `/hark/theme "Classic Dark"` | `{"command":"theme","value":"Classic Dark"}` | Sets the scripture theme by name. Case doesn't matter. An unknown name changes nothing, and the remote log says so. |
 | confidence | `/hark/confidence 0.8` | `{"command":"confidence","value":0.8}` | Sets how sure Hark must be before it offers a heard verse. Hark keeps it between 0.8 and 1. |
@@ -73,13 +75,13 @@ Every OSC address starts with `/hark/`. Over HTTP, send the body to `POST /api/v
 
 Command names are lower case. Commands that need a value fail without one. `cue_item`, `preview_heard` and `show_heard` take ids from the status, and `cue_song` and `cue_verse` take ids from Search, so they're HTTP only. The `sermon_*` commands have no OSC address.
 
-Hark refuses a command rather than guessing, and logs why. `next`, `prev`, `show`, `cue_item`, `cue_song`, `cue_verse` and the heard commands do nothing while the screen is blanked. `show` does nothing with an empty Preview. A heard id that isn't the current card, a schedule id that isn't in the schedule, or a song or verse id Hark can't find, is ignored.
+Hark refuses a command rather than guessing, and logs why. `next`, `prev`, `show`, `cue_item`, `cue_song`, `cue_verse` and the heard commands do nothing while the screen is blanked. `next` and `prev` also do nothing while the words are cleared or your logo is up. `clear` is refused when there are no words to clear, such as on a picture, and `logo` when no logo has been chosen on the computer or Hark can't show it. `show` does nothing with an empty Preview. A heard id that isn't the current card, a schedule id that isn't in the schedule, or a song or verse id Hark can't find, is ignored.
 
 ### OSC arguments
 
 Controllers disagree about types, so Hark is lenient.
 
-- `on_air` and `blank` take a bool, the ints 0 or 1, a float (0.5 and above means true), or the strings `true`, `false`, `on`, `off`, `1` and `0`.
+- `on_air`, `blank`, `clear` and `logo` take a bool, the ints 0 or 1, a float (0.5 and above means true), or the strings `true`, `false`, `on`, `off`, `1` and `0`.
 - `confidence` takes a float from 0 to 1. An int above 1 is read as a percentage, so `80` means 0.8. Hark keeps the setting between 0.8 and 1, so anything lower sets 0.8.
 - `theme` takes a string. Ints and floats are turned into strings.
 
@@ -140,6 +142,8 @@ What Hark is doing right now, cut down for the caller's role.
 {
   "service": null,
   "blanked": false,
+  "cleared": false,
+  "logo": false,
   "on_air": true,
   "screen_closed": false,
   "live": { "kind": "verse", "title": "John 3:16", "text": "For God so loved the world…", "slide_index": null, "slide_count": null },
@@ -163,10 +167,10 @@ What Hark is doing right now, cut down for the caller's role.
 }
 ```
 
-- `live` is what the room sees. While blanked it still holds the item Blank will bring back.
+- `live` is what the room sees. While blanked it still holds the item Blank will bring back. While the words are cleared, `cleared` is true and `text` is "Words cleared". While your logo is up, `logo` is true, `live` is the logo and `next` is `null`. Only one of `blanked`, `cleared` and `logo` is true at a time, and `on_air` stays true for the last two.
 - `screen_closed` is true while Hark's main screen window is closed. The room sees nothing then, whatever `on_air` says.
 - `preview_rev` goes up each time Preview holds something else. It is the same for every role, since a counter shows nothing.
-- `screen_rev` goes up each time the screen changes, Blank included. A phone sends it with an unblank, so it can't bring back something it never saw.
+- `screen_rev` goes up each time the screen changes, Blank, Clear and Logo included. A phone sends it with `blank`, `clear` and `logo`. While one of them is on, Hark refuses a press that carries an older one, so a phone can't bring back something it never saw.
 - `sermon` holds the timer and banner for the phone page. Only an operator gets it, and it isn't in the example above.
 - `next` is what `next` would put on screen. `slide_index` is 0-based.
 - `kind` is one of `verse`, `song`, `hymn`, `slide`, `media`, `countdown` or `other`. Treat any other value as `other`.
@@ -243,14 +247,14 @@ The phone's Search sheet shows Recent while the field is empty. It's the songs a
 
 1. In [Companion](https://bitfocus.io/companion), add a connection using the Generic OSC module.
 2. Set the target host to the Hark computer's IP address, or `127.0.0.1` if Companion runs on the same machine, and the port to 8000.
-3. On each button, add an OSC "Send message without arguments" action with a path such as `/hark/next`, `/hark/prev`, `/hark/show` or `/hark/blank`.
+3. On each button, add an OSC "Send message without arguments" action with a path such as `/hark/next`, `/hark/prev`, `/hark/show`, `/hark/blank`, `/hark/clear` or `/hark/logo`.
 4. For on air, use a boolean or integer action with `/hark/on_air` and the value `1` or `0`.
 
 ### TouchOSC
 
 1. Under Connections, add an OSC connection with the Hark computer's IP address as the host and 8000 as the send port.
 2. Give each button an OSC message with an address from the table above. A button sends 1 when you press it and 0 when you let go. For next, prev, show and hide, Hark acts on the press and ignores the 0.
-3. For blank and on air, use a toggle button. An ordinary button would bring the screen back as soon as you let go.
+3. For blank, clear, logo and on air, use a toggle button. An ordinary button would bring the screen back as soon as you let go.
 4. For confidence, use a fader that sends a float from 0 to 1 to `/hark/confidence`. Hark keeps the setting between 0.8 and 1, so the lower part of the fader all sets 0.8.
 
 ### Scripts
