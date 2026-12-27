@@ -38,6 +38,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
 
+import { closeNewLook, useNewLookUi } from "@/engine/ai-deck/new-look-ui"
 import { island } from "@/engine/island"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import {
@@ -56,7 +57,8 @@ import { saveOnClose } from "../save-on-close"
 import { intersects } from "../geometry"
 import { liveText } from "./actions"
 import { boxOf } from "./canvas-gestures"
-import { ELEMENTS } from "./templates"
+import { previewTemplate } from "./template-preview"
+import { ELEMENTS, TEMPLATES } from "./templates"
 import { toggleHiddenEls, toggleLockEls } from "./ops"
 import { slideLayers } from "@/components/broadcast/slide-layers"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
@@ -5337,6 +5339,25 @@ describe("the on air sign", () => {
     expect(sign()).toBeNull()
     act(() => useBroadcastStore.getState().clearProgram())
     expect(sign()).toBeNull()
+  })
+})
+
+describe("New look in the top bar", () => {
+  const button = () => get("button", "New look") as HTMLButtonElement
+  afterEach(() => act(closeNewLook))
+
+  it("opens for this deck with an edit made a moment ago already saved", async () => {
+    const id = ps().draft!.id
+    act(() => ps().setTitle("Just renamed"))
+    await act(async () => button().click())
+    expect(useNewLookUi.getState().deckId).toBe(id)
+    expect(ps().items.find((p) => p.id === id)?.title).toBe("Just renamed")
+  })
+
+  it("waits for a template on trial to be kept or dropped", () => {
+    expect(button().disabled).toBe(false)
+    act(() => previewTemplate(TEMPLATES[0]!))
+    expect(button().disabled).toBe(true)
   })
 })
 

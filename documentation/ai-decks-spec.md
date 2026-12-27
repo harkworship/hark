@@ -1,16 +1,19 @@
-# Hark Builder
+# New look and Hark Builder
 
-The Hark Builder makes a good-looking deck from what the operator types, run by Claude Sonnet 5.5 behind the scenes.
+Two features run by Claude Sonnet 5.5 behind the scenes:
+
+- **Hark Builder** makes a good-looking deck from what the operator types.
+- **New look** redesigns a deck already in Hark and keeps its words.
+
+Both make a new deck. Neither changes the original or touches Preview or On screen.
 
 The operator never sees the word Claude. On screen, in the island and in every message, the thing doing the work is the **Hark Builder**. Code, logs and this spec can name Claude and the model.
 
-It builds a new deck from what the operator types, plus photos from Your photos and a notes file (Word, PDF, plain text or Markdown) if they pick any. It never changes another deck and never touches Preview or On screen. A made deck goes on screen like any other, through Preview and Show.
-
-**New look**, which redesigns a deck already in Hark, is not built yet. It needs the readable pass from the PowerPoint converter, so it comes after that lands.
+The Builder works from what the operator types, plus photos from Your photos and a notes file (Word, PDF, plain text or Markdown) if they pick any. New look works from the deck's own content and an optional line about how it should feel. A made deck goes on screen like any other, through Preview and Show.
 
 ## How it works
 
-Claude returns a plan. Hark checks it and lays out the slides locally with a [series kit](series-kits-spec.md) that fits the words to its own frames. The job waits for the new deck to save before reporting success.
+Claude returns a plan. Hark checks it and lays out the slides locally. The Builder uses a [series kit](series-kits-spec.md) that fits the words to its own frames. New look sends the deck's pieces with ids, gets ids back in layouts, and fills them with the original words, so there is nowhere for new wording to come from. A fitting step then makes sure every word is on a slide. The job waits for the new deck to save before reporting success.
 
 ## The key
 
@@ -62,7 +65,7 @@ content-type: application/json
 ### Streaming, progress and cancel
 
 - Read the SSE stream: `message_start`, `content_block_delta` with `text_delta`, `message_delta` with `stop_reason` and `usage`, then `message_stop`. Concatenate the `text_delta`s.
-- Count each `role` key as the reply arrives. Send progress on the job’s Tauri channel at most every 250 ms, then send the final count if it changed.
+- Count each `role` key for the Builder and each `layout` key for New look as the reply arrives. Send progress on the job’s Tauri channel at most every 250 ms, then send the final count if it changed.
 - `claude_design(job_id, request, on_event: Channel<DesignEvent>)` returns the final JSON text. `claude_cancel(job_id)` drops the request through an abort handle kept in app state. One job runs at a time. A second start while one is running is refused with `Busy`.
 - Timeouts: 10 s to connect, 60 s with no bytes from the stream, 240 s in all. A big request gets one more second for every 64 kB it sends, before the reply and in all, so a 10 MB PDF on a slow line isn't called offline while it uploads.
 
@@ -83,9 +86,12 @@ content-type: application/json
 | Notes file has no text                                 | `NotesEmpty { name }`         | `<name>` has no text in it. Check the file, or paste the notes in instead.       |
 | Hark can’t open or decode the notes file               | `NotesUnreadable { name }`    | Hark can't read `<name>`. Save it as UTF-8 text or paste the notes in instead.   |
 | The service sent back a 400 and a PDF was attached     | `NotesRejected { name }`      | Hark Cloud couldn't read `<name>`. Save it again, or paste the notes in instead. |
+| (New look) Every slide is hidden or empty              | (none, found in TS)           | Every slide in this deck is hidden or empty, so there is nothing to redesign.    |
 | Operator pressed Cancel                                | `Cancelled`                   | (nothing, the island just closes)                                                |
 | The job crashed inside Hark                            | `Failed`                      | The Hark Builder stopped before it finished. Try again.                          |
 | Another job is running                                 | `Busy`                        | Hark Builder is already working on a deck. Try again once it is done.            |
+
+New look words two of these for a deck. Refused reads "Hark Builder wouldn't work on this deck. Try it with a different feel." Too long reads "This deck is too long for one go. Try a shorter one, or split it."
 
 "Hark Cloud" is the paid service behind the Hark Builder, and the island names it only for trouble with the service or its limit. Errors cross to the webview as `{ kind, retryAfter?, name? }`. The webview owns the words, so they read like the rest of the island. Rust logs the status code and the `request-id` header at warn level, and never the key or the deck's content.
 
@@ -114,14 +120,123 @@ Word, plain text and Markdown allow up to 100,000 characters. A Word file can be
 
 ## TS: `src/engine/ai-deck/`
 
-| File           | Does                                                                                                                                                                               |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `prompts.ts`   | The system prompt and the JSON schema                                                                                                                                              |
-| `plan.ts`      | Plan types, and validating the reply into a clean plan                                                                                                                             |
-| `build-kit.ts` | Plan to a `Presentation` through the chosen series kit                                                                                                                             |
-| `verse.ts`     | Fills verse slides from the local Bible                                                                                                                                            |
-| `run.ts`       | Runs one job at a time: invoke, progress to the island and a small store, cancel, save the deck and record its id. It doesn't open the Studio or touch Preview. Loads on first use |
-| `job-store.ts` | The job's state, kept apart from `run.ts` so the Presentations grid can read it without loading the runner                                                                         |
+| File              | Does                                                                                                                                                                               |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `prompts.ts`      | The system prompt and the JSON schema                                                                                                                                              |
+| `plan.ts`         | Plan types, and validating the reply into a clean plan                                                                                                                             |
+| `build-kit.ts`    | Plan to a `Presentation` through the chosen series kit                                                                                                                             |
+| `verse.ts`        | Fills verse slides from the local Bible                                                                                                                                            |
+| `run.ts`          | Runs one job at a time: invoke, progress to the island and a small store, cancel, save the deck and record its id. It doesn't open the Studio or touch Preview. Loads on first use |
+| `job-store.ts`    | The job's state, kept apart from `run.ts` so the Presentations grid can read it without loading the runner                                                                         |
+| `extract.ts`      | Deck to a list of pieces with ids                                                                                                                                                  |
+| `text-roles.ts`   | What each text box is (title, body, caption), for decks that don't say                                                                                                             |
+| `look-plan.ts`    | New look plan types, and cleaning the reply so every piece is used once                                                                                                            |
+| `look-prompts.ts` | The New look system prompt and JSON schema                                                                                                                                         |
+| `layouts.ts`      | The twelve layouts as boxes on the 1920×1080 slide                                                                                                                                 |
+| `new-look.ts`     | Plan, content and look to a `Presentation`                                                                                                                                         |
+| `settle.ts`       | Gives a long title the height it needs, and lends a short title's spare height to the words under it                                                                               |
+| `fit.ts`          | Splits what doesn't fit onto following slides                                                                                                                                      |
+| `table-rows.ts`   | Table row heights, and splitting a long table by rows                                                                                                                              |
+| `measure.ts`      | The measuring the fit needs. `components/presentation/measure-text.ts` does it in the page                                                                                         |
+| `look-fonts.ts`   | Loads the look's fonts before anything is measured                                                                                                                                 |
+| `new-look-ui.ts`  | Which deck the New look panel is open for, and where focus goes when it closes                                                                                                     |
+
+### Content and ids (New look)
+
+`extract(deck)` walks every slide that isn't hidden, in order, skips decoration (`role: "decor"`, master elements, empty text, lines, plain shapes with no text), and lists:
+
+- `P1, P2, …` text paragraphs, with the slide number and the role of the box it came from (title, subtitle, body, caption…). The runs are kept with bold, italic, underline, links and line breaks. Colour, size and font are dropped, because the look sets those.
+- `I1, …` pictures and videos (media ref, size, whether it filled the slide). Icons (under 160 px on the long side), slivers (under 32 px on the short side) and a picture fully hidden under another one are left out. A PNG on top doesn't hide what's under it, since it might be a see-through frame over a photo.
+- `T1, …` tables, `C1, …` charts, kept whole.
+- `N1, …` speaker notes, one per source slide.
+- Slide numbers, dates and footers are dropped. The builder doesn't add them back.
+
+Claude gets the text of each paragraph with its id, grouped by source slide, so it can see how the original was arranged. It gets each table as rows of text and each chart as its title and series names.
+
+Hidden slides are left out of the redesign and copied as they were to the end of the new deck, still hidden, so nothing goes missing.
+
+### The look
+
+```json
+{
+  "look": {
+    "background": "#0E1A2B",
+    "surface": "#16263D",
+    "text": "#F4F1EA",
+    "muted": "#A9B4C2",
+    "accent": "#E8B04B",
+    "heading_font": "Source Serif",
+    "body_font": "Inter",
+    "backdrop": "gradient"
+  },
+  "slides": [ ... ]
+}
+```
+
+- `heading_font` and `body_font` are enums of fonts Hark ships, so every output shows them with no download: `Inter`, `Source Serif`, `Geist`, `Barlow Condensed`, `Carlito`, `Caladea`, `Arimo`, `Tinos`. `new-look.ts` maps them to the CSS names (`Inter Variable`, `Source Serif 4 Variable`, `Geist Variable`, …).
+- `backdrop` is `solid`, `gradient` (background to surface, top left to bottom right) or `photo` (title and section slides use their picture full bleed with a dark overlay).
+- The colours are checked in code, because the schema can't. A bad hex falls back to the default look. `text` against `background`, and against `surface`, must reach 4.5:1. If it doesn't, `text` becomes near white or near black, whichever is further. `muted` is held to 3:1 and only used for captions and references. These are the colours on the slides, which the room sees. Hark's own interface colours, red included, don't apply to them.
+
+### Layouts
+
+Each layout is a set of boxes in the 1920×1080 design space with roles. Sizes start at or above the floor (title 88, body 64).
+
+| Layout          | Slots                      | Shape                                                                           |
+| --------------- | -------------------------- | ------------------------------------------------------------------------------- |
+| `title`         | title, body (subtitle)     | Centred stack, accent rule under the title                                      |
+| `section`       | title                      | Big title left-aligned at mid height, accent bar on the left                    |
+| `statement`     | body                       | One short line, centred, heading font, large                                    |
+| `bullets`       | title, body                | Title at top, body below, left-aligned                                          |
+| `two-columns`   | title, body, second        | Title at top, two equal columns                                                 |
+| `picture-left`  | picture, title, body       | Picture fills the left half, text on the right                                  |
+| `picture-right` | picture, title, body       | Mirror of picture-left                                                          |
+| `full-picture`  | picture, body (caption)    | Picture full bleed, caption on a dark band at the bottom when there's a caption |
+| `quote`         | body, second (who said it) | Large quote in the heading font, attribution in muted                           |
+| `verse`         | body, second (reference)   | Verse text centred, reference in accent below                                   |
+| `table`         | title, table               | Title at top, table fills the rest                                              |
+| `chart`         | title, chart               | Title at top, chart fills the rest                                              |
+
+Pictures use `fit: "cover"` with the focus point kept from the original if it had one. Tables and charts are restyled to the look's colours and fonts but keep their data.
+
+### New look schema
+
+Each slot is a list of content ids:
+
+```json
+{
+  "layout": "picture-left",
+  "title": ["P4"],
+  "body": ["P5", "P6", "P7"],
+  "second": [],
+  "picture": ["I2"],
+  "table": [],
+  "chart": [],
+  "notes": ["N2"]
+}
+```
+
+What the prompt asks of Claude:
+
+- Use every id exactly once. Notes go on the slide whose content they talk about.
+- Keep the order of the talk. Merging two thin slides or splitting a crowded one is fine.
+- Never write words. Slots hold ids only, so there's nowhere to put new text.
+- Pick layouts that suit the content, and only use a picture layout when there's a picture for it.
+- Pick a look that suits the deck's subject and a church projector: strong contrast, no busy textures.
+- An optional line from the operator ("warm, for Easter") is passed as a style hint.
+
+### Content check (New look)
+
+`look-plan.ts` cleans the reply before building:
+
+- Unknown ids are dropped. An id used twice keeps its first use.
+- An id in the wrong kind of slot moves to the right one: a picture in `body` goes to `picture`, a paragraph in `picture` goes to `body`.
+- A slide that ends up empty is dropped. A picture layout with no picture becomes `bullets`. A `table` or `chart` layout with nothing in it does the same.
+- `title` and `section` take a picture. Under a `photo` backdrop it fills the slide behind a dark overlay. Otherwise it sits on the right half, beside the words.
+- When the model splits a slide, the next part may repeat the title id of the part before. That repeat is kept as `again`, shown as the title, and not counted as a placement.
+- A piece the model left out goes back next to the piece before it from the same source slide (or after, if it came first). Where that slide's layout has no room for another line, or the piece is a picture, table or chart, it gets a slide of its own straight after. Only a piece with no placed neighbour at all goes on a slide at the end. The island says how many there were.
+- Notes not placed are attached to the slide holding the first paragraph from the same source slide.
+
+After this, every paragraph, picture, table and chart in the original appears exactly once in the new deck. That's tested with a property check over five made-up test decks and generated plans.
 
 ### Hark Builder schema
 
@@ -131,6 +246,19 @@ Builder returns `{ kit, series, slides: [{ role, … }] }`. Each role has its ow
 - Scripture slides carry references such as `John 3:16-18`. Hark reads the chapter from the current Bible and keeps every available verse in the requested range. If part is missing, the island reports how many verses Hark found. If none are available, the slide shows the reference and the island warns the operator. There is no cap on a range, so a model that asks for all of Psalm 119 gets about 176 slides.
 - Slides sets the target for the plan. Auto allows up to 60 planned slides, so a full sermon fits. Passages and long text can take more slides in the finished deck.
 - Hark rejects a plan that produces no slides.
+
+### Building a New look deck
+
+1. Make the master from the look: background, text defaults (body font, text colour), shape defaults (accent).
+2. For each planned slide, take the layout's boxes, put the slot content in them (paragraph runs restyled with the look's fonts and colours, bold and italic kept), and add the layout's decor shapes in the accent. A table is scaled to fill its box, and its text grows with its rows (up to 3×), so it doesn't keep small text in tall cells.
+3. Add " (new look)" to the original title.
+4. Set `origin: { kind: "claude", from?: originalId, model: "claude-sonnet-5-5", at }`, and keep the original's `fonts` and media refs so nothing gets copied.
+5. Load the look's fonts, so the measuring is right.
+6. `settle` each slide. A title longer than its box takes more height, upward first when it's bottom-aligned, then down, moving what's under it. A short bottom-aligned title lends the height it doesn't use to the box of words under it.
+7. `fit` what still runs over. Titles start at 88 px and body text at 64. Body text never shrinks to make more fit: the rest goes on a slide straight after, under the same title. A long table splits by rows and repeats its header. Only a single word too long for its box takes the size below that.
+8. Save the deck. It doesn't open by itself.
+
+Every source piece is copied by reference (same media ref, same runs), so a 25-slide redesign makes no new media files.
 
 ## The operator's side
 
@@ -142,10 +270,12 @@ The designs were approved in Figma (file 5hM5XkdqSH3rQ6102zkF7C, Studio rows fro
 
 **The building card.** While a job runs, a card for it sits first in the grid. It shows the title, the stage line and Cancel until saving begins. When the job is done the card becomes the new deck.
 
+**New look.** It is in a deck's right-click menu, in the bar under the presentations once a deck is picked, and in the Studio's top bar for the open deck, where the latest edits are saved first. Its one optional field is "How should it feel?", with a line saying the original won't change. A deck shown as PowerPoint's own pictures doesn't offer it, since there are no words to lay out.
+
 **The island.** All states use the same notice, and the stage lines run in this order, showing only the ones that apply: "Reading your notes", "Planning the slides", "Adding the verses", "Laying out slides", "Saving the presentation". There are no time estimates.
 
-- Working: "Hark Builder is making Easter Sunday", the stage line, a progress bar once the size is known, and Cancel. The bar never moves on its own, since a looping animation redraws the whole window on WebKitGTK. Glacier, because it's an action under way and nothing is on air. While the plan is coming in, the line adds the count, "Planning the slides, 7 of 25", or "7 so far" when the count is Auto.
-- Done: the deck's name and "Show in Presentations". It doesn't open the Studio or touch Preview.
+- Working: "Hark Builder is making Easter Sunday" ("redesigning" for New look), the stage line, a progress bar once the size is known, and Cancel. The bar never moves on its own, since a looping animation redraws the whole window on WebKitGTK. Glacier, because it's an action under way and nothing is on air. While the plan is coming in, the line adds the count, "Planning the slides, 7 of 25", or "7 so far" when the count is Auto.
+- Done: the deck's name and "Show in Presentations". New look adds "The original is unchanged." It doesn't open the Studio or touch Preview.
 - Failed: "Hark Builder couldn't make Easter Sunday", the reason from the table above, and Try again. A neutral outline with an amber icon. Never red, because nothing is on air, and never Glacier, because nothing is under way.
 - If saving fails, the deck stays in memory. Retry save writes it to disk without another cloud request. Closing Hark before it saves can lose the deck.
 - No key: the bar still shows, and Build gives the no-key message. Hiding them would make support harder ("where's the button?").
@@ -164,6 +294,18 @@ Sonnet 5.5 is $2 per million input tokens and $10 per million output.
 
 Short briefs (b1 to b3, one live run each) took about 1.5k input and 1k output tokens, under $0.02 and 4 to 5 s. A full sermon from a notes file costs mostly in output, since the plan carries every point and verse reference, so the island's progress line matters there.
 
+New look was measured on five decks, one live run each, before it moved to its own fitting step. The request and the plan are the same.
+
+| Source slides | Input tokens | Output tokens | Cost  | Time    |
+| ------------- | ------------ | ------------- | ----- | ------- |
+| 7             | 3,262        | 655           | $0.01 | 4.4 s   |
+| 10            | 5,574        | 1,174         | $0.02 | 17.3 s  |
+| 29            | 8,493        | 1,729         | $0.03 | 19.4 s  |
+| 34            | 15,562       | 4,444         | $0.08 | 20.8 s  |
+| 78            | 39,412       | 20,041        | $0.28 | 128.7 s |
+
+A dense deck can grow to about three times its slides once every line is big enough to read from the back row.
+
 On the operator's machine: no new frontend dependency. The Rust crate adds the `image` decoders (see the crate section above for the measured size). While a job runs, each photo is decoded at full size in turn, off the interface thread, and kept as a thumbnail of about 15 kB. The bar takes at most 12 photos, under the crate's cap of 40. The reply text is the only other memory. Nothing runs when no job is running. Laying out the slides gives the main thread back about every 12 ms, so a Show pressed during a build doesn't wait for it. In Chrome at 4x CPU throttle, a 43-slide notes deck takes about 1.5 s from reply to saved, and the longest task while laying out went from about 1 s to under 0.1 s.
 
 ## Tests
@@ -172,6 +314,11 @@ On the operator's machine: no new frontend dependency. The Rust crate adds the `
 - `build-kit.test.ts`: every kit builds within 1920×1080, picture slides use only the operator's photos, the deck records its origin.
 - `verse.test.ts`: chapter lookup covers a complete range, missing verses and a failed Bible read.
 - A property test: random valid and invalid replies always give a deck that fits the slide and keeps to the slide limit.
+- `extract.test.ts`: ids in order, decoration and icons skipped, hidden slides kept aside, bold and italic kept, colour and size dropped.
+- `look-plan.test.ts`: unknown ids, duplicates, wrong slots, empty slides, and left-out pieces going back beside their neighbours.
+- `new-look.test.ts`: every layout builds within 1920×1080, bad text colours are fixed, the original deck is unchanged.
+- `settle.test.ts` and `fit.test.ts`: long titles, words that run over, and long tables.
+- `new-look-property.test.ts`: any plan, valid or not, gives a deck that holds every source piece exactly once.
 - `run.test.ts`: progress reaches the store and the island, Cancel calls `claude_cancel` and leaves no deck, each error kind gives its message, a second start while running is refused, and the notes stage shows only when there are notes.
 - `island.test.ts` and `island.test.tsx`: a busy notice updated in place keeps its place and isn't read out again when quiet, and the bar and the amber-icon error render.
 - Live: with the intelliq key in `HARK_CLAUDE_KEY`, run the Hark Builder on briefs and sermon notes. Render the decks with the SlideView harness into contact sheets and check them by eye: readable, on brand, nothing missing.

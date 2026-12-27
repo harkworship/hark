@@ -1,14 +1,15 @@
 /**
- * Runs one Hark Builder job: a deck from a brief or sermon notes. The
- * job's state is a small store that the island and the Presentations grid
+ * Runs one Hark Builder job: a deck from a brief or sermon notes, or a New look
+ * for a deck the operator already has. The job's state is a small store that the island and the Presentations grid
  * both read. A finished deck is saved and its id kept, and nothing here opens
  * the Studio or touches Preview, On screen or Blank.
  */
 import { island, type Notice } from "@/engine/island"
+import type { Measurer } from "./measure"
 import type { Presentation } from "@/types/presentation"
-import { builderRequest, type BriefInput } from "./prompts"
+import { builderRequest, type BriefInput, type DesignRequest } from "./prompts"
 import { PlanError, cleanBuilderPlan, type BuilderPlan, type KitChoice } from "./plan"
-import { IDLE, useJobStore, type JobState, type Stage } from "./job-store"
+import { IDLE, useJobStore, type JobKind, type JobState, type Stage } from "./job-store"
 import { realDeps, type Deps } from "./job-deps"
 import { failure } from "./job-errors"
 import type { VerseResult } from "./verse"
@@ -16,7 +17,7 @@ import { recentKits, rememberKit } from "./recent-kits"
 
 export { useJobStore }
 
-export interface JobSpec {
+export interface BuilderSpec {
   kind: "builder"
   /** What the deck is for. May be empty when notes are attached. */
   brief: string
@@ -31,6 +32,18 @@ export interface JobSpec {
   kit?: KitChoice
   onSaved?: () => void
 }
+
+/** Redesign a deck that is already in the library. The result is a new deck. */
+export interface NewLookSpec {
+  kind: "newLook"
+  deck: Presentation
+  /** How it should feel, in the operator's words. */
+  feel?: string
+  /** Makes the ruler for the words. The slide renderer is it, and the engine can't reach that. */
+  measure: () => Promise<Measurer>
+}
+
+export type JobSpec = BuilderSpec | NewLookSpec
 
 const NOTICE = "hark-builder"
 
@@ -48,7 +61,12 @@ const LINES: Record<Stage, string> = {
   save: "Saving the presentation",
 }
 
-function words(title: string, how: "working" | "failed"): string {
+function words(kind: JobKind, title: string, how: "working" | "failed"): string {
+  if (kind === "newLook") {
+    return how === "working"
+      ? `Hark Builder is redesigning ${title}`
+      : `Hark Builder couldn't redesign ${title}`
+  }
   return how === "working"
     ? `Hark Builder is making ${title}`
     : `Hark Builder couldn't make ${title}`
@@ -76,7 +94,7 @@ function announce() {
     const spoken = `${s.title}|${s.stage}|${s.cancelling}`
     notice = {
       tone: "busy",
-      title: words(s.title, "working"),
+      title: words(s.kind, s.title, "working"),
       detail: s.cancelling ? "Cancelling" : s.line,
       progress: s.progress,
       quiet: running?.announced === spoken,
@@ -89,7 +107,8 @@ function announce() {
     notice = {
       tone: s.missing.length ? "warn" : "success",
       title: s.missing.length ? `Check the verses in ${s.title}` : `${s.title} is ready`,
-      detail: s.missing.join(" ") || undefined,
+      detail:
+        s.kind === "newLook" ? "The original is unchanged." : s.missing.join(" ") || undefined,
       ms: 20_000,
       action: { label: "Show in Presentations", run: showInPresentations },
     }
@@ -97,7 +116,10 @@ function announce() {
     const failed = s.error
     notice = {
       tone: "error",
-      title: failed?.kind === "save" ? `Hark couldn't save ${s.title}` : words(s.title, "failed"),
+      title:
+        failed?.kind === "save"
+          ? `Hark couldn't save ${s.title}`
+          : words(s.kind, s.title, "failed"),
       detail: failed?.message,
       amberIcon: true,
       // Without a key, trying again can't work.
@@ -131,6 +153,7 @@ function clearJob() {
 // ─── The runner ────────────────────────────────────────────────────────────
 
 function derivedTitle(spec: JobSpec): string {
+  if (spec.kind === "newLook") return spec.deck.title
   const given = spec.title?.trim()
   if (given) return given
   const line = spec.brief.trim().split(/\n/)[0]?.trim() ?? ""
@@ -206,7 +229,7 @@ export function cancelJob() {
 /** Lay the plan out as a deck, with its verses looked up. Null when the operator cancelled. */
 async function layOut(
   plan: BuilderPlan,
-  spec: JobSpec,
+  spec: BuilderSpec,
   deps: Deps,
   now: number,
   stopped: () => boolean,
@@ -253,6 +276,67 @@ async function layOut(
   return built
 }
 
+interface Task {
+  request: DesignRequest
+  /** How many slides the reply should have, when that is known. */
+  expected?: number
+  /** Turn the reply into a deck. Null when the operator cancelled. */
+  finish(reply: string): Promise<Presentation | null>
+}
+
+function builderTask(spec: BuilderSpec, deps: Deps, stopped: () => boolean): Task {
+  return {
+    request: builderRequest({
+      brief: spec.brief,
+      slides: spec.slides,
+      pictures: spec.pictures,
+      notes: spec.notes,
+      kit: spec.kit,
+      recent: recentKits(),
+    }),
+    expected: spec.slides,
+    async finish(reply) {
+      const now = deps.now()
+      const plan = cleanBuilderPlan(parse(reply), {
+        pictures: spec.pictures.map((p) => p.id),
+        slides: spec.slides,
+        kit: spec.kit,
+      })
+      const deck = await layOut(plan, spec, deps, now, stopped)
+      if (deck && !stopped()) rememberKit(plan.kit)
+      return deck
+    },
+  }
+}
+
+async function newLookTask(spec: NewLookSpec, deps: Deps, stopped: () => boolean): Promise<Task> {
+  const [{ extract }, { newLookRequest }] = await Promise.all([
+    import("./extract"),
+    import("./look-prompts"),
+  ])
+  const ex = extract(spec.deck)
+  if (!ex.shown) throw { kind: "nothingToShow" }
+  return {
+    request: newLookRequest(ex, spec.feel ?? ""),
+    expected: ex.shown,
+    async finish(reply) {
+      setStage("layout", 0.88)
+      const now = deps.now()
+      const [{ cleanPlan }, { buildNewLook }] = await Promise.all([
+        import("./look-plan"),
+        import("./new-look"),
+      ])
+      const { plan } = cleanPlan(parse(reply), ex)
+      if (stopped()) return null
+      return deps.finish(
+        buildNewLook(spec.deck, ex, plan, { now, newId: deps.newId }),
+        spec.measure,
+        stopped,
+      )
+    },
+  }
+}
+
 async function run(
   spec: JobSpec,
   deps: Deps,
@@ -261,17 +345,13 @@ async function run(
   const stopped = () => job.cancelled
   let planned = false
   try {
-    const expected = spec.slides
-    const request = builderRequest({
-      brief: spec.brief,
-      slides: spec.slides,
-      pictures: spec.pictures,
-      notes: spec.notes,
-      kit: spec.kit,
-      recent: recentKits(),
-    })
-
-    setStage(spec.notes ? "notes" : "plan", null)
+    setStage(spec.kind === "builder" && spec.notes ? "notes" : "plan", null)
+    const task =
+      spec.kind === "newLook"
+        ? await newLookTask(spec, deps, stopped)
+        : builderTask(spec, deps, stopped)
+    if (stopped()) return clearJob()
+    const { request, expected } = task
 
     let slides = 0
     const text = await deps.design(request, job.id, (e) => {
@@ -284,23 +364,16 @@ async function run(
     planned = true
     if (stopped()) return clearJob()
 
-    const now = deps.now()
-    const plan = cleanBuilderPlan(parse(text), {
-      pictures: spec.pictures.map((p) => p.id),
-      slides: spec.slides,
-      kit: spec.kit,
-    })
-    const deck = await layOut(plan, spec, deps, now, stopped)
+    const deck = await task.finish(text)
     // Cancel after the plan came back still leaves no deck.
     if (!deck || stopped()) return clearJob()
-    rememberKit(plan.kit)
     if (!deck.slides.length) throw new PlanError("The deck has no slides.")
     deps.save(deck)
     put({ title: deck.title })
     await finishSave(deps, deck.id)
   } catch (raw) {
     if (stopped()) return clearJob()
-    const error = failure(raw, planned)
+    const error = failure(raw, planned, spec.kind)
     if (!error) return clearJob()
     put({ phase: "failed", error, stage: null, line: "", progress: null })
     announce()
@@ -314,7 +387,7 @@ async function finishSave(deps: Deps, deckId: string) {
   if (saved === null) return clearJob()
   if (saved) {
     put({ phase: "done", stage: null, line: "", progress: 1 })
-    last?.onSaved?.()
+    if (last?.kind === "builder") last.onSaved?.()
     last = null
     current = null
   } else {

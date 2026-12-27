@@ -25,6 +25,7 @@ vi.mock("@/hooks/use-presentations", async (orig) => {
 
 import { invoke } from "@tauri-apps/api/core"
 import { draft, useDraft } from "@/engine/ai-deck/draft"
+import { closeNewLook, useNewLookUi } from "@/engine/ai-deck/new-look-ui"
 import { resetJobs, useJobStore } from "@/engine/ai-deck/run"
 import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
@@ -480,7 +481,12 @@ describe("PresentationsTab selecting", () => {
     expect(bar.getAttribute("aria-label")).toBe("Sunday actions")
     const names = [...bar.querySelectorAll("button")].map((b) => b.textContent?.trim())
     expect(names).toEqual(
-      expect.arrayContaining(["Add to schedule", "Open in Studio", "Send first slide to Preview"]),
+      expect.arrayContaining([
+        "Add to schedule",
+        "New look",
+        "Open in Studio",
+        "Send first slide to Preview",
+      ]),
     )
     expect(useBroadcastStore.getState().previewSlide).toBeTruthy()
     expect(useBroadcastStore.getState().programSlide).toBeNull()
@@ -660,6 +666,19 @@ describe("the deck library from the keyboard", () => {
     expect(focused()).toBe("c")
   })
 
+  it("opens New look for the deck from its menu, but not for one with no slides", async () => {
+    await show("small")
+    menuOn("b")
+    await pick("New look")
+    expect(useNewLookUi.getState().deckId).toBe("b")
+    act(closeNewLook)
+    act(() =>
+      usePresentationStore.setState((s) => ({ items: s.items.map((d) => ({ ...d, slides: [] })) })),
+    )
+    menuOn("b")
+    expect(menuItem("New look")!.hasAttribute("data-disabled")).toBe(true)
+  })
+
   it("offers a PowerPoint deck its own edit and refresh, and no export", async () => {
     const source = { kind: "pptx" as const, path: "/a.pptx", slidePaths: [], renderedAt: 1 }
     usePresentationStore.setState((s) => ({ items: s.items.map((d) => ({ ...d, source })) }))
@@ -669,6 +688,7 @@ describe("the deck library from the keyboard", () => {
     expect(menuItem("Refresh slides from PowerPoint")).toBeTruthy()
     expect(menuItem("Edit slides")).toBeUndefined()
     expect(menuItem("Export as .harkpres")).toBeUndefined()
+    expect(menuItem("New look")).toBeUndefined()
   })
 })
 

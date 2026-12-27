@@ -19,6 +19,7 @@ export function JobCard({ wide }: { wide?: boolean }) {
 function BuildingCard() {
   const title = useJobStore((s) => s.title)
   const line = useJobStore((s) => s.line)
+  const label = useJobStore((s) => (s.kind === "newLook" ? "Redesigning" : "Building"))
   const progress = useJobStore((s) => s.progress)
   const saving = useJobStore((s) => s.stage === "save")
   const cancelling = useJobStore((s) => s.cancelling)
@@ -43,7 +44,7 @@ function BuildingCard() {
         {progress !== null && (
           <div
             role="progressbar"
-            aria-label="Building"
+            aria-label={label}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={Math.round(progress * 100)}

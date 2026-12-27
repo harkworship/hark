@@ -3,6 +3,7 @@ import { Channel, invoke } from "@tauri-apps/api/core"
 import { flushPresentations, usePresentationStore } from "@/stores/presentation-store"
 import type { Presentation } from "@/types/presentation"
 import type { BuilderPlan } from "./plan"
+import type { Measurer } from "./measure"
 import type { DesignRequest } from "./prompts"
 import type { VerseResult } from "./verse"
 
@@ -19,6 +20,15 @@ export interface Deps {
   verses(plan: BuilderPlan): Promise<VerseResult>
   /** Loads the faces the kit draws with, so text is measured in them. */
   kitFonts(kit?: import("@/lib/kits").KitId): Promise<void>
+  /**
+   * Fit a New look deck to its slides, in the fonts the screens draw it with.
+   * Null when `stopped` says so.
+   */
+  finish(
+    deck: Presentation,
+    measure: () => Promise<Measurer>,
+    stopped: () => boolean,
+  ): Promise<Presentation | null>
   /** Put the deck in the Presentations list. */
   save(deck: Presentation): void
   /** Null when the operator removed the deck during the write. */
@@ -57,6 +67,19 @@ export const realDeps: Deps = {
   async kitFonts(kit) {
     const { loadKitFonts } = await import("@/lib/kit-fonts")
     await loadKitFonts(kit)
+  },
+  async finish(deck, measure, stopped) {
+    const [{ fitDeck }, { loadLookFonts }] = await Promise.all([
+      import("./fit"),
+      import("./look-fonts"),
+    ])
+    await loadLookFonts(deck)
+    const measurer = await measure()
+    try {
+      return await fitDeck(deck, measurer, { stopped })
+    } finally {
+      measurer.dispose?.()
+    }
   },
   save: (deck) => usePresentationStore.getState().upsert(deck),
   async flush(deckId) {

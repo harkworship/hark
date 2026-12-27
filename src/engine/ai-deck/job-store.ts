@@ -5,7 +5,7 @@
  */
 import { create } from "zustand"
 
-export type JobKind = "builder"
+export type JobKind = "builder" | "newLook"
 
 /** The stages a job passes through, in order. A job shows only those that apply. */
 export type Stage = "notes" | "plan" | "layout" | "verses" | "save"

@@ -12,14 +12,17 @@ import {
   ShapesIcon,
   TypeIcon,
   UploadIcon,
+  WandSparklesIcon,
 } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { backTo, openNewLook } from "@/engine/ai-deck/new-look-ui"
 import { cn } from "@/lib/utils"
 import { DialogNotices, FLOATING_NOTICES } from "@/components/shell/notices"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { useLiveOnAir, useScheduleStore } from "@/stores/schedule-store"
 import { giveKeysBack } from "../focus"
 import { StudioRail, StudioTopBar, type RailTab } from "../shell"
-import { saveAndClose, startStudio } from "./session"
+import { saveAndClose, saveNow, startStudio } from "./session"
 import { Stage } from "./stage"
 import { StudioSidePanel } from "./panels"
 import { StudioLibrary } from "./library"
@@ -83,6 +86,7 @@ function useDeckOnAir(): boolean {
 export function SlidesStudio() {
   const isOpen = usePresentationStore((s) => s.isEditorOpen)
   const title = usePresentationStore((s) => s.draft?.title ?? "")
+  const deckId = usePresentationStore((s) => s.draft?.id)
   // A string, so edits inside a slide don't re-render the whole studio.
   const status = usePresentationStore((s) => statusLine(s.draft?.slides ?? [], s.masterMode))
   const canUndo = usePresentationStore((s) => s.past.length > 0)
@@ -157,7 +161,23 @@ export function SlidesStudio() {
             onDone={close}
             doneDisabledReason={doneWhy}
             deckOnAir={deckOnAir}
-          />
+          >
+            {/* The panel reads the saved deck, so the latest edits are saved first. */}
+            <Button
+              variant="secondary"
+              size="sm"
+              className="border-transparent"
+              disabled={!deckId || cropping || previewing}
+              onClick={(e) => {
+                if (!deckId) return
+                const back = backTo(e.currentTarget)
+                void saveNow().then((ok) => ok && openNewLook(deckId, back))
+              }}
+            >
+              <WandSparklesIcon />
+              New look
+            </Button>
+          </StudioTopBar>
           {/* The ref sits on a plain div: Radix rebuilds the Content's ref on each
               render, which would restart the studio and flush every pending save. */}
           <div ref={contentRef} className="flex min-h-0 flex-1 gap-2.5 px-4 pb-4">
