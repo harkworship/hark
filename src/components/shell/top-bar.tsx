@@ -1,5 +1,6 @@
 import { useRef, useState, type RefObject } from "react"
 import {
+  AudioWaveformIcon,
   CheckIcon,
   EllipsisIcon,
   MonitorIcon,
@@ -34,6 +35,7 @@ import { desks, useDesks } from "@/desks/store"
 import { useHeldSaid } from "@/desks/use-held-said"
 import { screenSummary, useScreenRows } from "@/engine/screen-status"
 import { isKeyboardHome } from "@/engine/key-focus"
+import { toggleSoundBackground } from "@/engine/sound-background"
 import { keysTaken } from "@/lib/close-focus"
 import { useAriaKeys, useKeyLabel } from "@/lib/hotkeys-live"
 import { toggleMode, useMode } from "@/lib/mode"
@@ -43,6 +45,7 @@ import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useRemoteStore } from "@/stores/remote-store"
 import { useSettingsStore } from "@/stores/settings-store"
+import { useSoundBackground } from "@/stores/sound-background-store"
 import { useUiStore } from "@/stores/ui-store"
 import markUrl from "@/assets/brand/hark-mark.svg"
 import { ARIA_OFF, Island } from "./island"
@@ -73,7 +76,7 @@ const useSettingsOpen = () => useSettingsDialogStore((s) => s.isOpen)
  * The top of the main window: the mark and the desk button, the island in the
  * middle, and the screen controls on the right. The island stays centred
  * because both sides take an equal share of what is left, except below 1280 px
- * with the phone remote on. While a desk is
+ * with the phone remote or the sound background on. While a desk is
  * being edited the right side holds Blank screen, Add piece and Done.
  */
 export function TopBar() {
@@ -94,7 +97,7 @@ export function TopBar() {
   return (
     <header
       data-slot="top-bar"
-      className="mx-4 mt-2 grid h-18 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4 max-[1279px]:gap-2 max-[1279px]:has-[[data-slot=bar-side]_[data-remote]]:grid-cols-[minmax(0,1fr)_auto_auto]"
+      className="mx-4 mt-2 grid h-18 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4 max-[1279px]:gap-2 max-[1279px]:has-[[data-slot=bar-side]_:is([data-remote],[data-sound])]:grid-cols-[minmax(0,1fr)_auto_auto]"
     >
       <div className="flex min-w-0 items-center gap-5 max-[1439px]:gap-3">
         {/* A long desk name gives way before the date does. */}
@@ -117,7 +120,7 @@ export function TopBar() {
           an equal share. The island moves left to match. */}
       <div
         data-slot="bar-side"
-        className="flex min-w-0 items-center justify-end gap-2 max-[1279px]:has-[[data-remote],[data-add-piece]]:gap-1"
+        className="flex min-w-0 items-center justify-end gap-2 max-[1439px]:has-[[data-remote]~[data-sound]]:gap-1 max-[1279px]:has-[[data-remote],[data-sound],[data-add-piece]]:gap-1"
       >
         {editing ? (
           <>
@@ -140,6 +143,7 @@ export function TopBar() {
           <>
             <MoreMenu trigger={more} onCountdown={() => setCountdownOpen(true)} />
             <RemoteButton />
+            <SoundButton />
             <BlankButton />
             <ScreensButton />
             <Button
@@ -196,7 +200,8 @@ const ON_CANVAS = "border-canvas-edge"
  * A button label that gives way to the icon when the window is too narrow for
  * the island and both sides. The labelled buttons need about 350 px, which
  * the island's slot leaves from 1440 px up (it is narrower than 752 px below 1540).
- * Remote beside them needs a wider window, and so does editing a desk.
+ * Remote or the sound background beside them needs a wider window, and so does
+ * editing a desk.
  * `bar-tight` in index.css holds the widths. Screen readers still get the label.
  */
 const NARROW_CIRCLE = "bar-tight:size-10 bar-tight:p-0 bar-tight:has-[>svg:first-child]:pl-0"
@@ -296,6 +301,35 @@ function ScreensButton() {
         />
       </Overlay>
     </>
+  )
+}
+
+/**
+ * Pause the background that moves with the music, or set it going again. It
+ * is Glacier only while Hark follows the music for what the room sees.
+ */
+function SoundButton() {
+  const on = useSettingsStore((s) => s.soundBackground)
+  const running = useSoundBackground((s) => !s.paused && !s.stuck)
+  const hearing = useSoundBackground((s) => s.following && !s.lost)
+  const moving = useBroadcastStore((s) => s.programSound !== null) && hearing
+  const keys = useAriaKeys("soundBackground")
+  const label = useKeyLabel("soundBackground")
+  if (!on) return null
+  return (
+    <Button
+      variant="secondary"
+      size="icon"
+      className={ON_CANVAS}
+      data-sound
+      aria-label="Move with the music"
+      aria-pressed={running}
+      aria-keyshortcuts={keys}
+      title={running ? `Keep the background still (${label})` : `Move with the music (${label})`}
+      onClick={toggleSoundBackground}
+    >
+      <AudioWaveformIcon className={moving ? "text-action" : undefined} />
+    </Button>
   )
 }
 

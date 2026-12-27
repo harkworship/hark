@@ -1,6 +1,7 @@
 /** The media bar, in place of a list, when a side holds a picture or a video. */
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useReachesRoom } from "@/stores/reaches-room"
+import { useSettingsStore } from "@/stores/settings-store"
 import { LiveMediaBar } from "@/components/panels/live-media-bar"
 import { MediaControls } from "@/components/panels/media-controls"
 import { useState, useCallback } from "react"
@@ -14,6 +15,7 @@ export function StagedMedia({ stage }: { stage: "program" | "preview" }) {
   const roomOff = !useReachesRoom()
   const [roomy, roomyRef] = useRoomy()
   if (!media) return null
+  if (media.kind === "sound") return <SoundLine />
   const store = useBroadcastStore.getState()
   const onPatch = stage === "program" ? store.setProgramMedia : store.setPreviewMedia
   return (
@@ -37,6 +39,18 @@ export function StagedMedia({ stage }: { stage: "program" | "preview" }) {
         </div>
       )}
     </div>
+  )
+}
+
+/** The sound background has nothing to trim or frame. */
+function SoundLine() {
+  const on = useSettingsStore((s) => s.soundBackground)
+  return (
+    <p className="text-sm text-text-2">
+      {on
+        ? "It fills the screen and moves with the music."
+        : "It is off in Settings, so it can't go on screen."}
+    </p>
   )
 }
 

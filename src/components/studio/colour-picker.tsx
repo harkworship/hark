@@ -56,7 +56,8 @@ export function ColourPicker({
 }: {
   value: string
   onChange: (hex: string, final: ColourStep) => void
-  documentColours: string[]
+  /** The colours of the design being edited. Left out where there is none. */
+  documentColours?: string[]
 }) {
   const current = normalizeHex(value) ?? "#000000"
   // Hue is kept separately so it doesn't jump to red when the colour turns grey.
@@ -81,25 +82,27 @@ export function ColourPicker({
 
   return (
     <div>
-      <Section
-        title="Document colours"
-        action={
-          <Button
-            variant="outline"
-            size="icon-sm"
-            aria-label="Add this colour to document colours"
-            onClick={() => addColour(current)}
-          >
-            <PlusIcon />
-          </Button>
-        }
-      >
-        <div className="flex flex-wrap gap-2">
-          {[...new Set([...added, ...documentColours])].map((c) => (
-            <Swatch key={c} colour={c} on={c === current} onPick={pick} />
-          ))}
-        </div>
-      </Section>
+      {documentColours && (
+        <Section
+          title="Document colours"
+          action={
+            <Button
+              variant="outline"
+              size="icon-sm"
+              aria-label="Add this colour to document colours"
+              onClick={() => addColour(current)}
+            >
+              <PlusIcon />
+            </Button>
+          }
+        >
+          <div className="flex flex-wrap gap-2">
+            {[...new Set([...added, ...documentColours])].map((c) => (
+              <Swatch key={c} colour={c} on={c === current} onPick={pick} />
+            ))}
+          </div>
+        </Section>
+      )}
       <Section title="Default colours">
         <div className="grid grid-cols-6 gap-2">
           {DEFAULT_SWATCHES.map((c) => (

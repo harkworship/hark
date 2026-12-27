@@ -154,6 +154,43 @@ describe("the room window", () => {
   })
 })
 
+describe("the light that moves with the music", () => {
+  const sound = { look: "glow", colours: ["#ff0000"], strength: 0.5, light: false }
+  const verse = (text: string) => ({ reference: "Hymn 1", segments: [{ text }] })
+  const light = () => host.querySelector("canvas.size-full")
+  /** Words are painted on a canvas of their own, the last one in the window. */
+  const words = () => [...host.querySelectorAll("canvas")].at(-1)!
+
+  it("stays up as the words change, under them, and goes with a frame that has none", async () => {
+    MotionGlobalConfig.skipAnimations = true
+    onTestFinished(() => void (MotionGlobalConfig.skipAnimations = false))
+    push({ verse: verse("one"), sound, foregroundKey: "1", backgroundKey: "b" })
+    await until(() => expect(light()).not.toBeNull())
+    const [first, one] = [light()!, words()]
+
+    push({ verse: verse("two"), sound, foregroundKey: "2", backgroundKey: "b" })
+    await until(() => expect(one.isConnected).toBe(false))
+    expect(light()).toBe(first)
+    expect(first.compareDocumentPosition(words()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    push({ verse: verse("two"), sound: null, foregroundKey: "2", backgroundKey: "b" })
+    const two = words()
+    await until(() => expect(light()).toBeNull())
+    expect(words()).toBe(two)
+  })
+
+  it("tells the main window when the graphics can't draw it, and keeps the words", async () => {
+    push({ verse: verse("one"), sound, foregroundKey: "1", backgroundKey: "b" })
+    await until(() =>
+      expect(emitted.map((e) => [e.event, e.payload])).toContainEqual([
+        "sound_background_stuck",
+        "graphics",
+      ]),
+    )
+    expect(light()!.compareDocumentPosition(words())).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  })
+})
+
 describe("the answer that says the room is still going", () => {
   it("names the newest frame, including the one the page found as it started", async () => {
     vi.useFakeTimers()

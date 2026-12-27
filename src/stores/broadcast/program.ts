@@ -24,6 +24,7 @@ export const program: Part<ProgramState> = (set, get) => ({
   programBackgroundKey: "__black__",
   programForegroundKey: null,
   programTransition: DEFAULT_TRANSITION,
+  programSound: null,
   programBuildStep: 0,
   take: () => {
     set((s) => ({
@@ -112,6 +113,7 @@ export const program: Part<ProgramState> = (set, get) => ({
       programBackgroundKey: frame.backgroundKey,
       programForegroundKey: frame.foregroundKey,
       programTransition: frame.transition,
+      programSound: frame.sound,
     })
     return pushToOutput(frame, cut)
   },

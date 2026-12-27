@@ -18,6 +18,7 @@ import { EmptyState } from "@/components/ui/empty-state"
 import { useBroadcastStore, scheduleActions } from "@/stores"
 import { pickThemeForKind } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import { isNonWide } from "@/lib/screen-geometry"
 
 /**
@@ -45,6 +46,8 @@ export function PreviewPanel() {
   const pointLabel = summaryLabel(previewSlide?.id)
   const summaryId = summaryDeckOf(previewSlide?.id)
   const deckOwn = useSummaryDeck((s) => (summaryId ? (s.decks[summaryId]?.themeId ?? null) : null))
+  const soundOn = useSettingsStore((s) => s.soundBackground)
+  const soundOff = previewMedia?.kind === "sound" && !soundOn
   const hasPreview = preview !== null || previewMedia !== null || previewSlide !== null
 
   return (
@@ -62,7 +65,8 @@ export function PreviewPanel() {
       <div data-slot="preview-content" className={MONITOR_CONTENT}>
         <Monitor
           tag={
-            hasPreview && (
+            hasPreview &&
+            !soundOff && (
               <span className="flex gap-1.5">
                 <NextTag />
                 {pointLabel && <Badge data-slot="point-tag">{pointLabel}</Badge>}
@@ -71,7 +75,24 @@ export function PreviewPanel() {
             )
           }
         >
-          {hasPreview ? (
+          {soundOff ? (
+            <EmptyState
+              object="sound"
+              title="Sound background is off"
+              detail="Turn it on in Settings to use it here."
+              compact
+              className="piece-strip:justify-center"
+            >
+              <Button
+                variant="outline"
+                size="sm"
+                title="Turn on the sound background"
+                onClick={() => useSettingsStore.getState().setSoundBackground(true)}
+              >
+                Turn on
+              </Button>
+            </EmptyState>
+          ) : hasPreview ? (
             <StagePreview
               className={screenSize ? "ring-1 ring-white/25" : STAGE_FIT}
               screenSize={screenSize}
@@ -95,7 +116,7 @@ export function PreviewPanel() {
               piece; the word stays. With no room for the word, it is a circle
               with the arrow and keeps its name for screen readers. */}
           <Button
-            disabled={!hasPreview}
+            disabled={!hasPreview || soundOff}
             onClick={() => scheduleActions.commitLive()}
             title="Show (Enter)"
             className="@max-[224px]/controls:px-3.5 @max-[80px]/controls:size-9! @max-[80px]/controls:px-0!"

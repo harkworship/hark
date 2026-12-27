@@ -5,9 +5,12 @@ import { CountdownView } from "@/components/broadcast/countdown-view"
 import {
   LayeredTransition,
   BackgroundMotionLayer,
+  BlackFrame,
 } from "@/components/broadcast/transition-compositor"
 import type { BroadcastTheme, VerseRenderData, MediaItem, Slide, CountdownState } from "@/types"
 import type { TransitionSpec } from "@/types/transition"
+import type { SoundLight } from "@/types/sound-background"
+import { loadLater } from "@/components/load-later"
 import { mediaStyle } from "@/lib/media-frame"
 import { loopFromOut, loopFromStart, nativeLoop, reachedOut, seekToStart } from "@/lib/media-trim"
 import { pause, playable } from "@/lib/playable"
@@ -16,6 +19,13 @@ import { buildStartDelaySeconds } from "@/lib/transition"
 import { adaptThemeToScreen, fitScreen, type ScreenSize } from "@/lib/screen-geometry"
 import { mountProgramVideo } from "@/engine/program-video"
 import { cn } from "@/lib/utils"
+
+const SoundItemStill = loadLater(() =>
+  import("@/components/broadcast/sound-still").then((m) => m.SoundItemStill),
+)
+const SoundStill = loadLater<{ light: SoundLight }>(() =>
+  import("@/components/broadcast/sound-still").then((m) => m.SoundStill),
+)
 
 /**
  * The widest 16:9 frame that fits a size container such as `Monitor`. A short
@@ -45,6 +55,8 @@ interface StagePreviewProps {
   foregroundKey?: string | null
   /** How many click builds are revealed on the live slide. Program monitor only. */
   buildStep?: number
+  /** The light behind the words. The Program monitor shows a still of it. */
+  sound?: SoundLight | null
   /** Target projector dimensions. Reflows verses/songs and frames the box to match. */
   screenSize?: ScreenSize
   className?: string
@@ -91,6 +103,7 @@ export function StagePreview({
   backgroundKey,
   foregroundKey,
   buildStep,
+  sound,
   screenSize,
   className,
 }: StagePreviewProps) {
@@ -124,6 +137,7 @@ export function StagePreview({
           transition={transition}
           backgroundKey={backgroundKey}
           background={frame.background}
+          between={sound && <SoundStill light={sound} />}
           foregroundKey={foregroundKey}
           foreground={frame.foreground}
         />
@@ -144,6 +158,14 @@ export function StagePreview({
     return (
       <div className={cn(frameClass, className)} style={boxStyle}>
         <ScaledSlideView slide={silentSlide} videos="play" />
+      </div>
+    )
+  }
+
+  if (media?.kind === "sound") {
+    return (
+      <div className={cn(frameClass, className)} style={boxStyle}>
+        <SoundItemStill />
       </div>
     )
   }
@@ -235,6 +257,8 @@ function stageFrame({
       ),
     }
   }
+  // The light is drawn between the layers.
+  if (media?.kind === "sound") return { background: <BlackFrame />, foreground: null }
   if (media) {
     return {
       background: (

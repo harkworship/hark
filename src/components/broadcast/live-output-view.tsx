@@ -8,6 +8,7 @@ import type { BroadcastTheme, VerseRenderData, CountdownState } from "@/types/br
 import type { MediaItem, Slide } from "@/types"
 import { DEFAULT_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
+import type { SoundLight } from "@/types/sound-background"
 import { adaptThemeToScreen, WIDE, type ScreenSize } from "@/lib/screen-geometry"
 import { mediaStyle } from "@/lib/media-frame"
 import {
@@ -38,6 +39,7 @@ import { slidePictures } from "@/components/broadcast/slide-picture"
 import { CountdownView } from "@/components/broadcast/countdown-view"
 import { IdentifyBadge } from "@/components/broadcast/identify-badge"
 import { LayeredTransition, BlackFrame } from "@/components/broadcast/transition-compositor"
+import { SoundLayer } from "@/components/broadcast/sound-layer"
 import { verseFrames } from "@/components/broadcast/verse-frames"
 import { useNdiCapture } from "@/hooks/use-ndi-capture"
 import { NDI_OUTPUT_IDS } from "@/lib/ndi-status"
@@ -59,6 +61,8 @@ interface LivePayload {
   transition?: TransitionSpec
   /** How many of the live slide's click builds are revealed. */
   buildStep?: number
+  /** The light that moves with the music behind the words. */
+  sound?: SoundLight | null
   /**
    * Set when the control window is about to show this window from hidden.
    * The frame replaces the one held here at once, with no transition, and
@@ -285,6 +289,7 @@ export function LiveOutputView() {
         transition={payload?.transition ?? DEFAULT_TRANSITION}
         backgroundKey={payload?.backgroundKey ?? "__black__"}
         background={frame.background}
+        between={<SoundLayer light={payload?.sound ?? null} />}
         foregroundKey={payload?.foregroundKey ?? null}
         foreground={frame.foreground}
       />
@@ -322,7 +327,12 @@ function renderFrame(
   }
   if (media) {
     return {
-      background: <OutputMedia media={media} take={payload.mediaTake} rev={payload.mediaRev} />,
+      background:
+        media.kind === "sound" ? (
+          <BlackFrame />
+        ) : (
+          <OutputMedia media={media} take={payload.mediaTake} rev={payload.mediaRev} />
+        ),
       foreground: null,
     }
   }

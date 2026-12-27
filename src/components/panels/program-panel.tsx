@@ -55,6 +55,7 @@ export function ProgramPanel() {
   const programForegroundKey = useBroadcastStore((s) => s.programForegroundKey)
   const programTransition = useBroadcastStore((s) => s.programTransition)
   const programBuildStep = useBroadcastStore((s) => s.programBuildStep)
+  const programSound = useBroadcastStore((s) => s.programSound)
 
   const onAir = isOnAir({ program, programMedia, programSlide, programCountdown })
 
@@ -164,6 +165,7 @@ export function ProgramPanel() {
             backgroundKey={programBackgroundKey}
             foregroundKey={programForegroundKey}
             buildStep={programBuildStep}
+            sound={programSound}
           />
           {!onAir && (
             // Comes in once the fade to black is over.

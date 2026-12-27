@@ -4,6 +4,7 @@ import { notify } from "@/engine/notify"
 import { totalClickSteps } from "@/lib/element-builds"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import { itemSlides, currentItem, scriptureTheme, songTheme, themeKindOf } from "./slides"
 import { useScheduleStore } from "./store"
 import { programSourceKey, liveSteps, programShowsItem } from "./on-screen"
@@ -41,6 +42,18 @@ function sayNothingToShow(item: ScheduleItem, slides: unknown[]): void {
   })
 }
 
+/** The sound background can't go up while it is off in Settings. Says so. */
+function soundIsOff(item: ScheduleItem): boolean {
+  const { soundBackground, setSoundBackground } = useSettingsStore.getState()
+  if (item.kind !== "media" || item.media.kind !== "sound" || soundBackground) return false
+  notify.warn("Sound background is off", {
+    id: "sound-background-off",
+    detail: "Nothing changed on screen. Turn it on, then Show.",
+    action: { label: "Turn on", run: () => setSoundBackground(true) },
+  })
+  return true
+}
+
 /** Cue an item's slide into Preview on single click. Nothing airs. False when it has no such slide. */
 export function cueItem(scheduled: ScheduleItem, index: number): boolean {
   const item = currentItem(scheduled)
@@ -69,7 +82,7 @@ export function liveGoto(scheduled: ScheduleItem, index: number, built = false):
   const slides = slidesForItem(item, scriptureTheme(), songTheme())
   sayNothingToShow(item, slides)
   const slide = slides[index]
-  if (!slide) return false
+  if (!slide || soundIsOff(item)) return false
   useScheduleStore.getState().setLive(item, index)
   useBroadcastStore
     .getState()
@@ -103,6 +116,7 @@ export function takeCued(scheduled: ScheduleItem, index: number): boolean {
     }
     return false
   }
+  if (soundIsOff(item)) return false
   const bs = useBroadcastStore.getState()
   useScheduleStore.getState().setLive(item, index)
   bs.setProgram(

@@ -24,6 +24,7 @@ import {
 import { startKeySteps, stepOnKey } from "./key-steps"
 import { isTyping, overtaken, watchStrayKeys } from "./stray-keys"
 import { sermon } from "./sermon"
+import { toggleSoundBackground } from "./sound-background"
 
 /** Open dialogs and popovers. */
 const DIALOGS = '[role="dialog"],[role="alertdialog"]'
@@ -45,6 +46,7 @@ const DIALOGS = '[role="dialog"],[role="alertdialog"]'
  *   Shift+Enter    show the verse or song on the island's heard card
  *   ⌥Enter / Alt+Enter  show the top row of Heard today
  *   B              blank every screen, or bring them back
+ *   M              pause the sound background, or set it moving again
  *   ⌥1 to ⌥9       go to a desk (fixed)
  *   ⌥S / Alt+S     start or end the sermon
  *   ⌥E             edit the desk, or save the edit
@@ -215,6 +217,9 @@ function runPageAction(action: ActionId, e: KeyboardEvent): void {
   } else if (action === "blank") {
     e.preventDefault()
     if (!e.repeat) useBroadcastStore.getState().toggleBlack()
+  } else if (action === "soundBackground") {
+    e.preventDefault()
+    if (!e.repeat) toggleSoundBackground()
   } else if (action === "sermon") {
     e.preventDefault()
     if (!e.repeat) sermon.toggle()

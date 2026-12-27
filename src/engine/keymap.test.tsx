@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import type { Verse } from "@/types"
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }))
@@ -22,6 +22,7 @@ import { useBibleStore } from "@/stores/bible-store"
 import { isHeld, useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import { useSettingsStore } from "@/stores/settings-store"
+import { useSoundBackground } from "@/stores/sound-background-store"
 import { useUiStore } from "@/stores/ui-store"
 import { sanitizeOverrides } from "@/lib/hotkeys"
 import { island, SETTLE_MS } from "./island"
@@ -915,6 +916,19 @@ describe("operator keys", () => {
     document.body.appendChild(trigger)
     press(trigger, { key: "ArrowRight", code: "ArrowRight" })
     expect(next).not.toHaveBeenCalled()
+  })
+
+  it("pauses the sound background on M and sets it moving again, but not while typing", () => {
+    useSettingsStore.setState({ soundBackground: true })
+    onTestFinished(() => useSettingsStore.setState({ soundBackground: false }))
+    const paused = () => useSoundBackground.getState().paused
+    press(document.body, { code: "KeyM", key: "m" })
+    press(document.body, { code: "KeyM", key: "m", repeat: true })
+    expect(paused()).toBe(true)
+    press(document.body.appendChild(document.createElement("input")), { code: "KeyM", key: "m" })
+    expect(paused()).toBe(true)
+    press(document.body, { code: "KeyM", key: "m" })
+    expect(paused()).toBe(false)
   })
 
   it("does not repeat Take or Black while a key is held", () => {

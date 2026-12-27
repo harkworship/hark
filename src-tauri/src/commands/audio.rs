@@ -106,6 +106,7 @@ pub fn start_mic_check<R: Runtime>(
                 return;
             }
             let (frames_tx, frames_rx) = crossbeam_channel::bounded::<AudioFrame>(16);
+            let loan = crate::shared_input::INPUT.lend(device_id.as_ref());
             let config = AudioConfig { device_id, gain };
             let lost = Arc::new(AtomicBool::new(false));
             let capture = match hark_audio::capture::start(config, frames_tx, lost.clone()) {
@@ -121,6 +122,7 @@ pub fn start_mic_check<R: Runtime>(
             while !stop.load(Ordering::SeqCst) && !lost.load(Ordering::SeqCst) {
                 match frames_rx.recv_timeout(Duration::from_millis(100)) {
                     Ok(frame) => {
+                        loan.offer(&frame);
                         count += 1;
                         if count.is_multiple_of(4) {
                             let level = hark_audio::meter::compute_level(&frame.samples);
@@ -132,6 +134,7 @@ pub fn start_mic_check<R: Runtime>(
                 }
             }
             capture.stop();
+            drop(loan);
             let _ = app.emit(EVENT_AUDIO_LEVEL, check_level(0.0, 0.0));
             if !stop.load(Ordering::SeqCst) {
                 let _ = app.emit(EVENT_MIC_CHECK_ENDED, check);

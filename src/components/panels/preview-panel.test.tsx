@@ -13,7 +13,9 @@ import { PreviewPanel } from "./preview-panel"
 import { useBroadcastStore, useScheduleStore, scheduleActions } from "@/stores"
 import { summaryDeck, startSummaryDeck } from "@/engine/summary-deck"
 import { startDeckFollow } from "@/stores/schedule-store"
+import { soundMedia } from "@/lib/sound-background"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import type { Verse } from "@/types"
 
 const verse = (v: number): Verse => ({
@@ -64,6 +66,24 @@ describe("Preview piece", () => {
     [...controls().querySelectorAll("button")].find(
       (b) => (b.getAttribute("aria-label") ?? b.textContent) === name,
     )!
+
+  it("says when the sound background is off, and can be shown once it is turned on", async () => {
+    useSettingsStore.setState({ soundBackground: false })
+    useScheduleStore.getState().addMedia(soundMedia())
+    scheduleActions.selectItem(useScheduleStore.getState().items[0]!.id)
+    await act(async () => root.render(<PreviewPanel />))
+    expect(document.body.textContent).toContain("Sound background is off")
+    expect(document.querySelector('[data-slot="next-tag"]')).toBeNull()
+    expect(control("Show").disabled).toBe(true)
+
+    const turnOn = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent === "Turn on",
+    )!
+    await act(async () => turnOn.click())
+    expect(document.body.textContent).not.toContain("Sound background is off")
+    expect(control("Show").disabled).toBe(false)
+    act(() => useSettingsStore.setState({ soundBackground: false }))
+  })
 
   it("keeps the header to the title and More, with Clear preview in More", async () => {
     scheduleActions.cueVerse(verse(16), "John 3:16")

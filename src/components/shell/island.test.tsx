@@ -216,20 +216,24 @@ describe("Island", () => {
     }
   })
 
-  it("gives up room for the phone's Remote button only in a small window, and only while it shows", () => {
-    const remote = () => page().querySelector('[data-slot="island"]')!.hasAttribute("data-remote")
-    expect(remote()).toBe(false)
+  it("gives up room for Remote and the sound background only in a small window, and only while they show", () => {
+    const extra = () => page().querySelector<HTMLElement>('[data-slot="island"]')!.dataset.extra
+    expect(extra()).toBeUndefined()
     act(() => useRemoteStore.setState({ servers: { ...SERVERS_OFF, running: true } }))
-    expect(remote()).toBe(true)
-    // Wider windows have a slot of their own, which a bare data-remote width would beat.
+    expect(extra()).toBe("1")
+    act(() => useSettingsStore.setState({ soundBackground: true }))
+    expect(extra()).toBe("2")
+    // Wider windows have a slot of their own, which a bare data-extra width would beat.
     for (const c of page().querySelector('[data-slot="island"]')!.className.split(" "))
-      if (c.includes("data-remote:")) expect(c).toMatch(/^max-\[1279px\]:/)
+      if (c.includes("data-[extra=")) expect(c).toMatch(/^max-\[1279px\]:/)
 
     act(() => desks.toggleEdit())
-    expect(remote()).toBe(false)
+    expect(extra()).toBeUndefined()
     act(() => desks.finishEdit())
-    expect(remote()).toBe(true)
+    expect(extra()).toBe("2")
     act(() => useRemoteStore.setState({ servers: SERVERS_OFF }))
+    expect(extra()).toBe("1")
+    act(() => useSettingsStore.setState({ soundBackground: false }))
   })
 
   it("keeps the chapter and verse whole when a verse name is short of room", () => {

@@ -9,6 +9,7 @@ mod memstats;
 mod one_copy;
 mod quit;
 mod saved_files;
+mod shared_input;
 mod state;
 #[cfg(test)]
 mod test_app;
@@ -227,6 +228,8 @@ fn commands_for_the_windows<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R
         commands::audio::set_mic_gain,
         commands::audio::start_mic_check,
         commands::audio::stop_mic_check,
+        commands::sound_background::start_sound_levels,
+        commands::sound_background::stop_sound_levels,
         commands::keys::check_service_key,
         commands::keys::open_key_page,
         commands::stt::start_transcription,

@@ -1,5 +1,6 @@
 import type { ComponentType, SVGProps } from "react"
 import {
+  AudioWaveformIcon,
   BookOpenIcon,
   InfoIcon,
   KeyboardIcon,
@@ -12,6 +13,7 @@ import {
   TypeIcon,
   XIcon,
 } from "lucide-react"
+import { loadLater } from "@/components/load-later"
 import { Button } from "@/components/ui/button"
 import { CloudGlyph } from "@/components/ui/marks"
 import {
@@ -41,6 +43,8 @@ import { SpeechSection } from "./speech-section"
 import { VideoSection } from "./video-section"
 import { WordsSection } from "./words-section"
 
+const SoundSection = loadLater(() => import("./sound-section").then((m) => m.SoundSection))
+
 type Icon = ComponentType<SVGProps<SVGSVGElement>>
 
 const SECTIONS: Record<SettingsSection, { name: string; icon: Icon; body: ComponentType }> = {
@@ -49,6 +53,7 @@ const SECTIONS: Record<SettingsSection, { name: string; icon: Icon; body: Compon
   bible: { name: "Bible version", icon: BookOpenIcon, body: BibleSection },
   detection: { name: "Verse detection", icon: SparklesIcon, body: DetectionSection },
   words: { name: "Words on screen", icon: TypeIcon, body: WordsSection },
+  sound: { name: "Sound background", icon: AudioWaveformIcon, body: SoundSection },
   remote: { name: "Remote control", icon: SmartphoneIcon, body: RemoteSection },
   ndi: { name: "Video feed", icon: MonitorIcon, body: VideoSection },
   cloud: { name: "Hark Cloud", icon: CloudGlyph, body: CloudSection },
@@ -97,8 +102,8 @@ export function SettingsDialog() {
         <header className="flex h-16 items-center justify-between border-b border-hairline pr-3 pl-6 tight:h-14">
           <DialogTitle>Settings</DialogTitle>
           <DialogDescription className="sr-only">
-            Microphone, speech, Bible, detection, words on screen, remote control, video feed, Hark
-            Cloud, keys, shortcuts and help.
+            Microphone, speech, Bible, detection, words on screen, sound background, remote control,
+            video feed, Hark Cloud, keys, shortcuts and help.
           </DialogDescription>
           <DialogClose asChild>
             <Button variant="outline" size="icon" aria-label="Close">

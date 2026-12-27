@@ -40,8 +40,7 @@ const isSection = (s: unknown) =>
 const isMedia = (m: unknown) =>
   isObject(m) &&
   typeof m.id === "string" &&
-  (m.kind === "image" || m.kind === "video") &&
-  isFilled(m.src) &&
+  (m.kind === "sound" || ((m.kind === "image" || m.kind === "video") && isFilled(m.src))) &&
   typeof m.name === "string"
 
 /**

@@ -12,6 +12,7 @@ use super::session::{emit_tagged, Live, Tagged};
 use crate::events::{
     AudioLevelPayload, EVENT_AUDIO_LEVEL, EVENT_AUDIO_SOURCE_LOST, EVENT_AUDIO_SOURCE_RECOVERED,
 };
+use crate::shared_input::{Loan, INPUT};
 
 /// Whether a run told the frontend its mic is gone. Opening the capture again
 /// proves nothing, since a stream can open and deliver no frames, so only a
@@ -72,6 +73,9 @@ impl<R: Runtime> FanOut<R> {
         // cpal's stream-error callback sets this when the OS device disappears.
         // `read` checks it, along with frame silence, to notice the loss.
         let device_lost = Arc::new(AtomicBool::new(false));
+        // Held across a lost mic too, so the sound background never takes the
+        // mic listening is trying to open again.
+        let loan = INPUT.lend(self.device_id.as_ref());
         let mut mic = MicWatch::new(self.live.session);
         let mut dropped = Dropped::new(&self.provider);
         let mut frame_count: u64 = 0;
@@ -88,6 +92,7 @@ impl<R: Runtime> FanOut<R> {
                 Ok(capture) => {
                     log::info!("Audio capture started on fanout thread");
                     self.read(
+                        &loan,
                         &frames,
                         &device_lost,
                         &mut mic,
@@ -118,6 +123,7 @@ impl<R: Runtime> FanOut<R> {
     /// Passes one capture's frames on, until its device is lost or a stop is requested.
     fn read(
         &self,
+        loan: &Loan<'_>,
         frames: &crossbeam_channel::Receiver<AudioFrame>,
         device_lost: &AtomicBool,
         mic: &mut MicWatch,
@@ -128,6 +134,7 @@ impl<R: Runtime> FanOut<R> {
         while self.live.active.load(Ordering::SeqCst) {
             let on_frame = |frame: &AudioFrame| {
                 *frame_count += 1;
+                loan.offer(frame);
                 if let Some(back) = mic.frame() {
                     log::info!("[AUDIO] Source recovered, frames arriving");
                     let _ = self.app.emit(EVENT_AUDIO_SOURCE_RECOVERED, back);

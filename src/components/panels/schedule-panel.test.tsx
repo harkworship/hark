@@ -17,6 +17,7 @@ import { useOutputStore } from "@/stores/output-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { useScheduleStore, scheduleActions } from "@/stores/schedule-store"
 import { useBibleStore, type BibleState } from "@/stores/bible-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import type { MediaItem, ScheduleItem } from "@/types"
 import type { Presentation } from "@/types/presentation"
 import { startFileDropGuard } from "@/engine/file-drop"
@@ -26,7 +27,7 @@ import { pass } from "@/test/clock"
 import { cutText } from "@/test/cut-text"
 import { looseLabels } from "@/test/hidden-labels"
 import { clickInto, doubleClick, pointAt, press, tabTo } from "@/test/keys"
-import { menuItem, mountEnv, settle } from "./builder/test-helpers"
+import { menuItem, mountEnv, openMenu, settle } from "./builder/test-helpers"
 import { SchedulePanel } from "./schedule-panel"
 
 const media: MediaItem = {
@@ -64,6 +65,24 @@ describe("schedule row", () => {
     expect(useBroadcastStore.getState().program).toBeNull()
     await act(async () => doubleClick(row))
     expect(useBroadcastStore.getState().program).not.toBeNull()
+  })
+
+  it("adds a sound background only while its setting is on, and says how it looks", async () => {
+    mountEnv()
+    useSettingsStore.setState({ soundBackground: false })
+    await act(async () => root.render(<SchedulePanel />))
+    const more = document.querySelector('button[aria-haspopup="menu"]')!
+    const row = () => document.querySelector('[data-schedule-idx="1"]')
+    openMenu(more)
+    expect(menuItem("Clear schedule")).toBeDefined()
+    expect(menuItem("Add sound background")).toBeUndefined()
+    act(() => useSettingsStore.setState({ soundBackground: true, soundLook: "waves" }))
+    await act(async () => menuItem("Add sound background")!.click())
+    await settle()
+    expect(row()!.textContent).toContain("Sound background")
+    expect(row()!.textContent).toContain("Waves · Match background")
+    act(() => useSettingsStore.setState({ soundBackground: false }))
+    expect(row()!.textContent).toContain("Off in Settings")
   })
 
   it("keeps the On air and Next tags' hidden words in their rows, which scroll", async () => {
