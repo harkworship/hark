@@ -6,6 +6,7 @@ import { AlertCircleIcon, MicOffIcon, MicIcon, Undo2Icon, ChevronDownIcon } from
 import { LevelMeter } from "@/components/ui/level-meter"
 import { transcription } from "@/engine/transcription"
 import { cn } from "@/lib/utils"
+import { RemoveAlert } from "@/components/broadcast/remove-alert"
 import { Button } from "@/components/ui/button"
 import { useDesks, activeDesk, desks } from "@/desks/store"
 import { clockText } from "@/lib/clock-text"
@@ -35,6 +36,7 @@ export function StatusRow() {
         <AirOrLost />
       </span>
       <span className="flex shrink-0 items-center gap-3 group-data-[snug]/row:gap-2 empty:hidden">
+        <RemoveAlert brief />
         <UndoEdit />
         <ServiceClock />
         <ProblemToggle />

@@ -1,6 +1,7 @@
 import { KeyPrompts } from "@/components/key-prompts"
 import { Dashboard } from "@/components/layout/dashboard"
 import { SlidesStudio } from "@/components/lazy"
+import { AlertWindow } from "@/components/broadcast/windows"
 import { Overlay } from "@/components/overlay"
 import { BiblePicker } from "@/components/search/bible-picker"
 import { Finder } from "@/components/search/finder"
@@ -37,6 +38,7 @@ export function App() {
       >
         <BiblePicker />
       </Overlay>
+      <AlertWindow />
       <Overlay name="Library" useOpen={useLibraryOpen} close={library.close}>
         <LibraryWindow />
       </Overlay>

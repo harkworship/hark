@@ -81,6 +81,20 @@ describe("operator keys", () => {
     expect(toggle).toHaveBeenCalledTimes(1)
   })
 
+  it.each([
+    ["Alert", () => press(document.body, { code: "KeyA", key: "a" }), "closeAlert"],
+    ["Set up screens", () => useUiStore.getState().openScreens(), "closeScreens"],
+  ] as const)("keeps keys off the room while the %s window is still loading", (_, open, close) => {
+    open()
+    press(document.body, { code: "KeyB", key: "b" })
+    press(document.body, { code: "Space", key: " " })
+    expect(black).not.toHaveBeenCalled()
+    expect(take).not.toHaveBeenCalled()
+    useUiStore.getState()[close]()
+    press(document.body, { code: "KeyB", key: "b" })
+    expect(black).toHaveBeenCalledTimes(1)
+  })
+
   /** What the webview does for Tab: keydown, focus moves, keyup. */
   function tabTo(el: HTMLElement) {
     press(document.activeElement ?? document.body, { key: "Tab" })

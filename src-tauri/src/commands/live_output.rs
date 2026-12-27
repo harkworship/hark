@@ -52,6 +52,7 @@ const STAGE_LABEL: &str = "stage-display";
 /// Event broadcast to all windows whenever the stage data changes. That data is
 /// the next slide and the operator message.
 const STAGE_CHANGED_EVENT: &str = "stage-data-changed";
+const ALERT_CHANGED_EVENT: &str = "alert-changed";
 
 /// What the live output should render. The backend holds the source of truth.
 #[derive(Default)]
@@ -114,6 +115,31 @@ pub fn set_stage_data<R: Runtime>(
 #[tauri::command]
 pub fn get_stage_data(state: tauri::State<'_, Mutex<StageDataState>>) -> Option<Value> {
     lock_or_recover(&state).payload.clone()
+}
+
+/// The words over the room's screen, or none. Kept here like the stage data, so a room
+/// window or a main window that loads again finds the alert that is still up.
+#[derive(Default)]
+pub struct AlertState {
+    alert: Option<Value>,
+}
+
+/// Put up an alert, or take it down with null.
+#[tauri::command]
+pub fn set_alert<R: Runtime>(
+    app: AppHandle<R>,
+    state: tauri::State<'_, Mutex<AlertState>>,
+    alert: Option<Value>,
+) -> Result<(), String> {
+    lock_or_recover(&state).alert.clone_from(&alert);
+    app.emit(ALERT_CHANGED_EVENT, alert)
+        .map_err(|e| e.to_string())
+}
+
+/// Return the alert that is up, or null.
+#[tauri::command]
+pub fn get_alert(state: tauri::State<'_, Mutex<AlertState>>) -> Option<Value> {
+    lock_or_recover(&state).alert.clone()
 }
 
 /// Where a shown screen window went, so the frontend can check it before it

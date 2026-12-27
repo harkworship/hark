@@ -32,7 +32,7 @@ import { FieldLabel, Field } from "@/components/settings/parts"
 import { InfoIcon, PaletteIcon, TriangleAlertIcon } from "lucide-react"
 import { useNdiFeeds } from "@/stores/ndi-store"
 import type { TransitionType } from "@/types/transition"
-import { type ScreensTab } from "@/stores/ui-store"
+import type { ScreenName } from "@/engine/screen-status"
 
 /** What to do about a display Hark lost, by why it is lost. */
 function lostNote(why: LostWhy, what: string) {
@@ -110,7 +110,7 @@ export function DisplayField({
 }
 
 /** The theme each kind uses on Main, or what the other screens do with looks. */
-export function Looks({ screen, onOpenThemes }: { screen: ScreensTab; onOpenThemes: () => void }) {
+export function Looks({ screen, onOpenThemes }: { screen: ScreenName; onOpenThemes: () => void }) {
   const themes = useBroadcastStore((s) => s.themes)
   const scriptureThemeId = useBroadcastStore((s) => s.scriptureThemeId)
   const songThemeId = useBroadcastStore((s) => s.songThemeId)

@@ -36,6 +36,8 @@ import { reportListenFailures } from "@/engine/tauri"
 import { slideLayers } from "@/components/broadcast/slide-layers"
 import { slidePictures } from "@/components/broadcast/slide-picture"
 import { CountdownView } from "@/components/broadcast/countdown-view"
+import { AlertLayer } from "@/components/broadcast/alert-layer"
+import { ErrorBoundary } from "@/components/error-boundary"
 import { IdentifyBadge } from "@/components/broadcast/identify-badge"
 import { LayeredTransition, BlackFrame } from "@/components/broadcast/transition-compositor"
 import { verseFrames } from "@/components/broadcast/verse-frames"
@@ -288,6 +290,13 @@ export function LiveOutputView() {
         foregroundKey={payload?.foregroundKey ?? null}
         foreground={frame.foreground}
       />
+      {/* An alert that can't be drawn must not take the picture under it down. */}
+      <ErrorBoundary
+        fallback={() => null}
+        onError={(e) => tellOperator({ screen: "live", what: "content" }, e)}
+      >
+        <AlertLayer />
+      </ErrorBoundary>
       <IdentifyBadge
         screen="live"
         hide={

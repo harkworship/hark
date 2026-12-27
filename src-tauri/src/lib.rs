@@ -40,9 +40,10 @@ fn route_on_arrival<R: tauri::Runtime>(
 
 /// All a screen's window may ask for: what to draw, a frame for its NDI feed, and Esc to
 /// hide. `src/test/imports.test.ts` checks it against what the pages do ask for.
-const FOR_THE_SCREENS: [&str; 9] = [
+const FOR_THE_SCREENS: [&str; 10] = [
     "get_live_output",
     "get_stage_data",
+    "get_alert",
     "hide_live_output",
     "hide_stage_display",
     "media_root",
@@ -181,6 +182,7 @@ fn with_state<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         .manage(Mutex::new(commands::remote::HttpRuntime::new()))
         .manage(Mutex::new(commands::live_output::LiveOutputState::default()))
         .manage(Mutex::new(commands::live_output::StageDataState::default()))
+        .manage(Mutex::new(commands::live_output::AlertState::default()))
         .manage(commands::detection::MeaningSearch::new())
         .manage(commands::whisper_model::ModelJobs::default())
         .manage(commands::packs::Packs::default())
@@ -268,6 +270,8 @@ fn commands_for_the_windows<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R
         commands::live_output::live_output_follow,
         commands::live_output::set_stage_data,
         commands::live_output::get_stage_data,
+        commands::live_output::set_alert,
+        commands::live_output::get_alert,
         commands::live_output::hide_stage_display,
         commands::live_output::stage_display_is_open,
         commands::live_output::stage_display_shown_on,

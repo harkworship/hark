@@ -75,8 +75,8 @@ export function makeHands() {
       press(need(name, within))
     },
     /** Presses a key where the focus is, such as "b", " " or "Enter". */
-    key: (key: string, held: { ctrlKey?: boolean; altKey?: boolean } = {}) => {
-      const code = key === " " ? "Space" : /^[a-z]$/.test(key) ? `Key${key.toUpperCase()}` : key
+    key: (key: string, held: { ctrlKey?: boolean; shiftKey?: boolean } = {}) => {
+      const code = key === " " ? "Space" : /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : key
       const options = { key, code, bubbles: true, cancelable: true, ...held }
       const on = document.activeElement ?? document.body
       on.dispatchEvent(new KeyboardEvent("keydown", options))
@@ -86,7 +86,10 @@ export function makeHands() {
       const field = need(name) as HTMLInputElement
       field.focus()
       // React keeps its own copy of a field's value and only notices the browser's own setter.
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, words)
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(
+        field,
+        words,
+      )
       field.dispatchEvent(new Event("input", { bubbles: true }))
     },
     /** Drops a small picture on the part of the page that has these words. */

@@ -14,7 +14,7 @@ import {
   TimerOffIcon,
   TvIcon,
 } from "lucide-react"
-import { BroadcastSettings } from "@/components/broadcast/broadcast-settings"
+import { BroadcastSettings } from "@/components/broadcast/windows"
 import { ScreensMenu } from "@/components/broadcast/screens-menu"
 import { CountdownDialog } from "@/components/controls/countdown-dialog"
 import { DeskButton } from "@/components/desks/desk-menu"
@@ -39,6 +39,7 @@ import { useAriaKeys, useKeyLabel } from "@/lib/hotkeys-live"
 import { toggleMode, useMode } from "@/lib/mode"
 import { openSettings, restoreSettingsFocus, useSettingsDialogStore } from "@/lib/settings-dialog"
 import { cn } from "@/lib/utils"
+import { useAlerts } from "@/stores/alert-store"
 import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useRemoteStore } from "@/stores/remote-store"
@@ -309,7 +310,8 @@ function BlankButton() {
   // Not disabled: it can empty while it has focus, and a disabled button that
   // has focus would eat the keys the keymap needs.
   const automatic = useSettingsStore((s) => s.autoTake)
-  const off = !onAir && !held && !retained && !automatic
+  const alert = useAlerts((s) => s.up !== null)
+  const off = !onAir && !held && !retained && !automatic && !alert
   const keys = useAriaKeys("blank")
   const label = useKeyLabel("blank")
 

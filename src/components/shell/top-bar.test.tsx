@@ -601,6 +601,18 @@ describe("TopBar", () => {
 
 const screens = () => host.querySelector<HTMLButtonElement>('[data-tour="screens"]')!
 
+/** A window's code loads the first time it opens. */
+const dialogUp = () =>
+  vi.waitFor(
+    async () => {
+      await act(() => new Promise<void>((r) => setTimeout(r, 0)))
+      const dialog = document.querySelector('[role="dialog"]')
+      expect(dialog?.contains(document.activeElement)).toBe(true)
+      return dialog!
+    },
+    { timeout: 10_000 },
+  )
+
 describe("the Screens button", () => {
   it("opens the Screens menu", () => {
     expect(screens().title).toBe("Screens")
@@ -626,7 +638,7 @@ describe("the Screens button", () => {
       host.querySelector<HTMLElement>("[data-settings-gear]")!.focus()
       await act(async () => open())
       await tick()
-      const front = document.querySelector('[role="dialog"]')!
+      const front = await dialogUp()
       expect(front.contains(document.activeElement)).toBe(true)
       await act(async () => {
         field.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true }))
@@ -648,8 +660,8 @@ describe("the Screens button", () => {
     const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 0)))
     act(() => screens().click())
     act(() => button("Set up screens").click())
+    const dialog = await dialogUp()
     await settle()
-    const dialog = document.querySelector('[role="dialog"]')!
     expect(dialog.textContent).toContain("Main screen")
     expect(dialog.contains(document.activeElement)).toBe(true)
 

@@ -10,6 +10,7 @@ import { search } from "@/search/store"
 import { actionFor } from "@/lib/hotkeys-live"
 import type { ActionId } from "@/lib/hotkeys"
 import { isLetterKey } from "@/lib/keys"
+import { removeAlert } from "./alert"
 import { showTopHeard } from "./heard-today"
 import { island } from "./island"
 import {
@@ -92,7 +93,9 @@ function onKeyDown(e: KeyboardEvent): void {
     e.preventDefault()
     return
   }
-  if (document.querySelector(MODAL_OPEN)) {
+  // A window still loading has the keys already, so a B typed for it never blanks the room.
+  const { screens, alertOpen } = useUiStore.getState()
+  if (screens !== null || alertOpen || document.querySelector(MODAL_OPEN)) {
     // Words typed at a window can close it with their first Space, on the
     // button that has the keys. The rest of them then reach the page.
     if (!isField(el)) isTyping(e, action !== null)
@@ -215,6 +218,12 @@ function runPageAction(action: ActionId, e: KeyboardEvent): void {
   } else if (action === "blank") {
     e.preventDefault()
     if (!e.repeat) useBroadcastStore.getState().toggleBlack()
+  } else if (action === "openAlert") {
+    e.preventDefault()
+    if (!e.repeat) useUiStore.getState().openAlert()
+  } else if (action === "removeAlert") {
+    e.preventDefault()
+    if (!e.repeat) removeAlert()
   } else if (action === "sermon") {
     e.preventDefault()
     if (!e.repeat) sermon.toggle()

@@ -1,5 +1,6 @@
 import { startDeskSaving } from "@/desks/store"
 import { startDeckFollow, startPassageFollow, startSongFollow } from "@/stores/schedule-store"
+import { startAlerts } from "./alert"
 import { startBookNames } from "./book-names"
 import { startCloud } from "./cloud"
 import { startCountdownWatch } from "./countdown"
@@ -49,6 +50,7 @@ const parts: Record<string, () => () => void> = {
   outputs: startOutputEvents,
   "lost screens": startScreenWatch,
   countdown: startCountdownWatch,
+  alerts: startAlerts,
   "program video": startProgramVideo,
   // A live or cued deck saved in the Studio: the strip follows the saved slides.
   "live deck": startDeckFollow,

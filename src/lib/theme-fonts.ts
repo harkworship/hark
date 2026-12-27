@@ -28,7 +28,7 @@ function fontSet(): FontFaceSet | undefined {
 }
 
 /** Load faces, sharing one request per face. `fresh` skips a past request. */
-function loadFaces(faces: string[], fresh = false): Promise<void> {
+export function loadFaces(faces: string[], fresh = false): Promise<void> {
   const fonts = fontSet()
   if (!fonts?.load) return Promise.resolve()
   return Promise.all(
