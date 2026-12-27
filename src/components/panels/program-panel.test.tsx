@@ -82,6 +82,7 @@ beforeEach(() => {
     preBlackProgram: null,
     preBlackMedia: null,
     preBlackSlide: null,
+    cover: "none",
   })
   host = document.body.appendChild(document.createElement("div"))
   root = createRoot(host)
@@ -103,10 +104,10 @@ async function reload() {
 
 const title = () => host.querySelector('[data-slot="empty-state"] p')?.textContent
 const black = () =>
-  [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Clear slide")!
+  [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Remove")!
 
 describe("On screen after the control window reloads", () => {
-  it("says the room still shows the old frame, and Clear slide clears it", async () => {
+  it("says the room still shows the old frame, and Remove clears it", async () => {
     await reload()
     expect(useOutputStore.getState()).toMatchObject({ outputOpen: true, retainedOnAir: true })
     expect(title()).toBe("Still on the room screen")
@@ -243,6 +244,36 @@ describe("On screen piece", () => {
     expect(items.map((i) => i.textContent)).toEqual(["Turn on main screen"])
   })
 
+  it("says the words are cleared, still on air, and which key brings them back", async () => {
+    useOutputStore.setState({ outputOpen: true })
+    scheduleActions.cueSong(SONG, 0)
+    scheduleActions.commitLive()
+    await act(async () => root.render(<ProgramPanel />))
+
+    act(() => useBroadcastStore.getState().toggleClear())
+    expect(document.body.textContent).toContain("On air · words cleared")
+    expect(place()).toBe("C brings it back")
+    expect(button("Remove")!.getAttribute("aria-disabled")).not.toBe("true")
+
+    act(() => button("Remove")!.click())
+    expect(useBroadcastStore.getState()).toMatchObject({ cover: "none", program: null })
+  })
+
+  it("says the logo is what is on air, and which key takes it down", async () => {
+    useOutputStore.setState({ outputOpen: true })
+    scheduleActions.cueSong(SONG, 0)
+    scheduleActions.commitLive()
+    await act(async () => root.render(<ProgramPanel />))
+
+    const up = { id: "x", name: "Church", slideSeconds: 10, sound: false, index: 0 }
+    act(() => useBroadcastStore.getState().showLogo({ ...up, slides: [], media: null }))
+    expect(document.body.textContent).toContain("On air · logo")
+    expect(place()).toBe("L takes it down")
+
+    act(() => button("Remove")!.click())
+    expect(useBroadcastStore.getState()).toMatchObject({ cover: "none", logoUp: null })
+  })
+
   describe("the main screen in More", () => {
     const toggle = vi.spyOn(outputs, "toggle")
     const asked = () => document.querySelector('[data-slot="popover-content"]')?.textContent
@@ -303,7 +334,7 @@ describe("On screen piece", () => {
     })
   })
 
-  it("puts the place and Clear slide in the row under the monitor", async () => {
+  it("puts the place and Remove in the row under the monitor", async () => {
     scheduleActions.cueSong(SONG, 0)
     scheduleActions.commitLive()
     await act(async () => root.render(<ProgramPanel />))
@@ -318,11 +349,11 @@ describe("On screen piece", () => {
     // DOM order is the order on screen, so Tab follows it.
     expect(
       [...controls().children].map((c) => c.getAttribute("aria-label") ?? c.textContent),
-    ).toEqual(["Verse 1 · 1 of 3", "Clear slide"])
+    ).toEqual(["Verse 1 · 1 of 3", "Remove"])
     // Slides and ↑ ↓ step the screen, so the row has no arrows.
     expect(button("Previous slide")).toBeUndefined()
-    expect(button("Clear slide")!.dataset.variant).toBe("secondary")
-    expect(button("Clear slide")!.className).toContain("border-control-edge")
+    expect(button("Remove")!.dataset.variant).toBe("secondary")
+    expect(button("Remove")!.className).toContain("border-control-edge")
     // The place label fills the row and gives way first.
     const label = controls().querySelector('[data-slot="program-place"]')!
     expect(label.className).toContain("flex-1")
@@ -382,12 +413,12 @@ describe("On screen piece", () => {
     expect(place()).toBe(useBroadcastStore.getState().program!.reference)
   })
 
-  it("Clear slide takes the screen to black, and is off with nothing on screen", async () => {
+  it("Remove takes the screen to black, and is off with nothing on screen", async () => {
     scheduleActions.cueVerse(VERSE, "John 3:16")
     scheduleActions.commitLive()
     await act(async () => root.render(<ProgramPanel />))
-    const clear = button("Clear slide") as HTMLButtonElement
-    expect(clear.title).toBe("Clear slide")
+    const clear = button("Remove") as HTMLButtonElement
+    expect(clear.title).toBe("Remove from the screen")
     expect(clear.disabled).toBe(false)
 
     await act(async () => clear.click())
@@ -396,13 +427,13 @@ describe("On screen piece", () => {
     expect(place()).toBe("")
   })
 
-  it("drops the slide count once Clear slide takes a song off screen", async () => {
+  it("drops the slide count once Remove takes a song off screen", async () => {
     scheduleActions.cueSong(SONG, 0)
     scheduleActions.commitLive()
     await act(async () => root.render(<ProgramPanel />))
     expect(place()).toBe("Verse 1 · 1 of 3")
 
-    await act(async () => (button("Clear slide") as HTMLButtonElement).click())
+    await act(async () => (button("Remove") as HTMLButtonElement).click())
     expect(document.body.textContent).toContain("Nothing on screen")
     expect(place()).toBe("")
   })
@@ -457,15 +488,15 @@ describe("On screen piece", () => {
     expect(words()[0]).toBe("Nothing on screen")
   })
 
-  it("keeps Clear slide's name when a narrow row makes it a circle", async () => {
+  it("keeps Remove's name when a narrow row makes it a circle", async () => {
     // jsdom has no container queries, so this checks the classes.
     await act(async () => root.render(<ProgramPanel />))
     const NARROW = "@max-[304px]/controls:"
     expect(controls().className).toContain("@container/controls")
-    const clear = button("Clear slide")!
+    const clear = button("Remove")!
     expect(clear.className).toContain(`${NARROW}size-10`)
     expect(clear.className).toContain(`${NARROW}px-0!`)
-    const label = [...clear.querySelectorAll("span")].find((s) => s.textContent === "Clear slide")!
+    const label = [...clear.querySelectorAll("span")].find((s) => s.textContent === "Remove")!
     expect(label.className).toContain(`${NARROW}sr-only`)
   })
 

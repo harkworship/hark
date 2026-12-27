@@ -15,6 +15,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { StudioTopBar } from "@/components/studio/shell"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import type { LogoUp } from "@/lib/logo"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import { useMediaStore } from "@/stores/media-store"
@@ -96,6 +97,8 @@ const studioBar = (marks: { onScreen?: boolean; deckOnAir?: boolean }) => (
   </TooltipProvider>
 )
 
+const VERSE = { reference: "John 3:16 (KJV)", segments: [{ text: "For God so loved the world." }] }
+
 const RED = /\b(bg|text|border|ring)-live\b/
 
 /** Each red mark in the main window, and what puts it there. */
@@ -116,6 +119,16 @@ const MARKS: [string, ReactNode, () => void][] = [
   ["the theme being edited", studioBar({ onScreen: true }), takeSong],
   ["the deck being edited", studioBar({ deckOnAir: true }), takeSong],
 ]
+
+const LOGO: LogoUp = {
+  id: "logo",
+  name: "Church front",
+  slideSeconds: 10,
+  sound: false,
+  slides: [],
+  index: 0,
+  media: null,
+}
 
 describe("what is on screen while no screen is on", () => {
   let root: Root
@@ -161,6 +174,52 @@ describe("what is on screen while no screen is on", () => {
     await act(async () => useOutputStore.setState({ outputOpen: true }))
     expect(host.innerHTML).toMatch(RED)
     expect(host.textContent).not.toMatch(/screen off/i)
+  })
+
+  it.each<[string, ReactNode, () => void, string]>([
+    ["a schedule row", <SchedulePanel />, takeScheduledSong, "Cleared"],
+    ["the part in Slides", <SlideStrip />, takeScheduledSong, "Words cleared"],
+    ["a stanza in Songs", <SongsTab />, takeSong, "Cleared"],
+    [
+      "a heard verse",
+      <DetectionsPanel />,
+      () => {
+        useDetectionStore.getState().addDetections([HEARD])
+        useBroadcastStore.setState({ program: VERSE })
+      },
+      "Shown",
+    ],
+  ])("takes the red off %s while its words are cleared", async (_, view, take, says) => {
+    useOutputStore.setState({ outputOpen: true })
+    act(take)
+    await act(async () => root.render(view))
+    expect(host.innerHTML).toMatch(RED)
+
+    act(() => useBroadcastStore.getState().toggleClear())
+    expect(host.innerHTML).not.toMatch(RED)
+    expect(host.querySelector("[data-live], [data-slot=live-dot]")).toBeNull()
+    expect(host.textContent).toContain(says)
+
+    act(() => useBroadcastStore.getState().toggleClear())
+    expect(host.innerHTML).toMatch(RED)
+  })
+
+  it.each<[string, ReactNode, () => void, string]>([
+    ["a schedule row", <SchedulePanel />, takeScheduledSong, "Held"],
+    ["the part in Slides", <SlideStrip />, takeScheduledSong, "logo"],
+    ["a stanza in Songs", <SongsTab />, takeSong, ""],
+  ])("takes the red off %s while the logo covers it", async (_, view, take, says) => {
+    useOutputStore.setState({ outputOpen: true })
+    act(take)
+    await act(async () => root.render(view))
+    expect(host.innerHTML).toMatch(RED)
+
+    act(() => useBroadcastStore.getState().showLogo(LOGO))
+    expect(host.innerHTML).not.toMatch(RED)
+    expect(host.textContent).toContain(says)
+
+    act(() => useBroadcastStore.getState().hideLogo())
+    expect(host.innerHTML).toMatch(RED)
   })
 
   it("keeps red off the Preview half of Slides while the other half is on air", async () => {

@@ -1,6 +1,6 @@
 /** What each half of the Slides piece holds. */
 import type { ScheduleItem, ScheduleSlide, Verse } from "@/types"
-import { useBroadcastStore, isHeld, isOnAir } from "@/stores/broadcast-store"
+import { useBroadcastStore, isCleared, isHeld, isLogoUp, isOnAir } from "@/stores/broadcast-store"
 import { useSlideFit } from "@/hooks/use-slide-fit"
 import { useMemo, useSyncExternalStore, useEffect } from "react"
 import { slidesForItem } from "@/lib/schedule-slides"
@@ -15,11 +15,11 @@ import {
 import { onChapterLoaded, chapterFailed, fetchChapter } from "@/lib/chapters"
 import { programShowsItem } from "@/stores/schedule-store"
 import { totalClickSteps } from "@/lib/element-builds"
-import type { SideView } from "./side"
+import type { HeldNote, SideView } from "./side"
 import { partsOf, chapterAt, chapterPage, placeOf, titleOf, nameOf, kindWord } from "./parts"
 import { useBindingLabel } from "./side"
 
-const EMPTY: Omit<SideView, "status" | "blank"> = {
+const EMPTY: Omit<SideView, "status" | "held"> = {
   kind: "none",
   item: null,
   parts: [],
@@ -90,7 +90,7 @@ export function usePreviewSide(): SideView {
   const parts = useMemo(() => partsOf(chapter, slides, "preview"), [chapter, slides])
 
   return useMemo(() => {
-    if (!item) return { ...EMPTY, status: "", blank: null }
+    if (!item) return { ...EMPTY, status: "", held: null }
     // A heard verse or song that waits in Preview, from the heard card. Only
     // that card cues with a source other than manual, and it never adds to
     // the schedule.
@@ -103,7 +103,7 @@ export function usePreviewSide(): SideView {
         title: item.media.name,
         place: item.media.kind === "image" ? "Image" : "Video",
         status: "",
-        blank: null,
+        held: null,
       }
     }
     const at = chapter
@@ -125,7 +125,7 @@ export function usePreviewSide(): SideView {
       heard,
       ending: missing,
       status: "",
-      blank: null,
+      held: null,
     }
   }, [item, cuedIndex, slides, parts, chapter, missing, inSchedule, mediaHeld, holdsPart])
 }
@@ -137,17 +137,35 @@ function useNextName(): string | null {
   return holds && cuedItem ? nameOf(cuedItem) : null
 }
 
-/** While the screen is blank, what brings back what: "B brings John 3:16 back." Null when it isn't. */
-export function useBlankNote(): string | null {
+/** While Blank or Logo is on, which one, and what brings back what: "B brings John 3:16 back." */
+export function useHeldNote(): HeldNote | null {
   const liveItem = useScheduleStore((s) => s.liveItem)
-  const held = useBroadcastStore((s) => isHeld(s) && !isOnAir(s))
+  const held = useBroadcastStore(isHeld)
+  const logo = useBroadcastStore(isLogoUp)
   const name = useBroadcastStore((s) => {
     if (s.preBlackCountdown) return "the countdown"
     if (liveItem && s.preBlackSource?.startsWith(`${liveItem.id}|`)) return nameOf(liveItem)
     return s.preBlackMedia?.name ?? s.preBlackProgram?.reference ?? null
   })
-  const key = useBindingLabel("blank")
-  return held ? `${key} brings ${name ?? "it"} back.` : null
+  const blankKey = useBindingLabel("blank")
+  const logoKey = useBindingLabel("logo") || "Logo"
+  return useMemo(() => {
+    if (!held) return null
+    if (!logo) return { title: "Screen is blank", back: `${blankKey} brings ${name ?? "it"} back.` }
+    return {
+      title: "Your logo is on screen",
+      back: name ? `${logoKey} brings ${name} back.` : `${logoKey} takes it down.`,
+    }
+  }, [held, logo, name, blankKey, logoKey])
+}
+
+/** What undoes Clear or Logo, in a few words. Null when neither is on. */
+export function useCoverNote(): string | null {
+  const cover = useBroadcastStore((s) => s.cover)
+  const clearKey = useBindingLabel("clear") || "Clear"
+  const logoKey = useBindingLabel("logo") || "Logo"
+  if (cover === "clear") return `${clearKey} brings it back`
+  return cover === "logo" ? `${logoKey} takes it down` : null
 }
 
 export function useScreenSide(): SideView {
@@ -155,7 +173,8 @@ export function useScreenSide(): SideView {
   const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
   const onAir = useBroadcastStore((s) => programShowsItem(s, liveItem))
   const programSlideId = useBroadcastStore((s) => s.programSlide?.id)
-  const blank = useBlankNote()
+  const held = useHeldNote()
+  const cleared = useBroadcastStore(isCleared)
   const countdown = useBroadcastStore((s) => s.programCountdown !== null)
   const anything = useBroadcastStore(isOnAir)
   const mediaOnAir = useBroadcastStore((s) => s.programMedia !== null)
@@ -184,15 +203,19 @@ export function useScreenSide(): SideView {
   )
 
   return useMemo(() => {
-    if (blank) return { ...EMPTY, status: `Screen is blank. ${blank}`, blank }
+    if (held) return { ...EMPTY, status: `${held.title}. ${held.back}`, held }
     const none = (status: string, busy = false): SideView => ({
       ...EMPTY,
       status,
-      blank: null,
+      held: null,
       busy,
     })
     if (!liveItem || !onAir) {
-      if (countdown) return none("The countdown is on screen.", true)
+      if (countdown)
+        return none(
+          cleared ? "The countdown is cleared from the screen." : "The countdown is on screen.",
+          true,
+        )
       if (anything) return none("Something outside the schedule is on screen.", true)
       if (liveItem) return none("Screen is clear. Enter shows this.")
       return none("Nothing on screen. Enter shows this.")
@@ -205,7 +228,7 @@ export function useScreenSide(): SideView {
         title: liveItem.media.name,
         place: liveItem.media.kind === "image" ? "Image" : "Video",
         status: "",
-        blank: null,
+        held: null,
       }
     }
     const at = chapter
@@ -225,16 +248,18 @@ export function useScreenSide(): SideView {
       parts,
       at,
       title: titleOf(liveItem, chapter),
-      place: placeOf(liveItem, slides, at, chapter, page?.pageLabel),
+      place: cleared ? "Words cleared" : placeOf(liveItem, slides, at, chapter, page?.pageLabel),
+      cleared,
       ...page,
       builds: totalBuilds > 0 && at >= 0 ? `Build ${buildStep} of ${totalBuilds}` : null,
       ending:
         missing ?? (last ? `End of the ${kind}.${next ? ` Enter shows ${next}.` : ""}` : null),
       status: "",
-      blank: null,
+      held: null,
     }
   }, [
-    blank,
+    held,
+    cleared,
     liveItem,
     onAir,
     countdown,

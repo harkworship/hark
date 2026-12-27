@@ -26,6 +26,7 @@ import { search } from "@/search/store"
 import { useScheduleStore, useBroadcastStore, scheduleActions, programShows } from "@/stores"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { useBibleStore } from "@/stores/bible-store"
+import { isCleared, isLogoUp } from "@/stores/broadcast-store"
 import { useReachesRoom } from "@/stores/reaches-room"
 import { translationAbbrev } from "@/lib/verse-item"
 import { visibleSlides } from "@/lib/presentation-migrate"
@@ -94,6 +95,8 @@ const ScheduleRow = memo(function ScheduleRow({
   isActive,
   isLive,
   roomOff,
+  cleared,
+  held,
   isNext,
   isHighlighted,
   tabStop,
@@ -105,6 +108,10 @@ const ScheduleRow = memo(function ScheduleRow({
   isLive: boolean
   /** Live, while no screen is on to show it. */
   roomOff: boolean
+  /** Live, while its words are cleared from the room. */
+  cleared: boolean
+  /** The logo is up in its place. */
+  held: boolean
   isNext: boolean
   isHighlighted: boolean
   /** The one row Tab goes to. */
@@ -148,7 +155,7 @@ const ScheduleRow = memo(function ScheduleRow({
       aria-current={isActive || undefined}
       aria-description={ROW_HELP}
       tabIndex={tabStop ? 0 : -1}
-      data-live={(isLive && !roomOff) || undefined}
+      data-live={(isLive && !roomOff && !cleared) || undefined}
       draggable
       onDragStart={(e) => startDrag(e, { kind: "row", id: item.id })}
       onClick={() => cueRow(item)}
@@ -236,6 +243,18 @@ const ScheduleRow = memo(function ScheduleRow({
                 "bg-control @max-[270px]/piece:size-4 @max-[270px]/piece:border-3 @max-[270px]/piece:border-control",
             )}
           />
+        ) : cleared || held ? (
+          // In a narrow piece it is a dot, as On air is.
+          <span
+            data-slot="cleared-tag"
+            title={held ? "Your logo is up in its place" : "Words cleared"}
+            className={cn(
+              "shrink-0 text-sm font-semibold piece-narrow:size-2.5 piece-narrow:rounded-full piece-narrow:bg-current",
+              isActive ? "text-sel-text" : "text-text piece-narrow:text-text-2",
+            )}
+          >
+            <span className="piece-narrow:sr-only">{held ? "Held" : "Cleared"}</span>
+          </span>
         ) : isLive ? (
           // In a narrow piece only the red dot stays, so the title keeps its room.
           <Badge
@@ -324,6 +343,10 @@ export function SchedulePanel() {
     programShows(s, liveRow, liveSlideIndex, gapSlideId),
   )
   const reachesRoom = useReachesRoom()
+  const cleared = useBroadcastStore(isCleared)
+  const underLogo = useBroadcastStore(
+    (s) => isLogoUp(s) && !!liveItemId && !!s.preBlackSource?.startsWith(`${liveItemId}|`),
+  )
   const highlightedId = useScheduleStore((s) => s.highlightedId)
   // "Next" marks the row loaded in Preview. Clear preview empties the frame
   // and keeps the cue, so it counts only while Preview holds something.
@@ -403,6 +426,8 @@ export function SchedulePanel() {
                   isActive={item.id === activeItemId}
                   isLive={liveRowOnAir && item === liveRow}
                   roomOff={!reachesRoom && liveRowOnAir && item === liveRow}
+                  cleared={cleared && liveRowOnAir && item === liveRow}
+                  held={underLogo && item === liveRow}
                   isNext={previewHolds && item.id === cuedId && !(liveRowOnAir && item === liveRow)}
                   isHighlighted={item.id === highlightedId}
                   tabStop={item.id === stop}

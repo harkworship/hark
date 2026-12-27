@@ -2,7 +2,7 @@ import { useState } from "react"
 import { PlayIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useShortcuts } from "@/lib/hotkeys-live"
-import { useSettingsDialogStore } from "@/lib/settings-dialog"
+import { settingsButton, useSettingsDialogStore } from "@/lib/settings-dialog"
 import { tour, useTourBlocked } from "@/engine/tour"
 import licence from "../../../LICENSE?raw"
 import ndiTerms from "../../../src-tauri/EULA-NDI.txt?raw"
@@ -49,9 +49,7 @@ function TourCard() {
     useSettingsDialogStore.getState().closeSettings()
     // Wait a frame for the dialog to let go of focus, then focus goes back to
     // the Settings button when the tour ends.
-    requestAnimationFrame(() =>
-      tour.start(document.querySelector<HTMLElement>('[data-tour="settings"]')),
-    )
+    requestAnimationFrame(() => tour.start(settingsButton()))
   }
   return (
     <Card>

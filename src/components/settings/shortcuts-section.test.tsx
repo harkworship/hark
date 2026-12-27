@@ -11,6 +11,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 import { startKeymap } from "@/engine/keymap"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useSettingsStore } from "@/stores/settings-store"
+import { chooseKey, useSettingsDialogStore } from "@/lib/settings-dialog"
 import { ShortcutsSection } from "./shortcuts-section"
 
 declare global {
@@ -28,6 +29,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   useSettingsStore.setState({ hotkeys: {} })
+  useSettingsDialogStore.setState({ changingKey: null })
   black.mockClear()
   useBroadcastStore.setState({ toggleBlack: black })
   host = document.body.appendChild(document.createElement("div"))
@@ -154,6 +156,26 @@ describe("Shortcuts section", () => {
       blank: "Mod+KeyK",
       findSong: "KeyB",
     })
+  })
+
+  it("waits for Clear's key when the island sends the operator here, and says it has none till then", () => {
+    act(() => useSettingsStore.setState({ hotkeys: { findSong: "KeyC" } }))
+    expect(change("Clear the words").closest("div")!.textContent).toContain("No key")
+    act(() => chooseKey("clear"))
+    expect(host.textContent).toContain("Press the new key")
+    expect(document.activeElement).toBe(button("Cancel changing Clear the words"))
+    press({ code: "KeyX", key: "x" })
+    expect(useSettingsStore.getState().hotkeys).toEqual({ findSong: "KeyC", clear: "KeyX" })
+    expect(host.textContent).not.toContain("No key")
+  })
+
+  it("gives Clear the C another action had, which goes back to its own key", () => {
+    act(() => useSettingsStore.setState({ hotkeys: { findSong: "KeyC" } }))
+    act(() => change("Clear the words").click())
+    press({ code: "KeyC", key: "c" })
+    expect(host.textContent).toContain("Swapping puts that back on Ctrl K.")
+    act(() => button("Swap them").click())
+    expect(useSettingsStore.getState().hotkeys).toEqual({})
   })
 
   it("leaves both keys alone when the conflict is dismissed", () => {

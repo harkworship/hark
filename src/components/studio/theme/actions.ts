@@ -48,15 +48,8 @@ export {
   leaveLook,
 } from "./actions/trial"
 export { playSpec, playLength, playTransition, startPlay, stopPlay } from "./actions/play"
-export {
-  isDirty,
-  askToLeave,
-  openTheme,
-  newTheme,
-  deleteTheme,
-  save,
-  applyBrandKit,
-} from "./actions/files"
+export { askToLeave, openTheme, newTheme, deleteTheme, save, applyBrandKit } from "./actions/files"
+export { isDirty } from "./dirty"
 export { readCache, measureAll, scheduleMeasure, cancelMeasure } from "./actions/readability"
 export type { SongPart } from "./actions/song"
 export {

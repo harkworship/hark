@@ -213,10 +213,10 @@ describe("empty service states", () => {
 describe("narrow panel headers", () => {
   // Below a set header width the words collapse to sr-only spans. The buttons
   // must keep their names for screen readers and a tooltip for the mouse.
-  it("On screen keeps the name of Clear slide", async () => {
+  it("On screen keeps the name of Remove", async () => {
     await show(<ProgramPanel />)
-    const b = button("Clear slide")!
-    expect(b.title).toBe("Clear slide")
+    const b = button("Remove")!
+    expect(b.title).toBe("Remove from the screen")
     expect(b.querySelector("span")!.className).toContain("@max-[304px]/controls:sr-only")
   })
 

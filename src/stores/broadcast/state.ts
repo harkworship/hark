@@ -12,6 +12,7 @@
  * `{ theme, verse, media }`.
  */
 import type { BroadcastTheme, VerseRenderData, MediaItem, Slide, CountdownState } from "@/types"
+import type { LogoUp } from "@/lib/logo"
 import type { TransitionSpec } from "@/types/transition"
 import type { StateCreator } from "zustand"
 
@@ -115,11 +116,20 @@ export interface ProgramState {
   stepProgramBuild: (delta: 1 | -1) => boolean
 }
 
-/** What Blank is holding, so pressing it again brings the same thing back. */
-export interface BlankState {
-  /** Keep Blank active even without a frame to restore, including after a timer ends. */
-  holdAutomatic: boolean
-  /** Holds the program while the screen is blacked, so `B` can restore it. */
+/**
+ * What stands between the item on screen and the room, one at a time. Under
+ * `black` and `logo` the item is moved to `preBlack*`, and the room sees
+ * nothing or the logo. Under `clear` it stays on Program, still on air, and
+ * only its background is drawn.
+ */
+export type Cover = "none" | "black" | "clear" | "logo"
+
+/** Blank, Clear and Logo, and what they are holding, so pressing one again brings the item back. */
+export interface CoverState {
+  cover: Cover
+  /** What the room sees while the cover is `logo`, and null at any other time. */
+  logoUp: LogoUp | null
+  /** Holds the program while the screen is blacked or shows the logo, so the same key can restore it. */
   preBlackProgram: VerseRenderData | null
   preBlackMedia: MediaItem | null
   /** Where a held video was, in seconds. The engine says, as it plays the clip. Null when unknown. */
@@ -133,8 +143,23 @@ export interface BlankState {
   preBlackSource: string | null
   /** Build cursor saved while blacked, restored with the program. */
   preBlackBuildStep: number
+  /** Clear was on when Blank was pressed, so a phone that lifts Blank does not bring the words back. */
+  preBlackCleared: boolean
   /** Black the live screen; press again to restore the previous program. */
   toggleBlack: () => void
+  /**
+   * Take everything but the background off the screen; press again to bring it
+   * back. Under Blank it brings the held item up already cleared. When there is
+   * nothing to clear the screen stays as it is, and the island says why, with
+   * a button for `logo` if the caller gives one.
+   */
+  toggleClear: (logo?: () => void) => void
+  /** Show the logo in the item's place, or this one in place of the logo that is up. */
+  showLogo: (logo: LogoUp) => void
+  /** Take the logo down and bring back the item it covers. */
+  hideLogo: () => void
+  /** The logo that is up moves on to its next slide, and round to the first again. */
+  nextLogoSlide: () => void
 }
 
 /** The theme designer and its draft. */
@@ -154,7 +179,7 @@ export interface DesignerState {
   discardDraft: () => void
 }
 
-export type BroadcastState = ThemesState & PreviewState & ProgramState & BlankState & DesignerState
+export type BroadcastState = ThemesState & PreviewState & ProgramState & CoverState & DesignerState
 
 /** One part of the store. It reads and writes the whole of it. */
 export type Part<T> = StateCreator<BroadcastState, [], [], T>

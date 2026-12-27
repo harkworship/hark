@@ -168,7 +168,8 @@ describe("TopBar", () => {
     act(() => blank().click())
     expect(useBroadcastStore.getState().programCountdown).toBeNull()
     expect(blank().getAttribute("aria-disabled")).toBe("false")
-    expect(blank().textContent).toBe("Show screens")
+    expect(blank().getAttribute("aria-pressed")).toBe("true")
+    expect(blank().title).toBe("Bring the screens back (B)")
     act(() => blank().click())
     expect(useBroadcastStore.getState().programCountdown).not.toBeNull()
   })
@@ -577,7 +578,7 @@ describe("TopBar", () => {
 
   it("edges the buttons on the canvas with the canvas edge, which is 3:1 on Booth", () => {
     const onCanvas = [
-      host.querySelector('[aria-keyshortcuts="B"]')!,
+      host.querySelector('[aria-label="Cover the screen"]')!,
       host.querySelector('[title="Screens"]')!,
       host.querySelector('[aria-label="Settings"]')!,
     ]
@@ -588,14 +589,13 @@ describe("TopBar", () => {
   })
 
   it("hides the button labels below 1440 px, where they would run under the island", () => {
-    // At 1440 the island's slot is 656 px, which leaves each side 360 px, room
-    // for the labelled buttons (about 350 px). Below that they turn into
-    // circles of 40 px.
-    const label = [...host.querySelectorAll("span")].find((s) => s.textContent === "Screens")!
-    expect(label.className).toContain("bar-tight:sr-only")
-    // The leading icon's own padding goes too, or it sits off centre in the circle.
-    const button = label.closest("button")!
-    expect(button.className).toContain("bar-tight:has-[>svg:first-child]:pl-0")
+    for (const name of ["Blank", "Clear"]) {
+      const label = [...host.querySelectorAll("span")].find((s) => s.textContent === name)!
+      expect(label.className).toContain("bar-tight:sr-only")
+      // Its icon stands in, and the title still names the button and its key.
+      expect(label.previousElementSibling!.className).toContain("bar-tight:contents")
+      expect(label.closest("button")!.title).toMatch(/\([BC]\)$/)
+    }
   })
 })
 
@@ -730,6 +730,7 @@ describe("Blank screen", () => {
         preBlackMedia: null,
         preBlackSlide: null,
         preBlackCountdown: null,
+        cover: "none",
       }),
     )
     expect(blank().getAttribute("aria-disabled")).toBe("true")
@@ -741,6 +742,35 @@ describe("Blank screen", () => {
     expect(invoke).toHaveBeenCalledWith("set_live_output", {
       payload: expect.objectContaining({ verse: null, media: null, slide: null, countdown: null }),
     })
+  })
+})
+
+describe("the Clear button", () => {
+  const cover = (what: "blank" | "clear") =>
+    host.querySelector<HTMLButtonElement>(`[data-slot="cover-${what}"]`)!
+  const pressed = () => [cover("blank"), cover("clear")].map((b) => b.getAttribute("aria-pressed"))
+  afterEach(() => act(() => useBroadcastStore.getState().clearProgram()))
+
+  it("is on by itself or not at all, beside Blank", () => {
+    act(() => useBroadcastStore.getState().clearProgram())
+    expect(cover("clear").getAttribute("aria-disabled")).toBe("true")
+    act(() =>
+      useBroadcastStore
+        .getState()
+        .setProgram({ reference: "John 3:16", segments: [{ text: "For God" }] }),
+    )
+    expect(cover("clear").getAttribute("aria-disabled")).toBe("false")
+    expect(pressed()).toEqual(["false", "false"])
+
+    act(() => cover("clear").click())
+    expect(pressed()).toEqual(["false", "true"])
+    act(() => cover("blank").click())
+    expect(pressed()).toEqual(["true", "false"])
+    act(() => cover("clear").click())
+    expect(pressed()).toEqual(["false", "true"])
+    act(() => cover("clear").click())
+    expect(pressed()).toEqual(["false", "false"])
+    expect(useBroadcastStore.getState().program?.reference).toBe("John 3:16")
   })
 })
 

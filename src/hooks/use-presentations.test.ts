@@ -117,7 +117,7 @@ function dropped(name: string, read?: () => Promise<ArrayBuffer>): File {
   return Object.assign(new File([], name), { arrayBuffer: read ?? words })
 }
 
-async function withApi(run: (api: ReturnType<typeof usePresentations>) => Promise<void>) {
+async function withApi(run: (api: ReturnType<typeof usePresentations>) => Promise<unknown>) {
   let api: ReturnType<typeof usePresentations>
   function Probe() {
     // eslint-disable-next-line react-hooks/globals -- the test reads the hook's result

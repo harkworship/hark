@@ -44,7 +44,7 @@ Use these words, and use them the same way every time.
 - **room** is everyone looking at the main screen. "Reaches the room" means it's on air.
 - **Preview** is the staging monitor. Only the operator sees it.
 - **On screen** is what the room sees now. Older code calls it program or live.
-- **take** or **Show** moves Preview to On screen. **Blank** hides the screen and keeps what was up; pressing it again brings the same item back.
+- **take** or **Show** moves Preview to On screen. **Blank** hides the screen and keeps what was up; pressing it again brings the same item back. **Clear** takes the words off and keeps the background, and pressing it again brings them back. Only one of the two is ever on.
 - **outputs** are the main screen (`live-output` window), the stage display (`stage-display` window) and the NDI feed.
 - **heard** means detection found something in the sermon: a verse, a hymn number or a song title. It opens a card in the island.
 - **island** is the notice area at the top centre. All operator messages go through it.

@@ -14,6 +14,7 @@ import { island } from "@/engine/island"
 import { micTest } from "@/engine/mic"
 import { useSettingsDialogStore, type SettingsSection } from "@/lib/settings-dialog"
 import { useTranscriptStore } from "@/stores/transcript-store"
+import { loadSettingsSections } from "@/test/settings-sections"
 import { SettingsDialog } from "./settings-dialog"
 
 /** The section's height at 1280x800, and where what opens starts in it. */
@@ -57,7 +58,7 @@ const grow = (to: number) =>
     sized.forEach((cb) => cb())
   })
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   vi.stubGlobal("ResizeObserver", FakeResizeObserver)
   tall = 48
@@ -68,6 +69,7 @@ beforeEach(() => {
   host = document.body.appendChild(document.createElement("div"))
   root = createRoot(host)
   act(() => root.render(<SettingsDialog />))
+  await loadSettingsSections()
 })
 
 afterEach(async () => {

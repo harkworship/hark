@@ -3,12 +3,9 @@
  * theme, tell saved from unsaved, save to disk, and move to another kind of
  * theme. The Slides parts it shares edit the scratch draft the store keeps.
  */
-import { create } from "zustand"
 import { useBroadcastStore } from "@/stores"
 import { summaryDeck } from "@/engine/summary-deck"
 import { flushPresentationThemes, usePresentationStore } from "@/stores/presentation-store"
-import type { SlideMaster } from "@/types/presentation"
-import { sameValue } from "@/lib/same-value"
 import { presentationThemes, resolvedSummaryId } from "@/lib/summary-theme"
 import { useSettingsStore } from "@/stores/settings-store"
 import { refocusIfLost } from "../slides/actions"
@@ -16,39 +13,12 @@ import { studioUi } from "../slides/studio-ui"
 import { releasePhotos } from "../theme/actions"
 import type { DesignerTab } from "../theme-kind"
 import { createSave } from "../theme-session"
+import { initial, isDirty, presThemeUi } from "./ui"
+
+export { isDirty, presThemeUi, themeIsDirty, usePresThemeUi } from "./ui"
 
 const ps = () => usePresentationStore.getState()
 const bs = () => useBroadcastStore.getState()
-
-interface PresThemeUi {
-  /**
-   * The master as it was opened or last saved. The draft is unsaved when it
-   * differs in value. Null for a new theme, which has never been saved.
-   */
-  savedMaster: SlideMaster | null
-  savedName: string
-  saving: "saving" | "failed" | null
-  /** The leave question, and what to do once it is answered. */
-  confirm: "leave" | null
-  afterLeave: (() => void) | null
-  /** The id of the theme the delete question is about. */
-  deleting: string | null
-}
-
-const initial: PresThemeUi = {
-  savedMaster: null,
-  savedName: "",
-  saving: null,
-  confirm: null,
-  afterLeave: null,
-  deleting: null,
-}
-
-export const usePresThemeUi = create<PresThemeUi>(() => ({ ...initial }))
-export const presThemeUi = {
-  set: (patch: Partial<PresThemeUi>) => usePresThemeUi.setState(patch),
-  get: () => usePresThemeUi.getState(),
-}
 
 /** Back to a clean Studio view. The clipboard stays, so copy works across studios. */
 export function resetView(): void {
@@ -87,24 +57,6 @@ function openDefault(kind: "presentation" | "summary"): void {
 /** The theme Studio's first open, unless a draft is already open. */
 export function openFirstTheme(kind: "presentation" | "summary" = "presentation"): void {
   if (ps().themeEditingId === null) openDefault(kind)
-}
-
-/** Unsaved when the master or the name is not what was opened or last saved, by value. */
-export function isDirty(): boolean {
-  const s = ps()
-  const ui = presThemeUi.get()
-  return themeIsDirty(s.draft?.master, s.themeDraftName, ui.savedMaster, ui.savedName)
-}
-
-/** The same test for a selector, which has the state and the saved copy in hand. */
-export function themeIsDirty(
-  master: SlideMaster | undefined,
-  name: string,
-  savedMaster: SlideMaster | null,
-  savedName: string,
-): boolean {
-  if (!master) return false
-  return !sameValue(master, savedMaster) || name !== savedName
 }
 
 /** Run `go` now, or once the leave question is answered when there are unsaved changes. */

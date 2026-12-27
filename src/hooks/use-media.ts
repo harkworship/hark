@@ -8,8 +8,8 @@ import type { ImportedMediaFile, MediaItem } from "@/types"
 import { fileBytes, sendFile } from "@/lib/file-bytes"
 import { errorText } from "@/lib/error-text"
 
-const IMAGE_EXTS = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif"]
-const VIDEO_EXTS = ["mp4", "webm", "mov", "mkv", "m4v"]
+export const IMAGE_EXTS = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif"]
+export const VIDEO_EXTS = ["mp4", "webm", "mov", "mkv", "m4v"]
 const MEDIA_EXTS = new Set([...IMAGE_EXTS, ...VIDEO_EXTS])
 
 // Dropped files have no path, so their bytes travel over IPC and the whole file
@@ -80,20 +80,23 @@ function refuse(files: File[]) {
 
 /**
  * Copy files into the library one at a time, so one that can't be copied
- * doesn't lose the others, and name the ones that didn't make it.
+ * doesn't lose the others, and name the ones that didn't make it. Returns the
+ * library items of those that did, also one that was there already.
  */
 async function addEach<T>(
   files: T[],
   nameOf: (file: T) => string,
   copy: (file: T) => Promise<ImportedMediaFile[]>,
-) {
+): Promise<MediaItem[]> {
   const added: MediaItem[] = []
+  const paths = new Set<string>()
   const failed: { name: string; why: string }[] = []
   const slow = slowImport()
   for (const file of files) {
     slow.now(nameOf(file))
     try {
       const copied = await copy(file)
+      copied.forEach((f) => paths.add(f.path))
       // One the library has already is left alone now, not at the end. By then
       // the operator may have deleted it, and it would come back with no file.
       const have = new Set(useMediaStore.getState().items.map((i) => i.path))
@@ -105,38 +108,40 @@ async function addEach<T>(
   }
   slow.end()
   if (added.length > 0) useMediaStore.getState().addItems(added)
-  if (failed.length === 0) return
-  const one = failed.length === 1
-  notify.error(`Couldn't import ${one ? failed[0]!.name : `${failed.length} files`}`, {
-    id: "media-import",
-    detail: one ? failed[0]!.why : `${failed.map((f) => f.name).join(", ")}. ${failed[0]!.why}`,
-  })
+  if (failed.length > 0) {
+    const one = failed.length === 1
+    notify.error(`Couldn't import ${one ? failed[0]!.name : `${failed.length} files`}`, {
+      id: "media-import",
+      detail: one ? failed[0]!.why : `${failed.map((f) => f.name).join(", ")}. ${failed[0]!.why}`,
+    })
+  }
+  return useMediaStore.getState().items.filter((i) => paths.has(i.path))
+}
+
+/** Copy the given file paths into the library (ignores non-media files). */
+export async function importMediaPaths(paths: string[]): Promise<MediaItem[]> {
+  const media = paths.filter(isMediaPath)
+  if (media.length > 0) forgetLast()
+  return addEach(
+    media,
+    (path) => path.split(/[\\/]/).pop() ?? path,
+    (path) => invoke("import_media", { paths: [path] }),
+  )
 }
 
 export function useMedia() {
   const items = useMediaStore((s) => s.items)
 
-  /** Copy the given file paths into the library (ignores non-media files). */
-  const importPaths = useCallback(async (paths: string[]) => {
-    const media = paths.filter(isMediaPath)
-    if (media.length > 0) forgetLast()
-    await addEach(
-      media,
-      (path) => path.split(/[\\/]/).pop() ?? path,
-      (path) => invoke("import_media", { paths: [path] }),
-    )
-  }, [])
-
   /** Open a file picker, copy the chosen files into the library, store them. */
   const importFiles = useCallback(async () => {
-    await importPaths(
+    await importMediaPaths(
       await pickFiles([
         { name: "Media", extensions: [...IMAGE_EXTS, ...VIDEO_EXTS] },
         { name: "Images", extensions: IMAGE_EXTS },
         { name: "Videos", extensions: VIDEO_EXTS },
       ]),
     )
-  }, [importPaths])
+  }, [])
 
   /** Import files dropped from the OS. They have no path, so send the bytes. */
   const importDroppedFiles = useCallback(async (files: File[]) => {
@@ -172,5 +177,5 @@ export function useMedia() {
     useMediaStore.getState().removeItem(id)
   }, [])
 
-  return { items, importFiles, importPaths, importDroppedFiles, present, remove }
+  return { items, importFiles, importPaths: importMediaPaths, importDroppedFiles, present, remove }
 }

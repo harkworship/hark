@@ -97,6 +97,10 @@ h1{font-size:32px;line-height:1.1;margin:0;font-weight:800;letter-spacing:-.02em
 .nav .n{flex:65}
 .row2{display:flex;gap:12px;margin-top:12px}
 .row2 .btn{flex:1}
+.row2.cov{gap:8px}
+.row2.cov .btn{min-height:56px}
+.row2.cov .cv{flex:1 1 0;min-width:0;flex-direction:column;gap:2px;padding:0;border-radius:18px;font-size:13px;line-height:1.2}
+.row2.cov .btn.go{flex:1.5 1 0;min-width:0}
 .hint{text-align:center;font-size:14px;margin:8px 0 0}
 .note{position:relative;margin:0 0 8px;border-radius:12px;padding:10px 14px;font-size:15px;background:#1e1606;color:var(--amber);border:1px solid #5a4210;flex:none}
 .note.calm{background:var(--raise);color:#ddd;border-color:var(--line)}
@@ -260,6 +264,9 @@ eye:'<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy=
 mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
 sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.900 4.900l1.400 1.400M17.700 17.700l1.400 1.400M4.900 19.100l1.400-1.400M17.700 6.300l1.400-1.400"/>',
 sq:'<rect x="4" y="4" width="16" height="16" rx="2"/>',
+blank:'<path d="M12 17v4M17 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 1.184-1.826M2 2l20 20M8 21h8M8.656 3H20a2 2 0 0 1 2 2v10a2 2 0 0 1-.293 1.042"/>',
+clear:'<path d="M4 7V4h16v3M5 20h6M13 4 8 20M15 15l5 5M20 15l-5 5"/>',
+logo:'<path d="M10 9h4M12 7v5M14 21v-3a2 2 0 0 0-4 0v3M18 9l3.520 2.147a1 1 0 0 1 .48.854V19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6.999a1 1 0 0 1 .48-.854L6 9M6 21V7a1 1 0 0 1 .376-.782l5-3.999a1 1 0 0 1 1.249.001l5 4A1 1 0 0 1 18 7v14"/>',
 l:'<path d="M15 18l-6-6 6-6"/>',r:'<path d="M9 6l6 6-6 6"/>',up:'<path d="M6 15l6-6 6 6"/>',down:'<path d="M6 9l6 6 6-6"/>',
 full:'<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',play:'<path d="M7 4.5v15l12-7.5z"/>',
 dots:'<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',
@@ -401,6 +408,7 @@ function onBlock(b){
   var nb=sbOf(j),ob=sbOf(old);
   if(nb&&(!ob||ob.title!==nb.title))say(nb.title+(nb.detail?". "+nb.detail:""));
   if(old&&(old.on_air!==j.on_air||old.blanked!==j.blanked))say(j.blanked?"Screen blanked":j.on_air&&!closed()?"On air":"Off air");
+  if(old&&!j.blanked&&coverOf(old)!==coverOf(j)&&(coverOf(j)||!old.blanked))say(j.logo?"Logo up":j.cleared?"Words cleared":old.logo?"Logo down":"Words back");
   if(old&&S.role!=="operator"&&!old.screen_closed!==!j.screen_closed)say(j.screen_closed?"The main screen is closed in Hark":"The main screen is open");
   if(S.screen==="app")render();
   if(re)startStream();
@@ -516,9 +524,9 @@ function send(cmd,val,after,fail){
   S.busy[k]=1;S.note=null;render();
   var req=Math.random().toString(36).slice(2,12)+Date.now().toString(36);
   var body={command:cmd,req:req};if(val!==undefined)body.value=val;
-  /* An unblank names the screen this phone showed, so a late one can't bring back
-     something the booth put up and hid meanwhile. */
-  if(cmd==="blank"&&S.snap)body.screen_rev=S.snap.screen_rev;
+  /* These can bring something back, so they name the screen this phone showed. A late
+     one then can't bring back something the booth put up and hid meanwhile. */
+  if((cmd==="blank"||cmd==="clear"||cmd==="logo")&&S.snap)body.screen_rev=S.snap.screen_rev;
   var dl=deadline(10000);
   fetch("/api/v1/control",{method:"POST",headers:hdrs({"Content-Type":"application/json"}),body:JSON.stringify(body),cache:"no-store",signal:dl.signal}).then(function(r){
     dl.done();
@@ -552,6 +560,9 @@ function isBusy(c,v){return S.busy[c+JSON.stringify(v==null?null:v)]?1:0}
 /* ---------- views ---------- */
 /* Closed in Hark, by the picture or by the status (preachers get only the status). The room sees nothing then, so no red. */
 function closed(){return S.picState==="closed"||!!(S.snap&&S.snap.screen_closed)}
+/* What keeps Next and Previous waiting: Blank, Clear or the logo. Empty when nothing does. */
+function coverOf(s){return s.blanked?"blank":s.logo?"logo":s.cleared?"clear":""}
+var WAITS={blank:"the booth shows the screen again",clear:"the booth brings the words back",logo:"the booth takes the logo down"};
 function stat(){return !S.ok?(Date.now()-S.lostAt>=20000?"offline":"retry"):"ok"}
 function render(){
   if(S.screen!=="app")return;
@@ -640,19 +651,30 @@ function heardCard(isOp){
 function preacherView(){
   var s=S.snap,h=topBar(false);
   if(!s)return h+bigWait();
-  var live=s.live,bl=s.blanked,nx=s.next,b="";
+  var live=s.live,bl=s.blanked,cv=coverOf(s),nx=s.next,b="";
   if(s.stage_message)b+='<section class="card msg" aria-label="From the booth">'+ic("timer")+'<div><small>From the booth</small><b>'+esc(s.stage_message)+'</b></div></section>';
   b+=live?'<section class="card grow'+(bl?" dim":"")+'" aria-label="On screen"><div class="hd">'+(bl?'<span class="hold"></span>Held behind Blank':(S.ok&&!closed()?'<i></i>':"")+'On screen')+'<em>'+esc(slideOf(live))+'</em></div><h2>'+esc(live.title)+'</h2>'+(live.text?'<p class="tx">'+esc(live.text)+'</p>':"")+segs(live)+'</section>':
     '<section class="card grow"><div class="hd">On screen</div><p class="empty">Nothing on screen.</p></section>';
   b+=heardCard(false);
   b+=nx?'<section class="card next small" aria-label="Up next"><div class="hd">Up next</div><h3>'+esc(nx.title)+'</h3>'+(nx.text?'<p class="tx">'+esc(nx.text)+'</p>':"")+'</section>':
-    live?'<section class="card next small"><div class="hd">Up next</div><p class="empty">'+(live.slide_count?"This is the last "+partName(live).toLowerCase()+" of this item.":"Nothing more in this item.")+'</p></section>':"";
-  var foot=(bl?'<p class="hint">Next and Previous wait until the booth shows the screen again.</p>':"")+
+    live&&!s.logo?'<section class="card next small"><div class="hd">Up next</div><p class="empty">'+(live.slide_count?"This is the last "+partName(live).toLowerCase()+" of this item.":"Nothing more in this item.")+'</p></section>':"";
+  var foot=(cv?'<p class="hint">Next and Previous wait until '+WAITS[cv]+'.</p>':"")+
    (s.policy&&s.policy.preacher_blank?'<div style="padding-top:8px">'+blankBtn(bl)+'</div>':"")+
-   '<div class="nav">'+btn("out p","prev",null,"Previous",bl,"l","prev")+btn("go n","next",null,"Next",bl,"r","next")+'</div>';
+   '<div class="nav">'+btn("out p","prev",null,"Previous",!!cv,"l","prev")+btn("go n","next",null,"Next",!!cv,"r","next")+'</div>';
   return h+banner()+'<div class="scroll'+(S.ok?"":" grey")+'">'+b+'</div><div class="dock">'+foot+'</div>';
 }
 function blankBtn(bl){return btn(bl?"sel sm":"out sm","blank",null,bl?"Show screens":"Blank screen",false,bl?"eye":"sq","blank",!bl)}
+/* Blank, Clear and Logo as on the computer: the white one is in use, and pressing it again
+   brings the item back. A Hark from before Clear and Logo sends neither and keeps its one button. */
+function hasCovers(s){return typeof s.cleared==="boolean"&&typeof s.logo==="boolean"}
+function covBtn(cmd,label,on){
+  return btn((on?"sel":"out")+" cv",cmd,null,label,false,cmd,cmd,!on).replace("<button ",'<button aria-pressed="'+on+'" ');
+}
+function covBtns(s){return covBtn("blank","Blank",!!s.blanked)+covBtn("clear","Clear",s.cleared)+covBtn("logo","Logo",s.logo)}
+function covHint(s){
+  var c=coverOf(s);if(!c)return"";
+  return '<p class="hint">'+(c==="logo"?"Your logo is up. Tap Logo to take it down.":c==="clear"?"The words are cleared. Tap Clear to bring them back.":hasCovers(s)?"Screen is blanked. Tap Blank to bring it back.":"Screen is blanked. Tap Show screens to bring it back.")+'</p>';
+}
 function bigWait(){var st=stat();return '<div class="big"><b>'+(st!=="offline"?"Connecting…":S.away?"Hark isn't connected":"Can't reach Hark")+'</b><span>'+(st!=="offline"?"Waiting for Hark.":S.away?AWAY:"Check this phone's Wi-Fi or data.")+'</span></div>'}
 /* Hark answers 503 when its remote is off, or through the relay when Hark is closed or restarted. A restart needs a new code. */
 var AWAY="Check Hark is open with the phone remote on. If Hark was restarted, ask the booth for a new code.";
@@ -702,7 +724,7 @@ function wordsBox(air,bl,it){
   return '<div class="pic words'+(air?" air":"")+'"><div class="wd">'+top+(it?'<b>'+esc(it.title)+'</b>'+(it.text?'<p>'+esc(it.text)+'</p>':""):'<p>Nothing on screen.</p>')+'</div></div>';
 }
 function fullView(s){
-  var bl=s.blanked,air=s.on_air&&!bl&&S.ok&&!closed(),it=s.live,off=bl||!S.ok,box;
+  var bl=s.blanked,air=s.on_air&&!bl&&S.ok&&!closed(),it=s.live,off=!!coverOf(s)||!S.ok,box;
   // With no picture of this screen (Blank, closed, or one not come yet) the words show.
   if(closed()||bl||!S.picUrl||S.picState!=="ok")box=wordsBox(air,bl,it);
   else box=picBox(air,false,it).replace(/<button class="fs"[^]*?<\/button>/,"");
@@ -714,13 +736,13 @@ function fullView(s){
 function operatorView(){
   var s=S.snap,h=topBar(true);
   if(!s)return h+bigWait();
-  var bl=s.blanked,sc=s.schedule,items=sc&&sc.items||[],b="";
+  var bl=s.blanked,cv=!!coverOf(s),sc=s.schedule,items=sc&&sc.items||[],b="";
   b+=heardCard(true);
   b+=liveCard(s);
   b+=card("Preview",s.preview,"pv");
-  var foot='<div class="nav">'+btn("out p","prev",null,"Previous",bl,"l","prev")+btn("out n","next",null,"Next",bl,"r","next")+'</div>'+
-   '<div class="row2">'+blankBtn(bl)+btn("go","show",null,"Show",bl||!s.can_show,"screen","show")+'</div>'+
-   (bl?'<p class="hint">Screen is blanked. Tap Show screens to bring it back.</p>':"")+
+  // Above the buttons, so none of them moves under the thumb as it comes and goes.
+  var foot=covHint(s)+'<div class="nav">'+btn("out p","prev",null,"Previous",cv,"l","prev")+btn("out n","next",null,"Next",cv,"r","next")+'</div>'+
+   '<div class="row2'+(hasCovers(s)?" cov":"")+'">'+(hasCovers(s)?covBtns(s):blankBtn(bl))+btn("go","show",null,"Show",bl||!s.can_show,"screen","show")+'</div>'+
    '<div class="docks">'+(items.length?'<button class="sched" data-a="sheet" aria-haspopup="dialog">'+ic("list")+'Schedule<em>'+(sc.index!=null?(sc.index+1)+" of ":"")+items.length+'</em>'+ic(S.sheet?"down":"up")+'</button>':"")+
    '<button class="sched find" data-a="find" aria-haspopup="dialog">'+ic("search")+'Search</button></div>';
   return h+banner()+'<div class="scroll'+(S.ok?"":" grey")+'">'+b+'</div><div class="dock">'+(S.endSheet&&sermonOf()&&sermonOf().on?endSheet(sermonOf()):"")+foot+'</div>'+(S.sheet&&items.length?sheet(items,bl):"")+(S.full&&s.live?fullView(s):"");
@@ -909,6 +931,8 @@ document.addEventListener("click",function(e){
   else if(a==="show")send("show",S.snap?S.snap.preview_rev:undefined);
   else if(a==="prev"||a==="next")send(a);
   else if(a==="blank")send("blank",!(S.snap&&S.snap.blanked));
+  else if(a==="clear")send("clear",!(S.snap&&S.snap.cleared));
+  else if(a==="logo")send("logo",!(S.snap&&S.snap.logo));
   else if(a==="pvh")send("preview_heard",id);
   else if(a==="sh")send("show_heard",id);
   else if(a==="nn"){S.hidden={id:id};render()}
@@ -917,7 +941,7 @@ document.addEventListener("click",function(e){
   else if(a==="cue")send("cue_item",id,function(){S.sheet=false;render()});
   else if(a==="full")openFull();
   else if(a==="fullx")closeFull();
-  if(a!=="menu"&&a!=="sheet"&&a!=="cue"&&a!=="prev"&&a!=="next"&&a!=="show"&&a!=="blank"&&a!=="pvh"&&a!=="sh"&&a!=="nn")render();
+  if(a!=="menu"&&a!=="sheet"&&a!=="cue"&&a!=="prev"&&a!=="next"&&a!=="show"&&a!=="blank"&&a!=="clear"&&a!=="logo"&&a!=="pvh"&&a!=="sh"&&a!=="nn")render();
 });
 document.addEventListener("keydown",function(e){
   var tg=e.target,tn=tg&&tg.tagName;
@@ -926,10 +950,12 @@ document.addEventListener("keydown",function(e){
   if(e.key==="Escape"&&(S.sheet||S.menu||S.endSheet)){S.sheet=S.menu=S.endSheet=false;render();return}
   if(S.screen!=="app"||!S.snap||!S.ok||e.ctrlKey||e.metaKey||e.altKey)return;
   if(tn==="INPUT"||tn==="TEXTAREA"||S.sheet||F.open)return;
-  var k=e.key,btnFocus=tn==="BUTTON",bl=S.snap.blanked;
-  if(k==="ArrowRight"||k==="PageDown"||(k===" "&&!btnFocus)){e.preventDefault();if(!bl)send("next")}
-  else if(k==="ArrowLeft"||k==="PageUp"){e.preventDefault();if(!bl)send("prev")}
+  var k=e.key,btnFocus=tn==="BUTTON",bl=S.snap.blanked,cv=coverOf(S.snap),op=S.role==="operator"&&hasCovers(S.snap);
+  if(k==="ArrowRight"||k==="PageDown"||(k===" "&&!btnFocus)){e.preventDefault();if(!cv)send("next")}
+  else if(k==="ArrowLeft"||k==="PageUp"){e.preventDefault();if(!cv)send("prev")}
   else if((k==="b"||k==="B")&&(S.role==="operator"||(S.snap.policy&&S.snap.policy.preacher_blank))){e.preventDefault();send("blank",!bl)}
+  else if((k==="c"||k==="C")&&op){e.preventDefault();send("clear",!S.snap.cleared)}
+  else if((k==="l"||k==="L")&&op){e.preventDefault();send("logo",!S.snap.logo)}
 });
 /* Full screen picture: ask the browser for real full screen and landscape, but the overlay works without either (iPhone refuses both). */
 function openFull(){

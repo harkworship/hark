@@ -7,11 +7,13 @@ import {
   conflictOf,
   formatBinding,
   reservedReason,
+  resolveBindings,
   type ActionId,
   type Binding,
 } from "@/lib/hotkeys"
 import { currentBindings, hotkeys, keyLabel, useBindings } from "@/lib/hotkeys-live"
 import { ALT, MOD } from "@/lib/keys"
+import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useSettingsStore } from "@/stores/settings-store"
 import { Card, CardHead, Rule, SectionHead } from "./parts"
 
@@ -28,11 +30,19 @@ type Note = { id: ActionId; text: string; swap?: { binding: Binding; other: Acti
 export function ShortcutsSection() {
   const bindings = useBindings()
   const overrides = useSettingsStore((s) => s.hotkeys)
-  const [recording, setRecording] = useState<ActionId | null>(null)
+  const recording = useSettingsDialogStore((s) => s.changingKey)
   const [note, setNote] = useState<Note | null>(null)
   const changeButtons = useRef(new Map<ActionId, HTMLButtonElement>())
 
   const changed = ACTION_IDS.filter((id) => overrides[id] !== undefined)
+
+  // The island can open Settings already waiting for a key, so focus comes to the row.
+  useEffect(() => {
+    if (recording) changeButtons.current.get(recording)?.focus()
+  }, [recording])
+
+  const setRecording = (changingKey: ActionId | null) =>
+    useSettingsDialogStore.setState({ changingKey })
 
   const stop = (id: ActionId) => {
     setRecording(null)
@@ -65,13 +75,20 @@ export function ShortcutsSection() {
       setNote({ id, text: reason })
       return
     }
-    const other = conflictOf(id, binding, currentBindings())
+    const now = currentBindings()
+    const other = conflictOf(id, binding, now)
     if (other) {
-      setNote({
-        id,
-        text: `${formatBinding(binding)} already does “${ACTIONS[other].label}”.`,
-        swap: { binding, other },
-      })
+      const taken = `${formatBinding(binding)} already does “${ACTIONS[other].label}”.`
+      // With no key to give in return, the other can only go back to its own.
+      const own = formatBinding(resolveBindings({})[other])
+      if (now[id].key) setNote({ id, text: taken, swap: { binding, other } })
+      else if (overrides[other] === undefined) setNote({ id, text: `${taken} Press another key.` })
+      else
+        setNote({
+          id,
+          text: `${taken} Swapping puts that back on ${own}.`,
+          swap: { binding, other },
+        })
       stop(id)
       return
     }
@@ -215,8 +232,10 @@ function Row({
             >
               Press the new key
             </span>
-          ) : (
+          ) : binding.key ? (
             <Keycap>{formatBinding(binding)}</Keycap>
+          ) : (
+            <span className="text-compact text-text-2">No key</span>
           )}
           <Button
             ref={buttonRef}

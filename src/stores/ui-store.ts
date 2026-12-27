@@ -22,6 +22,10 @@ interface UiState {
   screensMenu: boolean
   openScreensMenu: () => void
   closeScreensMenu: () => void
+  /** The Logo window is open. */
+  logoOpen: boolean
+  openLogo: () => void
+  closeLogo: () => void
 }
 
 export const useUiStore = create<UiState>((set) => ({
@@ -36,4 +40,7 @@ export const useUiStore = create<UiState>((set) => ({
   screensMenu: false,
   openScreensMenu: () => set({ screensMenu: true }),
   closeScreensMenu: () => set({ screensMenu: false }),
+  logoOpen: false,
+  openLogo: () => set({ logoOpen: true }),
+  closeLogo: () => set({ logoOpen: false }),
 }))

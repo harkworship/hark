@@ -109,7 +109,7 @@ beforeEach(async () => {
     ],
   })
   useScheduleStore.setState({ items: [], liveItem: null })
-  useBroadcastStore.setState({ program: null, preBlackProgram: null })
+  useBroadcastStore.setState({ program: null, preBlackProgram: null, cover: "none" })
   useOutputStore.setState({ outputOpen: true })
   useSettingsStore.setState({ confidenceThreshold: 0.8 })
   useSongDetectionStore.getState().clearSongDetections()

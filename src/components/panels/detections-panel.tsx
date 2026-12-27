@@ -27,6 +27,7 @@ import {
   useSettingsStore,
   useSongDetectionStore,
 } from "@/stores"
+import { isCleared } from "@/stores/broadcast-store"
 import { useReachesRoom } from "@/stores/reaches-room"
 import { keyOf as songKey } from "@/stores/song-detection-store"
 import {
@@ -257,6 +258,7 @@ const DetectionRow = memo(function DetectionRow({
   const heardAt = useDetectionStore((s) => s.heardAt[detection.verse_ref])
   const shown = useDetectionStore((s) => s.shownAt[detection.verse_ref] !== undefined)
   const onAir = useBroadcastStore((s) => verseOnAir(detection, s.program))
+  const cleared = useBroadcastStore(isCleared)
   const translation = useTranslationAbbr(detection.translation_id)
 
   return (
@@ -266,7 +268,7 @@ const DetectionRow = memo(function DetectionRow({
       meta={translation}
       heardAt={heardAt}
       newest={newest}
-      state={onAir ? "on-air" : shown ? "shown" : "show"}
+      state={onAir && !cleared ? "on-air" : onAir || shown ? "shown" : "show"}
       source={detection.source}
       confidence={detection.confidence}
       onCue={() => void cueHeardVerse(detection)}
@@ -288,6 +290,7 @@ const SongDetectionRow = memo(function SongDetectionRow({
   const heardAt = useSongDetectionStore((s) => s.heardAt[key])
   const shown = useSongDetectionStore((s) => s.shownAt[key] !== undefined)
   const onAir = useBroadcastStore((s) => songOnAir(detection, s.program))
+  const cleared = useBroadcastStore(isCleared)
 
   const handleSchedule = async () => {
     // Detections only carry metadata, so fetch the full song with its stanzas.
@@ -308,7 +311,7 @@ const SongDetectionRow = memo(function SongDetectionRow({
       meta={detection.collection}
       heardAt={heardAt}
       newest={newest}
-      state={onAir ? "on-air" : shown ? "shown" : "show"}
+      state={onAir && !cleared ? "on-air" : onAir || shown ? "shown" : "show"}
       source={detection.source}
       confidence={detection.confidence}
       onCue={() => void cueHeardSong(detection)}

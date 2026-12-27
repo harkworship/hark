@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
-import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import { roomSees, useBroadcastStore } from "@/stores/broadcast-store"
 import { useNdiFeeds, type NdiFeed } from "@/stores/ndi-store"
 import {
   mainUnplaced,
@@ -192,7 +192,7 @@ async function show(screen: Screen, display?: Display, confirm = false): Promise
   // is empty and the room has a frame from before a reload: moving the
   // window must not blank it. Black or a Take clears that frame.
   const b = useBroadcastStore.getState()
-  if (screen === "live" && !hidden && (isOnAir(b) || !keepFrame)) void b.syncProgramToOutput()
+  if (screen === "live" && !hidden && (roomSees(b) || !keepFrame)) void b.syncProgramToOutput()
   // The window changed while the command ran (the window manager hid it, say),
   // so the reply is out of date. Ask the backend instead.
   if (seen !== changes[screen]) refreshScreen(screen)

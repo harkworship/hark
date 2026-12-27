@@ -142,12 +142,15 @@ function pptxOpener(): (file: DeckFile) => Promise<Imported> {
   }
 }
 
-/** Import these files into the library and say how it went. Other kinds of file are skipped. */
-export async function importDecks(files: DeckFile[]): Promise<void> {
+/**
+ * Import these files into the library and say how it went. Other kinds of file are skipped.
+ * Returns the decks that came in.
+ */
+export async function importDecks(files: DeckFile[]): Promise<Presentation[]> {
   // Hark's own decks first: PowerPoint can take a while over the others.
   const harkpres = files.filter((f) => isKind(f, "harkpres"))
   const all = [...harkpres, ...files.filter((f) => isKind(f, "pptx"))]
-  if (all.length === 0) return
+  if (all.length === 0) return []
   const openPptx = pptxOpener()
   const imported: Imported[] = []
   const failed: { name: string; why: string }[] = []
@@ -166,10 +169,10 @@ export async function importDecks(files: DeckFile[]): Promise<void> {
     }
   }
   busy.done()
-  if (imported.length > 0) {
-    usePresentationStore.getState().addItems(imported.map((i) => i.deck))
-  }
+  const decks = imported.map((i) => i.deck)
+  if (decks.length > 0) usePresentationStore.getState().addItems(decks)
   report(imported, failed)
+  return decks
 }
 
 const presentations = (n: number) => `${n} presentation${n === 1 ? "" : "s"}`

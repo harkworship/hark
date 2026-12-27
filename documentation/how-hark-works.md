@@ -39,9 +39,9 @@ From left to right:
 - **Name and date.** "Hark" over today's date. A window under 1280 px wide leaves them out.
 - **Desk button.** Shows the active desk, like "Main". It opens the desk menu with thumbnails, Alt+1 to Alt+9 shortcuts, Edit layout (Alt+E), New desk and Manage desks.
 - **The island**, centred. See the next section.
-- **More, Remote, Blank screen, Screens and the Settings gear**, on the right. More holds the countdown, the theme designer and the Light or Booth switch. Remote shows while the phone server runs, with how many phones are connected. Blank screen reads "Show screens" while the room is blanked.
+- **More, Remote, Blank, Clear and Logo, Screens and the Settings gear**, on the right. More holds the countdown, the theme designer and the Light or Booth switch. Remote shows while the phone server runs, with how many phones are connected. Blank, Clear and Logo are one group, and the white one is in use. In a window under 1440 pixels wide they are icons, and under 1280 Settings moves into More.
 
-In edit mode the right side becomes Blank screen, Add piece and Done. Blank screen stays there in every mode so the operator can clear the room in a hurry.
+In edit mode the right side becomes Blank, Clear and Logo, Add piece and Done. The three stay there in every mode so the operator can cover the room in a hurry.
 
 ### The island
 
@@ -59,7 +59,7 @@ The island is as wide as what it holds, and sits centred in the top bar. In a na
 |---|---|
 | Off | The mic is off. The room status still shows. |
 | Listening | The normal resting state. |
-| On air | Something is in the room. |
+| On air | Something is in the room. While its words are cleared, the title reads "Words cleared", and while your logo is up it reads "Logo". |
 | Blank | The room screens are blanked. |
 | Heard | Hark heard a verse, a hymn number or a song title. The island opens into a card under the status row: reference, a pager when there are several, a countdown, a quote of up to three lines, and Not now, Preview and Show (Shift+Enter). For a hymn, the reference reads "Hymn 250" and the quote holds the title and first line. See [Hymns and songs](#hymns-and-songs). |
 | Shown | Brief confirmation after Show. |
@@ -80,7 +80,7 @@ The standard pieces:
 - **Transcript.** What the preacher has said, with verse references in Glacier. Its ··· menu starts and stops listening and Sermon mode, like the buttons in the island.
 - **Live captions.** One line of what Hark is hearing right now.
 - **Preview.** What's queued up next. Its Show button (Enter) is the main Glacier action on the screen. Nothing goes to the room without passing through here, apart from Show on a heard verse.
-- **On screen.** What the room sees right now, with a red outline and an "On air" chip. The footer has Clear slide. Use the On screen list in Slides or the Up and Down keys to step what the room sees.
+- **On screen.** What the room sees right now, with a red outline and an "On air" chip. The footer has Remove. While the words are cleared, the chip reads "On air · words cleared" and the footer says which key brings them back. Use the On screen list in Slides or the Up and Down keys to step what the room sees.
 - **Search.** One field that opens the finder. A taller piece shows the library's Slides, Songs and Media under it. See [Finding things](#finding-things).
 - **Slides.** Two lists side by side. In Preview (white dot) lists the parts of the cued item, with the held part outlined in white. On screen (red dot) lists the parts of the live item, with the part the room sees outlined in red. A part is a slide, a stanza, a page of a passage, or a verse: a single verse opens into its chapter, so the operator can read on. A click on the left cues that part and a double-click shows it. A click on the right puts that part on screen at once. When only one side has anything, its list fills the piece.
 - **Heard today.** Every verse and song Hark has heard, newest first, with the words, the time and the translation or hymnal. A guess goes under anything Hark heard for sure in the 20 seconds before it, so Alt+Enter shows the sure one. A row says "Maybe" when Hark isn't sure of it, as its card does. A sentence that fits several verses lists only the best one. Rows show "On air" or a Show button, with "Shown" beside the button once they have been on screen.
@@ -109,7 +109,11 @@ If automatic showing is on (Settings, Verse detection), a sure verse or hymn can
 
 A passage said aloud ("Romans 8, 1 to 11") comes up as one card titled with the passage, quoting its first verse. Preview and Show take the whole passage, and the schedule gets it as one item. Verses of one chapter said close together ("Matthew 5:3, 5 and 9") make one passage too. A range said past the end of the chapter stops at its last verse. A chapter said without a verse ("Psalm 23") comes up titled with the chapter, and Preview and Show work on its verse 1. It never goes on screen by itself, even with automatic showing on, and a verse heard next refines its schedule item instead of adding another. While a passage is on screen, a verse read from inside it opens no card, since the operator can page to it; with automatic showing on, the passage moves to the page holding that verse.
 
-Blank screen (B by default) hides the room screen without losing what was on air. Blank also pauses automatic showing, even if the screen was already empty. Hark still offers heard items on the card. While it's hidden, the On screen list in Slides says what B brings back ("Screen is blank. B brings John 3:16 back."). Press B again to resume and bring back that item. A video goes on from where it was. Showing something else, from Preview, a Heard card or Heard today, replaces it.
+Blank (B by default) hides the room screen without losing what was on air. Blank also pauses automatic showing, even if the screen was already empty. Hark still offers heard items on the card. While it's hidden, the On screen list in Slides says what B brings back ("Screen is blank. B brings John 3:16 back."). Press B again to resume and bring back that item. A video goes on from where it was. Showing something else, from Preview, a Heard card or Heard today, replaces it.
+
+Clear (C by default) takes the words off the room screen and keeps the background, which goes on moving. Press C again and the words come back as they were. It works on a verse, a song, a slide, a sermon summary and a countdown, whose count runs on underneath. A picture, a video or a slide that is one whole picture has no separate words, so the room stays as it is and Hark offers Blank or Logo. Blank, Clear and Logo are never on together, and pressing another one switches straight to it. Clear pauses automatic showing as Blank does. Up and Down wait until the words are back, and Hark says so. Show puts new words up as usual, and Remove takes everything off. The stage display keeps the words, under "Room: words cleared". The NDI feed sends the background alone, or nothing when the feed is see-through.
+
+Logo (L by default) puts your logo up in the room in place of what was there. Press L again and that item comes back as it was, or the logo comes down if nothing was there. The logo can be a picture, a video or a presentation from your Library. Choose it in Set up screens, or with Use as logo on a picture, video or presentation in the Library. A video loops with its sound off unless you turn it on. A presentation starts at its first slide and goes round, 10 seconds a slide unless you change it. Choosing, changing or removing the logo never changes the room: while the old one is up it stays up until you press Show new logo. Logo pauses automatic showing, and Up and Down wait until it is down. The stage display keeps its words, under "Room: logo", and the NDI feed sends nothing while the logo is up.
 
 These are the keys as Hark ships them (Cmd in place of Ctrl on a Mac). Settings, Shortcuts changes most of them. Space and Enter, Alt+1 to Alt+9 and Escape are fixed.
 
@@ -121,6 +125,8 @@ These are the keys as Hark ships them (Cmd in place of Ctrl on a Mac). Settings,
 | Previous or next schedule item, into Preview | PgUp / PgDn |
 | First or last part on screen | Home or End |
 | Blank screen | B |
+| Clear the words | C |
+| Show your logo | L |
 | Show a heard verse | Shift+Enter |
 | Show the top of Heard today | Alt+Enter (Option on a Mac) |
 | Start or end the sermon | Alt+S |

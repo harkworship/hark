@@ -38,7 +38,7 @@ describe("the tour's stops", () => {
   it("lists the keys each stop is about, with the default labels", () => {
     const keys = (id: string) => TOUR_STEPS.find((s) => s.id === id)!.keys!().flatMap((r) => r.keys)
     expect(keys("schedule")).toEqual(["PgUp", "PgDn"])
-    expect(keys("preview")).toEqual(["Space", "B"])
+    expect(keys("preview")).toEqual(["Space", "B", "C"])
     expect(keys("heard")).toEqual(["Shift Enter", "Alt Enter"])
     expect(keys("finder")).toEqual(["Ctrl K", "Ctrl J", "Ctrl L"])
     expect(keys("slides")).toEqual(["←", "→", "↑", "↓", "Home", "End"])

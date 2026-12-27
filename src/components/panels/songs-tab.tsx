@@ -21,6 +21,7 @@ import type { ScheduleSlide } from "@/types/schedule"
 import { visibleHymnals } from "@/lib/hymnal-visibility"
 import { sayAdded, songIn } from "@/search/actions"
 import { closeSong, openSong, presentSlide, songActions } from "@/search/songs"
+import { isCleared } from "@/stores/broadcast-store"
 import { useReachesRoom } from "@/stores/reaches-room"
 import { useSongStore } from "@/stores/song-store"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -241,6 +242,7 @@ function OpenSong({ song }: { song: Song }) {
   const familySibling = useSongStore((s) => s.familySibling)
   const { slides, liveSectionIndex, previewSectionIndex } = useOpenSong(song)
   const roomOff = !useReachesRoom()
+  const cleared = useBroadcastStore(isCleared)
   const again = useScheduleStore((s) => songIn(s.items, song))
   return (
     <>
@@ -277,6 +279,7 @@ function OpenSong({ song }: { song: Song }) {
             slide={slide}
             live={idx === liveSectionIndex}
             roomOff={roomOff}
+            cleared={cleared}
             inPreview={idx === previewSectionIndex}
             onCue={() => presentSlide(idx)}
           />
@@ -290,6 +293,7 @@ function StanzaButton({
   slide,
   live,
   roomOff,
+  cleared,
   inPreview,
   onCue,
 }: {
@@ -297,6 +301,8 @@ function StanzaButton({
   live: boolean
   /** No screen is on, so a live stanza is amber and not red. */
   roomOff: boolean
+  /** The words are cleared, so a live stanza is not red: the room does not see it. */
+  cleared: boolean
   inPreview: boolean
   onCue: () => void
 }) {
@@ -312,7 +318,9 @@ function StanzaButton({
         live
           ? roomOff
             ? "border-warning bg-warning/10"
-            : "border-live bg-live/10"
+            : cleared
+              ? "border-off"
+              : "border-live bg-live/10"
           : inPreview
             ? "border-sel-edge/50 bg-sel/10"
             : "border-hairline hover:bg-control-hover",
@@ -327,10 +335,10 @@ function StanzaButton({
             title={roomOff ? ROOM_OFF_WHY : undefined}
             className={cn(
               "text-2xs font-semibold tracking-wider uppercase",
-              roomOff ? "text-warning" : "text-live",
+              roomOff ? "text-warning" : cleared ? "text-text-2" : "text-live",
             )}
           >
-            {roomOff ? "Screen off" : "Live"}
+            {roomOff ? "Screen off" : cleared ? "Cleared" : "Live"}
           </span>
         ) : (
           inPreview && (

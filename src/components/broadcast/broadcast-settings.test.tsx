@@ -38,6 +38,8 @@ import { useOutputStore } from "@/stores/output-store"
 import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
 import { mainSwitch } from "@/engine/main-switch"
 import { useBroadcastStore } from "@/stores"
+import { newLogo } from "@/lib/logo"
+import { usePresentationStore } from "@/stores/presentation-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useUiStore } from "@/stores/ui-store"
 import { availableMonitors, currentMonitor } from "@tauri-apps/api/window"
@@ -440,6 +442,25 @@ describe("the Set up screens window", () => {
     expect(document.getElementById("screens-pane-title")?.textContent).toBe("Main screen")
     expect(document.querySelector('[role="tabpanel"]')).toBeTruthy()
     expect(document.querySelector('[aria-label="Display for Main screen"]')).toBeTruthy()
+  })
+
+  it("names the logo beside the other looks, and opens its window", async () => {
+    const logo = () => document.getElementById("screens-logo")!
+    await openScreens()
+    expect(logo().textContent).toBe("Choose a logo")
+    await act(async () => {
+      usePresentationStore.getState().openNew()
+      usePresentationStore.getState().setTitle("Easter welcome")
+      usePresentationStore.getState().saveEditor()
+      usePresentationStore.getState().closeEditor()
+      const deck = usePresentationStore.getState().items.find((d) => d.title === "Easter welcome")!
+      useSettingsStore.setState({ logo: newLogo("presentation", deck.id) })
+    })
+    expect(logo().textContent).toBe("Easter welcome")
+    await act(async () => logo().click())
+    expect(useUiStore.getState().logoOpen).toBe(true)
+    useSettingsStore.setState({ logo: null })
+    useUiStore.getState().closeLogo()
   })
 
   it("opens on the screen it was asked for", async () => {

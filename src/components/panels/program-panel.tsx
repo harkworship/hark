@@ -18,7 +18,7 @@ import {
   RoomOffTag,
 } from "@/components/ui/monitor"
 import { useBroadcastStore, useScheduleStore } from "@/stores"
-import { isOnAir, programTheme } from "@/stores/broadcast-store"
+import { isLogoUp, isOnAir, roomSees } from "@/stores/broadcast-store"
 import { programShowsItem } from "@/stores/schedule-store"
 import { roomKeptFrame, roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useUiStore } from "@/stores/ui-store"
@@ -27,10 +27,11 @@ import { isNonWide } from "@/lib/screen-geometry"
 import { totalClickSteps } from "@/lib/element-builds"
 import { visibleSlides } from "@/lib/presentation-migrate"
 import { slidesForItem } from "@/lib/schedule-slides"
+import { useRoomPicture } from "@/hooks/use-room-picture"
 import { useSlideFit } from "@/hooks/use-slide-fit"
 import { transitionDurationSeconds } from "@/lib/transition"
 import { placeOf } from "./slide-strip/parts"
-import { useBlankNote } from "./slide-strip/sides"
+import { useCoverNote, useHeldNote } from "./slide-strip/sides"
 import { MonitorIcon, MonitorOffIcon, XIcon } from "lucide-react"
 
 /** Turning Main off asks first, and the Screens menu holds the question. */
@@ -45,18 +46,18 @@ function switchMain(on: boolean) {
  * window, and Blank blacks it out without closing it.
  */
 export function ProgramPanel() {
-  const theme = useBroadcastStore(programTheme)
+  const picture = useRoomPicture()
   const songTheme = useBroadcastStore((s) => s.themes.find((t) => t.id === s.songThemeId))
   const program = useBroadcastStore((s) => s.program)
-  const programMedia = useBroadcastStore((s) => s.programMedia)
   const programSlide = useBroadcastStore((s) => s.programSlide)
-  const programCountdown = useBroadcastStore((s) => s.programCountdown)
   const programBackgroundKey = useBroadcastStore((s) => s.programBackgroundKey)
   const programForegroundKey = useBroadcastStore((s) => s.programForegroundKey)
   const programTransition = useBroadcastStore((s) => s.programTransition)
   const programBuildStep = useBroadcastStore((s) => s.programBuildStep)
 
-  const onAir = isOnAir({ program, programMedia, programSlide, programCountdown })
+  const onAir = useBroadcastStore(isOnAir)
+  const logo = useBroadcastStore(isLogoUp)
+  const seen = useBroadcastStore(roomSees)
 
   const liveItem = useScheduleStore((s) => s.liveItem)
   // The live item stays as the cursor under a countdown or anything else shown
@@ -79,10 +80,11 @@ export function ProgramPanel() {
   const monitorSize = useOutputStore((s) => s.monitor?.size)
   const screenSize = isNonWide(monitorSize) ? monitorSize : undefined
   // After this window reloads, Program starts empty while the room screen may
-  // still show what was sent before. Clear slide clears that too.
-  const retained = useOutputStore(roomKeptFrame) && !onAir
+  // still show what was sent before. Remove takes that off too.
+  const retained = useOutputStore(roomKeptFrame) && !seen
   const roomEmpty = !useOutputStore(roomShowsRetained)
-  const blank = useBlankNote()
+  const held = useHeldNote()
+  const coverNote = useCoverNote()
 
   // A deck counts its slides, and a song names its part as Slides does. A single
   // verse names what is on screen instead, as the reference bar over the monitor used to.
@@ -97,26 +99,28 @@ export function ProgramPanel() {
   // A strip has no room for the empty state that says this, so the row does.
   const roomNote =
     staleText ??
-    (retained ? "Still on the room screen" : blank ? `Screen is blank. ${blank}` : null)
+    (retained ? "Still on the room screen" : held && !logo ? `${held.title}. ${held.back}` : null)
   // With nothing on screen there is no place to name, even though the live
   // item stays for the Slides piece to step.
-  const placeLabel = onAir
-    ? (itemOnAir && (liveSlideCount > 1 || inGap)
-        ? [
-            pointLabel ??
-              songPlace ??
-              `Slide ${inGap ? "–" : liveSlideIndex + 1} of ${liveSlideCount}`,
-            builds,
-          ]
-        : [program?.reference, builds]
-      )
-        .filter(Boolean)
-        .join(" · ")
-    : ""
+  const placeLabel = coverNote
+    ? coverNote
+    : onAir
+      ? (itemOnAir && (liveSlideCount > 1 || inGap)
+          ? [
+              pointLabel ??
+                songPlace ??
+                `Slide ${inGap ? "–" : liveSlideIndex + 1} of ${liveSlideCount}`,
+              builds,
+            ]
+          : [program?.reference, builds]
+        )
+          .filter(Boolean)
+          .join(" · ")
+      : ""
 
   return (
     <div data-slot="program-panel" className={MONITOR_SHELL}>
-      {/* Clear slide is under the monitor. More turns the main screen on and
+      {/* Remove is under the monitor. More turns the main screen on and
           off. The Slides piece steps the screen. */}
       <PanelHeader
         title="On screen"
@@ -124,13 +128,13 @@ export function ProgramPanel() {
         icon={
           // Where the monitor gives way, this dot keeps its ring's meaning:
           // amber also for a frame the room kept from before a reload.
-          (onAir || retained) && (
+          (seen || retained) && (
             <span
               aria-hidden
               data-slot="program-dot"
               className={cn(
                 "hidden size-2.5 shrink-0 rounded-full piece-mini:block piece-tiny:block [@container_piece_(max-height:176px)_and_(max-width:160px)]:block",
-                onAir && reachesRoom ? "bg-live" : "bg-warning",
+                seen && reachesRoom ? "bg-live" : "bg-warning",
               )}
             />
           )
@@ -146,26 +150,29 @@ export function ProgramPanel() {
         {/* The stage stays mounted when the screen goes black, so the fade to
             black plays here as in the room and the next take fades in. */}
         <Monitor
-          live={onAir && reachesRoom}
-          warn={(onAir && !reachesRoom) || retained}
+          live={seen && reachesRoom}
+          warn={(seen && !reachesRoom) || retained}
           // On the dark fill, since a white slide can be behind it.
-          tag={onAir && (reachesRoom ? <OnAirTag /> : <RoomOffTag className="bg-control" />)}
+          tag={
+            seen &&
+            (reachesRoom ? (
+              <OnAirTag only={logo ? "logo" : picture.cleared ? "words cleared" : null} />
+            ) : (
+              <RoomOffTag className="bg-control" />
+            ))
+          }
         >
           <StagePreview
             className={screenSize ? "ring-1 ring-white/25" : STAGE_FIT}
             screenSize={screenSize}
-            theme={theme}
-            verse={program}
-            media={programMedia}
-            slide={programSlide}
-            countdown={programCountdown}
-            program
+            {...picture}
+            // The engine plays the clip on screen. The logo's plays in its own picture.
+            program={!logo}
             transition={programTransition}
             backgroundKey={programBackgroundKey}
             foregroundKey={programForegroundKey}
-            buildStep={programBuildStep}
           />
-          {!onAir && (
+          {!seen && (
             // Comes in once the fade to black is over.
             <div
               className="absolute inset-0 flex animate-in bg-[#050508] fill-mode-both fade-in"
@@ -175,15 +182,15 @@ export function ProgramPanel() {
                 <EmptyState
                   object="screen"
                   title="Still on the room screen"
-                  detail="Hark reloaded, and the room screen kept what was showing before. Press Clear slide to clear it, or take something from Preview."
+                  detail="Hark reloaded, and the room screen kept what was showing before. Press Remove to take it off, or take something from Preview."
                   compact
                   className="piece-strip:hidden"
                 />
-              ) : blank ? (
+              ) : held ? (
                 <EmptyState
                   object="screen"
-                  title="Screen is blank"
-                  detail={`${blank} Or take something from Preview to show it.`}
+                  title={held.title}
+                  detail={`${held.back} Or take something from Preview to show it.`}
                   compact
                   className="piece-strip:hidden"
                 />
@@ -203,7 +210,7 @@ export function ProgramPanel() {
           data-slot="program-controls"
           className={cn(
             MONITOR_CONTROLS,
-            // A band tall enough puts the name over Clear slide, so it can be read.
+            // A band tall enough puts the name over Remove, so it can be read.
             "[@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:h-auto [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:flex-col [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:items-start [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:justify-center [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:gap-1",
           )}
         >
@@ -223,18 +230,18 @@ export function ProgramPanel() {
           >
             {roomNote ?? placeLabel}
           </span>
-          {/* Clear slide takes the room screen to black without closing it,
+          {/* Remove takes the room screen to black without closing it,
               including a frame the room kept across a reload. In a narrow
               piece it becomes a circle and keeps its name. */}
           <Button
             variant="secondary"
             className={`${CIRCLE_DARK} @max-[304px]/controls:size-10 @max-[304px]/controls:px-0! @max-[80px]/controls:size-9!`}
-            disabled={!onAir && roomEmpty}
-            title="Clear slide"
+            disabled={!seen && roomEmpty}
+            title="Remove from the screen"
             onClick={() => useBroadcastStore.getState().clearProgram()}
           >
             <XIcon />
-            <span className="@max-[304px]/controls:sr-only">Clear slide</span>
+            <span className="@max-[304px]/controls:sr-only">Remove</span>
           </Button>
         </div>
       </div>

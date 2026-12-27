@@ -1,5 +1,5 @@
 import { useIsland, type LostWhy } from "./island"
-import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import { isHeld, roomSees, useBroadcastStore } from "@/stores/broadcast-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useNdiFeeds, useNdiStore, type NdiFeed } from "@/stores/ndi-store"
 import { useStageStore } from "@/lib/stage-sync"
@@ -175,7 +175,7 @@ export function useScreenRows(): ScreenRow[] {
   const stageName = name(
     useOutputStore((s) => s.shownOn.stage?.name ?? s.stageMonitor?.name ?? null),
   )
-  const onAir = useBroadcastStore(isOnAir)
+  const onAir = useBroadcastStore(roomSees)
   const held = useBroadcastStore(isHeld)
   const message = useStageStore((s) => s.message !== "")
   const ndi = useNdiStore((s) => s.audience)

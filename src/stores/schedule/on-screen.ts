@@ -1,7 +1,7 @@
 /** What Preview and the room show, compared with an item's slides. */
 import type { ScheduleItem, ScheduleSlide, MediaItem, Slide } from "@/types"
 import type { VerseRenderData, VerseSegment } from "@/types/broadcast"
-import { useBroadcastStore, isHeld } from "@/stores/broadcast-store"
+import { useBroadcastStore, isCleared, isHeld, STEP_OFF_AIR } from "@/stores/broadcast-store"
 import { wordSpan, sameSpan } from "@/lib/schedule-slides"
 import { formatBinding, resolveBindings } from "@/lib/hotkeys"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -154,26 +154,57 @@ export function liveSteps(): boolean {
 
 /**
  * Whether a part of the live item is on screen, so stepping it only changes
- * which part the room sees. Black, Clear and a countdown keep the live item as the
- * cursor but take it off air, and a step then would open the screen. So it
- * does nothing and says why.
+ * which part the room sees. Blank, Remove and a countdown keep the live item as
+ * the cursor but take it off air, and a step then would open the screen. Under
+ * Clear a step would change words nobody sees. So it does nothing and says why.
  */
 export function liveOnAir(): boolean {
   const { liveItem } = useScheduleStore.getState()
   const bs = useBroadcastStore.getState()
+  if (isCleared(bs)) {
+    const key = formatBinding(resolveBindings(useSettingsStore.getState().hotkeys).clear)
+    notify.info("The words are still cleared", {
+      id: STEP_OFF_AIR,
+      detail: `The arrows wait until you bring them back${key && ` with ${key}`}.`,
+      action: {
+        label: "Bring back",
+        primary: true,
+        run: () => {
+          const now = useBroadcastStore.getState()
+          if (isCleared(now)) now.toggleClear()
+        },
+      },
+      requeue: false,
+    })
+    return false
+  }
   if (!liveItem) return false
   // Any part of the item counts: a theme change can move the live index
   // while the page put up before it stays on screen.
   if (programShowsItem(bs, liveItem)) return true
+  if (bs.logoUp) {
+    const key = formatBinding(resolveBindings(useSettingsStore.getState().hotkeys).logo)
+    notify.info("Your logo is still up", {
+      id: STEP_OFF_AIR,
+      detail: `The arrows wait until you take it down${key && ` with ${key}`}.`,
+      action: {
+        label: "Bring back",
+        primary: true,
+        run: () => useBroadcastStore.getState().hideLogo(),
+      },
+      requeue: false,
+    })
+    return false
+  }
   if (isHeld(bs)) {
     const key = formatBinding(resolveBindings(useSettingsStore.getState().hotkeys).blank)
     notify.info("The screen is blank", {
-      id: "step-off-air",
+      id: STEP_OFF_AIR,
       detail: `Press ${key} to bring it back, then step.`,
     })
   } else
     notify.info("Nothing from the last item is on screen", {
-      id: "step-off-air",
+      id: STEP_OFF_AIR,
       detail: "Show a part to put it back on screen.",
     })
   return false

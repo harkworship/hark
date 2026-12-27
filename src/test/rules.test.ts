@@ -90,6 +90,8 @@ it("uses red only for what the room can see", () => {
     "Red means on air and nothing else. A warning is amber, and deleting is a plain button.",
   ).toEqual([
     "components/broadcast/screens-parts.tsx",
+    "components/broadcast/stage-display-view.tsx",
+    "components/broadcast/stage-layout.tsx",
     "components/panels/live-media-bar.tsx",
     "components/panels/media-items.tsx",
     "components/panels/program-panel.tsx",

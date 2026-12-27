@@ -1600,6 +1600,21 @@ describe("Blank and automatic showing", () => {
     expect(onAir()).toBe("John 3:16")
   })
 
+  it.each(HITS)(
+    "offers a sure %s on the card while the words are cleared",
+    async (_kind, title, arrive) => {
+      program().toggleClear()
+      await arrive()
+      wait(2 * COOLDOWN_MS)
+
+      expect(program().cover).toBe("clear")
+      expect(onAir()).toBe("John 3:16")
+      expect(heardTitles()).toEqual([title])
+      program().toggleClear()
+      expect(onAir()).toBe("John 3:16")
+    },
+  )
+
   it.each(HITS)("shows a sure %s by itself when not blank", async (_kind, _title, arrive) => {
     await arrive()
     expect(isOnAir(program())).toBe(true)

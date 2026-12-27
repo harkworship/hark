@@ -6,7 +6,7 @@ import {
   type ActionId,
   type Overrides,
 } from "@/lib/hotkeys"
-import { openSettings } from "@/lib/settings-dialog"
+import { chooseKey, openSettings } from "@/lib/settings-dialog"
 import type { KeyNotice } from "@/stores/settings-store"
 
 const SEE_KEYS = { label: "See keys", run: () => openSettings("shortcuts") }
@@ -19,6 +19,16 @@ const SEE_KEYS = { label: "See keys", run: () => openSettings("shortcuts") }
  */
 export function announceKeyChanges(n: KeyNotice | null, overrides: Overrides = {}): void {
   if (!n) return
+  // The last one shows first, and the one before it comes back after it.
+  for (const { action, by } of [...n.taken].reverse()) {
+    const name = action === "clear" ? "Clear" : "Logo"
+    notify.info(`${name} has no key yet`, {
+      id: `${action}-key`,
+      detail: `${formatBinding(resolveBindings(overrides)[by])} already runs "${ACTIONS[by].label}". The ${name} button still works.`,
+      action: { label: "Choose a key", primary: true, run: () => chooseKey(action) },
+      ms: 0,
+    })
+  }
   const defaults = resolveBindings({})
   // Name the keys as they are now, so a key the operator rebound reads right.
   const keys = resolveBindings(overrides)

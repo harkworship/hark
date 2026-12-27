@@ -1,5 +1,5 @@
 /** What to say was on screen when a display is lost. */
-import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import { roomSees, useBroadcastStore } from "@/stores/broadcast-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { frameKeys, heldFrame } from "../outputs"
@@ -17,7 +17,7 @@ export function lastSent(): { title: string | null; kept: boolean } {
   const s = useBroadcastStore.getState()
   const sent = held.keys === frameKeys(s.programBackgroundKey, s.programForegroundKey)
   return {
-    title: isOnAir(s) && sent ? programTitle() : useOutputStore.getState().retainedTitle,
+    title: roomSees(s) && sent ? programTitle() : useOutputStore.getState().retainedTitle,
     kept: false,
   }
 }
@@ -31,6 +31,7 @@ export function noticed(): Pick<Watched, "onScreen" | "kept"> {
 /** What Program shows, said the way the island's on-air pill says it. */
 function programTitle(): string {
   const s = useBroadcastStore.getState()
+  if (s.logoUp) return "Logo"
   if (s.programCountdown) return "Countdown"
   const named = s.program?.reference ?? s.programMedia?.name
   if (named) return named

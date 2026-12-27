@@ -473,6 +473,26 @@ describe("phone page: commands", () => {
     expect(text()).toContain("Blanked by booth")
   })
 
+  it("tells the preacher what Next waits for while the words are cleared or the logo is up", async () => {
+    await ready({ ...SNAP, cleared: true, logo: false })
+    const next = () => root().querySelector<HTMLButtonElement>('[data-a="next"]')!
+    expect(next().disabled).toBe(true)
+    expect(text()).toContain("Next and Previous wait until the booth brings the words back.")
+
+    const live = { ...SNAP.live, kind: "media", title: "Logo", text: "Church front" }
+    streams[0].write(status({ ...SNAP, cleared: false, logo: true, live, next: null }))
+    await flush()
+    expect(next().disabled).toBe(true)
+    expect(text()).toContain("Next and Previous wait until the booth takes the logo down.")
+    expect(text()).not.toContain("Nothing more in this item")
+    expect(root().querySelector('[data-a="clear"], [data-a="logo"]')).toBeNull()
+
+    streams[0].write(status({ ...SNAP, cleared: false, logo: false }))
+    await vi.advanceTimersByTimeAsync(100)
+    expect(next().disabled).toBe(false)
+    expect(announced()).toBe("Logo down")
+  })
+
   it("says nothing of what comes next while nothing is on screen", async () => {
     await ready({ ...SNAP, on_air: false, live: null, next: null })
     expect(text()).toContain("Nothing on screen.")
@@ -975,6 +995,89 @@ describe("phone page: search", () => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
     expect(sheet()).toBeNull()
     expect((root() as HTMLElement & { inert: boolean }).inert).toBe(false)
+  })
+})
+
+describe("phone page: Blank, Clear and Logo for the operator", () => {
+  const OP = { ...SNAP, role: "operator", cleared: false, logo: false, screen_rev: 4 }
+  async function operator(snap: object = OP) {
+    localStorage.setItem(
+      "hark-remote",
+      JSON.stringify({ key: "k3y", host: null, role: "operator" }),
+    )
+    await open("/")
+    streams[0].write(status(snap))
+    await flush()
+  }
+  const button = (name: string) =>
+    root().querySelector<HTMLButtonElement>(`.dock [data-a="${name}"]`)!
+  const sent = () => requests.filter((r) => r.url === "/api/v1/control").map(command)
+  const press = (key: string) => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }))
+  }
+
+  it("sends each with the screen it saw", async () => {
+    await operator()
+    for (const name of ["clear", "logo"]) {
+      click(`[data-a="${name}"]`)
+      await flush()
+    }
+    expect(sent()).toEqual([
+      { command: "clear", value: true, screen_rev: 4 },
+      { command: "logo", value: true, screen_rev: 4 },
+    ])
+  })
+
+  it.each([
+    ["blank", "blanked", "Tap Blank to bring it back."],
+    ["clear", "cleared", "Tap Clear to bring them back."],
+    ["logo", "logo", "Tap Logo to take it down."],
+  ])(
+    "makes %s white while in use, never red, and takes it off again",
+    async (name, field, hint) => {
+      await operator({ ...OP, [field]: true })
+      const on = [...root().querySelectorAll<HTMLElement>(".dock .cv.sel")]
+      expect(on.map((b) => b.dataset.a)).toEqual([name])
+      expect(on[0].getAttribute("aria-pressed")).toBe("true")
+      expect(button("next").disabled && button("prev").disabled).toBe(true)
+      expect(text()).toContain(hint)
+      click(`[data-a="${name}"]`)
+      await flush()
+      expect(sent()).toEqual([{ command: name, value: false, screen_rev: 4 }])
+    },
+  )
+
+  it("answers C and L, and keeps the arrows still while the words are off", async () => {
+    await operator({ ...OP, cleared: true })
+    press("ArrowRight")
+    press("c")
+    press("l")
+    await flush()
+    expect(sent().map((c) => [c.command, c.value])).toEqual([
+      ["clear", false],
+      ["logo", true],
+    ])
+  })
+
+  it("says Hark's reason when there is no logo", async () => {
+    await operator()
+    click('[data-a="logo"]')
+    await flush()
+    const why = "No logo chosen yet. Choose one on the computer."
+    const req = reqOf(requests.at(-1)!)
+    streams[0].write(status({ ...OP, outcomes: [{ req, why }] }))
+    await flush()
+    expect(text()).toContain(why)
+  })
+
+  it("offers only Blank to a Hark from before Clear and Logo", async () => {
+    await operator({ ...SNAP, role: "operator" })
+    expect(root().querySelector('[data-a="clear"], [data-a="logo"]')).toBeNull()
+    expect(button("blank").textContent).toBe("Blank screen")
+    press("c")
+    press("l")
+    await flush()
+    expect(sent()).toEqual([])
   })
 })
 

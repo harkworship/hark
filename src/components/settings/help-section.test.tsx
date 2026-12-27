@@ -94,6 +94,7 @@ describe("Start tour in Settings Help", () => {
   it("never Takes on the next Enter or Space after the tour ends on its own, started by keyboard", async () => {
     const settings = top.appendChild(document.createElement("button"))
     settings.dataset.tour = "settings"
+    settings.dataset.settingsGear = ""
     settings.textContent = "Settings"
     const cued = { reference: "John 3:16", segments: [] }
     useBroadcastStore.setState({ preview: cued })

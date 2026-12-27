@@ -1,6 +1,6 @@
 import { emit } from "@tauri-apps/api/event"
 import { create } from "zustand"
-import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import { roomSees, useBroadcastStore } from "@/stores/broadcast-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { IDENTIFY_EVENT, type IdentifyPayload } from "@/lib/identify-event"
 import { notify } from "./notify"
@@ -100,7 +100,7 @@ export async function identifyScreens(): Promise<void> {
     mainOpen: useOutputStore.getState().outputOpen,
     stageOpen: useOutputStore.getState().stageOpen,
     roomHasPicture:
-      isOnAir(useBroadcastStore.getState()) || roomShowsRetained(useOutputStore.getState()),
+      roomSees(useBroadcastStore.getState()) || roomShowsRetained(useOutputStore.getState()),
   })
   if (!plan.payload) {
     notify.info(plan.title, { id: "identify", detail: plan.detail })

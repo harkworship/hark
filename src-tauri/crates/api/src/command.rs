@@ -20,6 +20,10 @@ pub enum RemoteCommand {
     OnAir(bool),
     /// Missing or null toggles Blank, true blanks, false unblanks.
     Blank(Option<bool>),
+    /// The words come off and the background stays. Missing or null toggles.
+    Clear(Option<bool>),
+    /// The church's logo over whatever is on screen. Missing or null toggles.
+    Logo(Option<bool>),
     /// A schedule item id to put in Preview.
     CueItem(String),
     /// A heard card id to put in Preview.
@@ -50,8 +54,8 @@ pub fn request_id(body: &serde_json::Value) -> Option<String> {
 }
 
 /// What a phone sends beside a command: an id, so the status can say what came
-/// of it, and the revision of the screen it showed, so a late unblank can't
-/// bring back something the booth hid meanwhile. Scripts send neither.
+/// of it, and the revision of the screen it showed, so a press that comes late
+/// can't bring back something the booth hid meanwhile. Scripts send neither.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Asked {
     pub req: Option<String>,
@@ -204,6 +208,8 @@ impl RemoteCommand {
                 return Err(CommandError::OutOfRange { value: *value, min: 0.0, max: 1.0 })
             }
             Self::Blank(value) => ("remote:blank", serde_json::json!({ "value": value }).to_string()),
+            Self::Clear(value) => ("remote:clear", serde_json::json!({ "value": value }).to_string()),
+            Self::Logo(value) => ("remote:logo", serde_json::json!({ "value": value }).to_string()),
             Self::CueItem(id) => ("remote:cue_item", serde_json::json!({ "id": id }).to_string()),
             Self::PreviewHeard(id) => {
                 ("remote:preview_heard", serde_json::json!({ "id": id }).to_string())
@@ -273,6 +279,8 @@ pub trait CommandSink: Send + Sync {
             | RemoteCommand::OnAir(_)
             | RemoteCommand::Theme(_)
             | RemoteCommand::Blank(_)
+            | RemoteCommand::Clear(_)
+            | RemoteCommand::Logo(_)
             | RemoteCommand::CueItem(_)
             | RemoteCommand::PreviewHeard(_)
             | RemoteCommand::ShowHeard(_)
@@ -341,6 +349,8 @@ mod tests {
             (RemoteCommand::OnAir(true), json!({"command": "on_air", "value": true})),
             (RemoteCommand::Blank(Some(false)), json!({"command": "blank", "value": false})),
             (RemoteCommand::Blank(None), json!({"command": "blank", "value": null})),
+            (RemoteCommand::Clear(Some(true)), json!({"command": "clear", "value": true})),
+            (RemoteCommand::Logo(None), json!({"command": "logo", "value": null})),
             (RemoteCommand::CueItem("a1".into()), json!({"command": "cue_item", "value": "a1"})),
             (RemoteCommand::PreviewHeard("h1".into()), json!({"command": "preview_heard", "value": "h1"})),
             (RemoteCommand::ShowHeard("h1".into()), json!({"command": "show_heard", "value": "h1"})),
@@ -391,6 +401,9 @@ mod tests {
             (RemoteCommand::Blank(None), "remote:blank", r#"{"value":null}"#),
             (RemoteCommand::Blank(Some(true)), "remote:blank", r#"{"value":true}"#),
             (RemoteCommand::Blank(Some(false)), "remote:blank", r#"{"value":false}"#),
+            (RemoteCommand::Clear(None), "remote:clear", r#"{"value":null}"#),
+            (RemoteCommand::Clear(Some(true)), "remote:clear", r#"{"value":true}"#),
+            (RemoteCommand::Logo(Some(false)), "remote:logo", r#"{"value":false}"#),
             (RemoteCommand::CueItem("a1".into()), "remote:cue_item", r#"{"id":"a1"}"#),
             (RemoteCommand::PreviewHeard("h1".into()), "remote:preview_heard", r#"{"id":"h1"}"#),
             (RemoteCommand::ShowHeard("h1".into()), "remote:show_heard", r#"{"id":"h1"}"#),
@@ -406,7 +419,7 @@ mod tests {
     }
 
     /// One of each command.
-    fn every_command() -> [RemoteCommand; 16] {
+    fn every_command() -> [RemoteCommand; 18] {
         [
             RemoteCommand::Next,
             RemoteCommand::Prev,
@@ -416,6 +429,8 @@ mod tests {
             RemoteCommand::OnAir(true),
             RemoteCommand::Confidence(0.9),
             RemoteCommand::Blank(Some(true)),
+            RemoteCommand::Clear(Some(true)),
+            RemoteCommand::Logo(Some(true)),
             RemoteCommand::CueItem(String::new()),
             RemoteCommand::PreviewHeard(String::new()),
             RemoteCommand::ShowHeard(String::new()),
@@ -516,6 +531,8 @@ mod tests {
             assert!(!preacher(policy, RemoteCommand::Theme("x".into())));
             assert!(!preacher(policy, RemoteCommand::Confidence(0.5)));
             assert!(!preacher(policy, RemoteCommand::OnAir(true)));
+            assert!(!preacher(policy, RemoteCommand::Clear(Some(true))));
+            assert!(!preacher(policy, RemoteCommand::Logo(None)));
             assert!(!preacher(policy, RemoteCommand::CueItem(id())));
             assert!(!preacher(policy, RemoteCommand::PreviewHeard(id())));
             assert!(!preacher(policy, RemoteCommand::CueSong("sda:1".into())));

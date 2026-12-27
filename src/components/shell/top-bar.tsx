@@ -1,18 +1,19 @@
-import { useRef, useState, type RefObject } from "react"
+import { useRef, useState, type ReactNode, type RefObject } from "react"
 import {
   CheckIcon,
+  CastIcon,
+  ChurchIcon,
   EllipsisIcon,
-  MonitorIcon,
   MonitorOffIcon,
   MoonIcon,
   PaletteIcon,
   PlusIcon,
+  RemoveFormattingIcon,
   SettingsIcon,
   SmartphoneIcon,
   SunIcon,
   TimerIcon,
   TimerOffIcon,
-  TvIcon,
 } from "lucide-react"
 import { BroadcastSettings } from "@/components/broadcast/broadcast-settings"
 import { ScreensMenu } from "@/components/broadcast/screens-menu"
@@ -34,12 +35,13 @@ import { desks, useDesks } from "@/desks/store"
 import { useHeldSaid } from "@/desks/use-held-said"
 import { screenSummary, useScreenRows } from "@/engine/screen-status"
 import { isKeyboardHome } from "@/engine/key-focus"
+import { pressClear, toggleLogo } from "@/engine/logo"
 import { keysTaken } from "@/lib/close-focus"
 import { useAriaKeys, useKeyLabel } from "@/lib/hotkeys-live"
 import { toggleMode, useMode } from "@/lib/mode"
 import { openSettings, restoreSettingsFocus, useSettingsDialogStore } from "@/lib/settings-dialog"
 import { cn } from "@/lib/utils"
-import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import { isCleared, isHeld, isLogoUp, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useRemoteStore } from "@/stores/remote-store"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -74,7 +76,7 @@ const useSettingsOpen = () => useSettingsDialogStore((s) => s.isOpen)
  * middle, and the screen controls on the right. The island stays centred
  * because both sides take an equal share of what is left, except below 1280 px
  * with the phone remote on. While a desk is
- * being edited the right side holds Blank screen, Add piece and Done.
+ * being edited the right side holds Blank and Clear, Add piece and Done.
  */
 export function TopBar() {
   const [countdownOpen, setCountdownOpen] = useState(false)
@@ -94,7 +96,7 @@ export function TopBar() {
   return (
     <header
       data-slot="top-bar"
-      className="mx-4 mt-2 grid h-18 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4 max-[1279px]:gap-2 max-[1279px]:has-[[data-slot=bar-side]_[data-remote]]:grid-cols-[minmax(0,1fr)_auto_auto]"
+      className="mx-4 mt-2 grid h-18 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4 max-[1279px]:grid-cols-[minmax(0,1fr)_auto_200px] max-[1279px]:gap-2 max-[1279px]:has-[[data-remote],[data-add-piece]]:grid-cols-[minmax(0,1fr)_auto_252px]"
     >
       <div className="flex min-w-0 items-center gap-5 max-[1439px]:gap-3">
         {/* A long desk name gives way before the date does. */}
@@ -117,11 +119,11 @@ export function TopBar() {
           an equal share. The island moves left to match. */}
       <div
         data-slot="bar-side"
-        className="flex min-w-0 items-center justify-end gap-2 max-[1279px]:has-[[data-remote],[data-add-piece]]:gap-1"
+        className="flex min-w-0 items-center justify-end gap-2 max-[1279px]:gap-1"
       >
         {editing ? (
           <>
-            <BlankButton />
+            <CoverButtons />
             <AddPiece />
             {/* Done and Screens sit in the same place. Their keys keep React
                 from turning one into the other, so focus on Done never lands
@@ -140,12 +142,13 @@ export function TopBar() {
           <>
             <MoreMenu trigger={more} onCountdown={() => setCountdownOpen(true)} />
             <RemoteButton />
-            <BlankButton />
+            <CoverButtons />
             <ScreensButton />
             <Button
               variant="secondary"
               size="icon"
-              className={ON_CANVAS}
+              // Below 1280 px Settings is in More, so the screen buttons stay on the bar.
+              className={cn(ON_CANVAS, "max-[1279px]:hidden")}
               aria-label="Settings"
               title="Settings"
               data-tour="settings"
@@ -194,7 +197,7 @@ const ON_CANVAS = "border-canvas-edge"
 
 /**
  * A button label that gives way to the icon when the window is too narrow for
- * the island and both sides. The labelled buttons need about 350 px, which
+ * the island and both sides. The labelled buttons need up to 350 px, which
  * the island's slot leaves from 1440 px up (it is narrower than 752 px below 1540).
  * Remote beside them needs a wider window, and so does editing a desk.
  * `bar-tight` in index.css holds the widths. Screen readers still get the label.
@@ -233,11 +236,8 @@ function RemoteButton() {
   )
 }
 
-/**
- * Off, Blank keeps its dark fill and dims only its icon and label. ARIA_OFF's
- * opacity would turn the dark circle into a grey disc on the Light canvas.
- */
-const BLANK_OFF = "aria-disabled:text-off aria-disabled:opacity-100"
+/** Off, only the icon and label dim, since the group's dark fill is behind them. */
+const COVER_OFF = "aria-disabled:bg-transparent aria-disabled:text-off aria-disabled:opacity-100"
 
 function Label({ children }: { children: string }) {
   return <span className="bar-tight:sr-only">{children}</span>
@@ -245,7 +245,8 @@ function Label({ children }: { children: string }) {
 
 /**
  * Opens the Screens dialog, and focus goes back to it on close. A lost screen
- * marks it amber and opens the Output tab.
+ * marks it amber and opens the Output tab. The icon says it alone, so Blank and
+ * Clear keep their words.
  */
 function ScreensButton() {
   const screens = useUiStore((s) => s.screens)
@@ -263,12 +264,13 @@ function ScreensButton() {
         <Button
           ref={button}
           variant="secondary"
-          className={cn(ON_CANVAS, NARROW_CIRCLE, "relative")}
+          size="icon"
+          className={ON_CANVAS}
           title={problems > 0 ? "Screens: a screen needs attention" : "Screens"}
           data-tour="screens"
         >
-          <TvIcon />
-          <Label>Screens</Label>
+          <CastIcon />
+          <span className="sr-only">Screens</span>
           {problems > 0 && (
             <>
               <span
@@ -299,34 +301,99 @@ function ScreensButton() {
   )
 }
 
-/** Blank every screen, or bring back what was on them (its key does the same). */
-function BlankButton() {
+/**
+ * What covers the item on screen. White is the one in use, and pressing it
+ * brings the item back. Only one is ever on: pressing another switches to it.
+ */
+function CoverButtons() {
   const onAir = useBroadcastStore(isOnAir)
   const held = useBroadcastStore(isHeld)
-  const blank = !onAir && held
+  const cleared = useBroadcastStore(isCleared)
+  const logo = useBroadcastStore(isLogoUp)
+  const blank = held && !logo
   // The room screen kept a frame across a reload of this window. Blank clears it.
   const retained = useOutputStore(roomShowsRetained)
-  // Not disabled: it can empty while it has focus, and a disabled button that
-  // has focus would eat the keys the keymap needs.
   const automatic = useSettingsStore((s) => s.autoTake)
-  const off = !onAir && !held && !retained && !automatic
-  const keys = useAriaKeys("blank")
-  const label = useKeyLabel("blank")
+  const { toggleBlack } = useBroadcastStore.getState()
 
   return (
+    <div
+      role="group"
+      aria-label="Cover the screen"
+      className={cn(
+        ON_CANVAS,
+        "flex h-10 shrink-0 items-center rounded-full border bg-control px-px",
+      )}
+    >
+      <CoverButton
+        action="blank"
+        label="Blank"
+        icon={<MonitorOffIcon />}
+        on={blank}
+        off={!onAir && !held && !retained && !automatic}
+        title={blank ? "Bring the screens back" : "Blank every screen"}
+        press={toggleBlack}
+      />
+      <CoverButton
+        action="clear"
+        label="Clear"
+        icon={<RemoveFormattingIcon />}
+        on={cleared}
+        off={!onAir && !held}
+        title={cleared ? "Bring the words back" : "Clear the words and keep the background"}
+        press={pressClear}
+      />
+      {/* Never off: with no logo it says how to choose one. */}
+      <CoverButton
+        action="logo"
+        label="Logo"
+        icon={<ChurchIcon />}
+        on={logo}
+        off={false}
+        title={logo ? "Take the logo down" : "Show your logo"}
+        press={() => void toggleLogo()}
+      />
+    </div>
+  )
+}
+
+/** One of the group. Its key does the same. */
+function CoverButton({
+  action,
+  label,
+  icon,
+  on,
+  off,
+  title,
+  press,
+}: {
+  action: "blank" | "clear" | "logo"
+  label: string
+  icon: ReactNode
+  on: boolean
+  /** Nothing to press it for. Not disabled: it can go off while it has focus,
+      and a disabled button that has focus would eat the keys the keymap needs. */
+  off: boolean
+  title: string
+  press: () => void
+}) {
+  const keys = useAriaKeys(action)
+  const key = useKeyLabel(action)
+  return (
     <Button
-      variant="secondary"
-      className={cn(ON_CANVAS, NARROW_CIRCLE, ARIA_OFF, BLANK_OFF)}
-      aria-pressed={blank}
+      variant={on ? "selected" : "ghost"}
+      data-slot={`cover-${action}`}
+      className={cn("h-9 px-3 bar-tight:w-9 bar-tight:px-0", ARIA_OFF, COVER_OFF)}
+      aria-pressed={on}
       aria-keyshortcuts={keys}
-      title={blank ? `Bring the screens back (${label})` : `Blank every screen (${label})`}
+      title={key ? `${title} (${key})` : title}
       aria-disabled={off}
       onClick={() => {
-        if (!off) useBroadcastStore.getState().toggleBlack()
+        if (!off) press()
       }}
     >
-      {blank ? <MonitorIcon /> : <MonitorOffIcon />}
-      <Label>{blank ? "Show screens" : "Blank screen"}</Label>
+      <span className="hidden bar-tight:contents">{icon}</span>
+      <Label>{label}</Label>
     </Button>
   )
 }
@@ -363,7 +430,7 @@ function AddPiece() {
   )
 }
 
-/** Things used once a service: the countdown, the theme designer and the mode. */
+/** Things used once a service: the countdown, the theme designer, the mode and, in a narrow window, Settings. */
 function MoreMenu({
   trigger,
   onCountdown,
@@ -385,6 +452,7 @@ function MoreMenu({
           variant="ghost"
           size="icon"
           aria-label="More"
+          data-more
           className="text-on-canvas hover:bg-on-canvas/10 aria-expanded:bg-on-canvas/10"
         >
           <EllipsisIcon />
@@ -413,6 +481,10 @@ function MoreMenu({
         <DropdownMenuItem onSelect={toggleMode}>
           {mode === "booth" ? <SunIcon /> : <MoonIcon />}
           {mode === "booth" ? "Switch to Light" : "Switch to Booth"}
+        </DropdownMenuItem>
+        <DropdownMenuItem className="min-[1280px]:hidden" onSelect={() => openSettings()}>
+          <SettingsIcon />
+          Settings
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

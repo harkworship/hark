@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react"
+import { useShallow } from "zustand/react/shallow"
 import type { Monitor as DisplayInfo } from "@tauri-apps/api/window"
 import { CastIcon, MonitorIcon, RefreshCwIcon } from "lucide-react"
 import { Monitor, OnAirTag } from "@/components/ui/monitor"
@@ -27,11 +28,18 @@ import { comingUp, useStageStore } from "@/lib/stage-sync"
 import { currentOf } from "@/lib/stage-text"
 import type { LostWhy } from "@/engine/island"
 import { displayKey } from "@/engine/screen-watch"
-import { isOnAir, pickThemeForKind, programTheme } from "@/stores/broadcast-store"
+import {
+  heldFrame,
+  isCleared,
+  pickThemeForKind,
+  programTheme,
+  roomSees,
+} from "@/stores/broadcast-store"
 import { useBroadcastStore, usePreviewHolds, useScheduleStore } from "@/stores"
 import { useOutputStore } from "@/stores/output-store"
 import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
 import { cn } from "@/lib/utils"
+import { useRoomPicture } from "@/hooks/use-room-picture"
 import { displayLabel, useDisplayLabels } from "@/lib/display-labels"
 
 /**
@@ -135,22 +143,7 @@ export function DisplayPicker({
 
 /** The picture a monitor shows: the live frame the Program piece shows. */
 function LivePicture({ size }: { size?: ScreenSize }) {
-  const theme = useBroadcastStore(programTheme)
-  const program = useBroadcastStore((s) => s.program)
-  const programMedia = useBroadcastStore((s) => s.programMedia)
-  const programSlide = useBroadcastStore((s) => s.programSlide)
-  const programCountdown = useBroadcastStore((s) => s.programCountdown)
-  return (
-    <StagePreview
-      className="size-full rounded-none"
-      screenSize={size}
-      theme={theme}
-      verse={program}
-      media={programMedia}
-      slide={programSlide}
-      countdown={programCountdown}
-    />
-  )
+  return <StagePreview className="size-full rounded-none" screenSize={size} {...useRoomPicture()} />
 }
 
 /** A checkerboard, for the parts of a see-through feed that are clear. */
@@ -167,9 +160,10 @@ function NdiPicture() {
   const theme = useBroadcastStore(programTheme)
   const program = useBroadcastStore((s) => s.program)
   const other = useBroadcastStore((s) => !!(s.programMedia || s.programSlide || s.programCountdown))
+  const cleared = useBroadcastStore(isCleared)
   const seeThrough = useNdiStore((s) => s.audience.alphaMode !== "noneOpaque")
   const backdrop = seeThrough ? SEE_THROUGH : "bg-black"
-  if (other || !program)
+  if (other || !program || (cleared && seeThrough))
     return <div className={cn("aspect-video w-full rounded-md", backdrop, STAGE_FIT)} />
   return (
     <CanvasVerse
@@ -177,18 +171,12 @@ function NdiPicture() {
       theme={theme}
       verse={program}
       video={false}
-      layer={seeThrough ? "foreground" : "all"}
+      layer={seeThrough ? "foreground" : cleared ? "background" : "all"}
     />
   )
 }
 
-function useOnAir() {
-  const program = useBroadcastStore((s) => s.program)
-  const programMedia = useBroadcastStore((s) => s.programMedia)
-  const programSlide = useBroadcastStore((s) => s.programSlide)
-  const programCountdown = useBroadcastStore((s) => s.programCountdown)
-  return isOnAir({ program, programMedia, programSlide, programCountdown })
-}
+const useOnAir = () => useBroadcastStore(roomSees)
 
 /** Dark cover over a monitor, with an icon and a word. A thumbnail has the icon alone. */
 function Cover({
@@ -386,6 +374,9 @@ export function StagePicture({
   const media = useBroadcastStore((s) => s.programMedia)
   const slide = useBroadcastStore((s) => s.programSlide)
   const countdown = useBroadcastStore((s) => s.programCountdown)
+  const cleared = useBroadcastStore(isCleared)
+  const logo = useBroadcastStore((s) => s.logoUp)
+  const held = useBroadcastStore(useShallow(heldFrame))
   const message = useStageStore((s) => s.message)
   // The next slide follows the schedule's cursor, or what Preview holds.
   useScheduleStore((s) => s.liveItem)
@@ -394,7 +385,18 @@ export function StagePicture({
   useScheduleStore((s) => s.cuedIndex)
   usePreviewHolds()
   const now = useClock()
-  const current = currentOf({ theme, verse: program, media, slide, countdown }, now)
+  const current = currentOf(
+    {
+      theme,
+      verse: program,
+      media,
+      slide,
+      countdown,
+      cleared,
+      held: logo ? held : undefined,
+    },
+    now,
+  )
   const clock = new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
   return (
     <Monitor className={SHRINK}>

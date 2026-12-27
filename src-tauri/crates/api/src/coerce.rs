@@ -104,9 +104,9 @@ pub fn is_release(address: &str, args: &[OscType]) -> bool {
 
 /// Parse an OSC address + arguments into a `RemoteCommand`.
 ///
-/// Handles all 8 Hark OSC addresses:
+/// Handles all 10 Hark OSC addresses:
 /// - `/hark/next`, `/hark/prev`, `/hark/show` and `/hark/hide` take no arguments.
-/// - `/hark/blank` toggles Blank with no argument, and sets it with a bool.
+/// - `/hark/blank`, `/hark/clear` and `/hark/logo` toggle with no argument, and set with a bool.
 /// - `/hark/theme` takes a string.
 /// - `/hark/confidence` takes a float, normalized to [0.0, 1.0].
 /// - `/hark/on_air` takes a bool.
@@ -117,6 +117,8 @@ pub fn parse_osc(address: &str, args: &[OscType]) -> Result<RemoteCommand, Comma
         "/hark/show" => Ok(RemoteCommand::Show(None)),
         "/hark/hide" => Ok(RemoteCommand::Hide),
         "/hark/blank" => Ok(RemoteCommand::Blank(args.first().map(coerce_bool).transpose()?)),
+        "/hark/clear" => Ok(RemoteCommand::Clear(args.first().map(coerce_bool).transpose()?)),
+        "/hark/logo" => Ok(RemoteCommand::Logo(args.first().map(coerce_bool).transpose()?)),
         "/hark/theme" => {
             let arg = args.first().ok_or_else(|| CommandError::MissingArgument {
                 address: address.into(),
@@ -255,6 +257,19 @@ mod tests {
             RemoteCommand::Blank(Some(true))
         );
         assert!(parse_osc("/hark/blank", &[OscType::Int(7)]).is_err());
+    }
+
+    #[test]
+    fn parse_osc_clear_and_logo_work_like_blank() {
+        for (address, command) in [
+            ("/hark/clear", RemoteCommand::Clear as fn(Option<bool>) -> RemoteCommand),
+            ("/hark/logo", RemoteCommand::Logo),
+        ] {
+            assert_eq!(parse_osc(address, &[]).unwrap(), command(None));
+            assert_eq!(parse_osc(address, &[OscType::Int(1)]).unwrap(), command(Some(true)));
+            assert_eq!(parse_osc(address, &[OscType::Bool(false)]).unwrap(), command(Some(false)));
+            assert!(parse_osc(address, &[OscType::Int(7)]).is_err());
+        }
     }
 
     #[test]

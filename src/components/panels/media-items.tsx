@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { ROOM_OFF_WHY, RoomOffTag } from "@/components/ui/monitor"
 import { CardName } from "@/components/ui/rename-field"
 import { VideoThumb } from "@/components/ui/video-thumb"
+import { LogoTag } from "@/components/logo/logo-tag"
 import { cn, REVEAL_IN_ROW, ROOM_IN_ROW } from "@/lib/utils"
 import type { MediaItem } from "@/types"
 import { rowButtonProps, rowProps } from "./library-rows"
@@ -30,6 +31,7 @@ interface ItemProps {
   media: MediaItem
   acts: MediaActs
   isLive: boolean
+  isLogo: boolean
   /** Live, while no screen is on, so it is amber and not red. */
   roomOff: boolean
   broken: Broken | undefined
@@ -198,7 +200,7 @@ export const MediaTile = memo(function MediaTile({
   dense,
   ...props
 }: ItemProps & { dense?: boolean }) {
-  const { media, acts, isLive, roomOff, broken, editing, tabStop } = props
+  const { media, acts, isLive, isLogo, roomOff, broken, editing, tabStop } = props
   return (
     <div
       {...mediaProps(props)}
@@ -212,9 +214,10 @@ export const MediaTile = memo(function MediaTile({
       )}
     >
       <MediaThumb media={media} broken={broken} onBroken={() => acts.fail(media)} />
-      {isLive && (
-        <div className="absolute top-1.5 right-1.5 flex">
-          <LiveMark roomOff={roomOff} dotOnly={dense} className="size-2" />
+      {(isLive || isLogo) && (
+        <div className="absolute top-1.5 right-1.5 flex items-center gap-1.5">
+          {isLogo && <LogoTag />}
+          {isLive && <LiveMark roomOff={roomOff} dotOnly={dense} className="size-2" />}
         </div>
       )}
 
@@ -253,7 +256,7 @@ export const MediaTile = memo(function MediaTile({
 
 /** Row for the list and tiles views. Tiles use a larger thumbnail beside the name. */
 export const MediaRow = memo(function MediaRow({ big, ...props }: ItemProps & { big?: boolean }) {
-  const { media, acts, isLive, roomOff, broken, editing, tabStop } = props
+  const { media, acts, isLive, isLogo, roomOff, broken, editing, tabStop } = props
   return (
     <div
       {...mediaProps(props)}
@@ -275,13 +278,16 @@ export const MediaRow = memo(function MediaRow({ big, ...props }: ItemProps & { 
         <MediaThumb media={media} broken={broken} onBroken={() => acts.fail(media)} small />
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
-        <CardName
-          name={media.name}
-          editing={editing}
-          onRename={(name) => acts.rename(media, name)}
-          onDone={acts.endEdit}
-          className="truncate text-xs text-text"
-        />
+        <div className="flex items-center gap-2">
+          <CardName
+            name={media.name}
+            editing={editing}
+            onRename={(name) => acts.rename(media, name)}
+            onDone={acts.endEdit}
+            className="truncate text-xs text-text"
+          />
+          {isLogo && <LogoTag />}
+        </div>
         {broken ? (
           <span className="truncate text-2xs text-text-3">{troubleWith(media, broken)}</span>
         ) : (

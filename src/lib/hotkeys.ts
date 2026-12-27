@@ -19,6 +19,8 @@ export const ACTION_IDS = [
   "prevItem",
   "nextItem",
   "blank",
+  "clear",
+  "logo",
   "sermon",
   "findSong",
   "openBible",
@@ -47,6 +49,8 @@ export const ACTIONS: Record<ActionId, ActionInfo> = {
   prevItem: { label: "Cue the previous schedule item", default: "PageUp" },
   nextItem: { label: "Cue the next schedule item", default: "PageDown" },
   blank: { label: "Blank screen", default: "KeyB" },
+  clear: { label: "Clear the words", default: "KeyC" },
+  logo: { label: "Show your logo", default: "KeyL" },
   sermon: { label: "Start or end the sermon", default: "Alt+KeyS" },
   findSong: { label: "Find a hymn or song", default: "Mod+KeyK" },
   openBible: { label: "Open the Bible", default: "Mod+KeyJ" },
@@ -66,6 +70,13 @@ export interface Binding {
   shift: boolean
   key: string
 }
+
+/** What an action has when the operator gave its key to another before it existed. No press matches it. */
+export const NO_KEY: Binding = { mod: false, alt: false, shift: false, key: "" }
+
+/** Actions newer than the operator's own keys. An operator who already used one of these keys keeps it. */
+export const GIVES_WAY = ["clear", "logo"] as const satisfies ActionId[]
+export type NewAction = (typeof GIVES_WAY)[number]
 
 const KEY_CODE =
   /^(Key[A-Z]|Digit[0-9]|F([1-9]|1[0-2])|Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown|Space|Enter|Backquote|Minus|Equal|BracketLeft|BracketRight|Semicolon|Quote|Comma|Period|Slash|Backslash|Insert|Delete|Backspace|Tab|Escape)$/
@@ -176,7 +187,7 @@ export function bindingFromEvent(e: KeyboardEvent): Binding | null {
  * steps, as it always has. An exact match wins over a loose one.
  */
 export function matchBinding(b: Binding, e: KeyboardEvent): "exact" | "loose" | null {
-  if (b.mod !== (e.ctrlKey || e.metaKey) || b.alt !== e.altKey) return null
+  if (!b.key || b.mod !== (e.ctrlKey || e.metaKey) || b.alt !== e.altKey) return null
   // Some webviews report "/" on keydown even with Shift held, and other
   // layouts type ? on another key.
   const question = b.shift && b.key === "Slash" && !b.mod && !b.alt && e.key === "?"
@@ -228,15 +239,25 @@ export type Overrides = Partial<Record<ActionId, string>>
 
 const defaultOf = (id: ActionId): Binding => parseBinding(ACTIONS[id].default)!
 
-/** The binding of every action: the override if it is a good one, else the default. */
+/**
+ * The binding of every action: the override if it is a good one, else the
+ * default. A newer action whose default the operator already uses has none.
+ */
 export function resolveBindings(overrides: Overrides): Bindings {
   const out = {} as Bindings
   for (const id of ACTION_IDS) out[id] = parseBinding(overrides[id]) ?? defaultOf(id)
+  for (const id of GIVES_WAY) if (!overrides[id] && conflictOf(id, out[id], out)) out[id] = NO_KEY
   return out
 }
 
 export const sameBinding = (a: Binding, b: Binding): boolean =>
   a.mod === b.mod && a.alt === b.alt && a.shift === b.shift && a.key === b.key
+
+/** The action that has the key `id` would start on, when that leaves `id` with none. */
+export function holderOf(id: ActionId, overrides: Overrides): ActionId | null {
+  const bindings = resolveBindings(overrides)
+  return bindings[id].key ? null : conflictOf(id, defaultOf(id), bindings)
+}
 
 /** The other action that already has this combination, if any. */
 export function conflictOf(id: ActionId, b: Binding, bindings: Bindings): ActionId | null {
@@ -277,9 +298,10 @@ export function sanitizeOverrides(saved: unknown): Overrides {
 
 /**
  * The key layout this build ships. 2 moved Preview to ← → and the screen to
- * ↑ ↓, so an operator used to the older keys is told once.
+ * ↑ ↓, and 3 put Clear on C and Logo on L, so an operator used to other keys is told once.
  */
-export const KEY_LAYOUT = 2
+export const KEY_LAYOUT = 3
+export const ARROWS_MOVED = 2
 
 /**
  * Actions whose saved key was a good one but clashed with another action, so

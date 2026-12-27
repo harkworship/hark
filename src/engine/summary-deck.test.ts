@@ -596,7 +596,7 @@ describe("summary themes", () => {
     expect(bg(bs().programSlide)).toBe("#123456")
   })
 
-  it("the on-air point keeps its look under Blank, and Show after Clear slide uses the new theme", () => {
+  it("the on-air point keeps its look under Blank, and Show after Remove uses the new theme", () => {
     rewrite([G, P])
     summaryDeck.add()
     onAir(0)

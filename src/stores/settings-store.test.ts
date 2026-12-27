@@ -238,11 +238,12 @@ describe("settings store", () => {
           nowRuns: "prevSlide",
         },
       ],
+      taken: [],
     })
     expect(takeKeyNotice()).toBeNull()
     expect(useSettingsStore.getState().hotkeys).toEqual({})
     await flushSave()
-    expect(mockSet).toHaveBeenCalledWith("keyLayout", 2)
+    expect(mockSet).toHaveBeenCalledWith("keyLayout", 3)
     expect(mockSave).toHaveBeenCalledTimes(1)
   })
 
@@ -261,6 +262,33 @@ describe("settings store", () => {
     expect(mod.takeKeyNotice()).toBeNull()
     await flushSave()
     expect(mockSave).not.toHaveBeenCalled()
+  })
+
+  it("says once that Clear has no key, when the operator already used C, and keeps theirs", async () => {
+    const disk = new Map<string, unknown>([
+      ["setupDone", true],
+      ["keyLayout", 2],
+      ["hotkeys", { findSong: "KeyC" }],
+    ])
+    mockGet.mockImplementation(async (key: string) => disk.get(key))
+    mockSet.mockImplementation(async (key: string, value: unknown) => {
+      disk.set(key, value)
+    })
+    let settings = await import("./settings-store")
+    await settings.hydrateSettings()
+    expect(settings.takeKeyNotice()).toEqual({
+      moved: false,
+      clashed: [],
+      taken: [{ action: "clear", by: "findSong" }],
+    })
+    expect(settings.useSettingsStore.getState().hotkeys).toEqual({ findSong: "KeyC" })
+    await settings.flushSettings()
+
+    vi.resetModules()
+    settings = await import("./settings-store")
+    await settings.hydrateSettings()
+    expect(settings.takeKeyNotice()).toBeNull()
+    expect(settings.useSettingsStore.getState().hotkeys).toEqual({ findSong: "KeyC" })
   })
 
   it("takes the settings of the retired summary service out of the file on the next save", async () => {
@@ -312,6 +340,7 @@ describe("settings store", () => {
           nowRuns: "showTopHeard",
         },
       ],
+      taken: [],
     })
     await settings.flushSettings()
     expect(disk.get("hotkeys")).toEqual({ findSong: "KeyH" })
@@ -454,6 +483,45 @@ describe("settings store", () => {
     expect(after.gain).toBe(before.gain)
     expect(after.sttProvider).toBe(before.sttProvider)
     expect(after.addHeardToSchedule).toBe(before.addHeardToSchedule)
+  })
+
+  it("saves the logo and loads it back, and starts with none", async () => {
+    mockGet.mockResolvedValue(null)
+    const first = await import("./settings-store")
+    await first.hydrateSettings()
+    expect(first.useSettingsStore.getState().logo).toBeNull()
+
+    const logo = { kind: "presentation" as const, id: "easter", slideSeconds: 20, sound: true }
+    first.useSettingsStore.getState().setLogo(logo)
+    await flushSave()
+    expect(mockSet).toHaveBeenCalledWith("logo", logo)
+
+    vi.resetModules()
+    mockGet.mockImplementation(async (key: string) => (key === "logo" ? logo : null))
+    const next = await import("./settings-store")
+    await next.hydrateSettings()
+    expect(next.useSettingsStore.getState().logo).toEqual(logo)
+
+    // Taking it away is saved too, or it would be back at the next launch.
+    next.useSettingsStore.getState().setLogo(null)
+    await flushSave()
+    expect(mockSet).toHaveBeenCalledWith("logo", null)
+  })
+
+  it.each([
+    ["not a logo", "church.png", null],
+    ["of no item", { kind: "media", id: "" }, null],
+    ["of an unknown kind", { kind: "song", id: "a" }, null],
+    [
+      "with settings missing or wrong",
+      { kind: "media", id: "a", slideSeconds: 0.01 },
+      { kind: "media", id: "a", slideSeconds: 10, sound: false },
+    ],
+  ])("mends a saved logo that is %s", async (_what, saved, loaded) => {
+    mockGet.mockImplementation(async (key: string) => (key === "logo" ? saved : null))
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+    expect(useSettingsStore.getState().logo).toEqual(loaded)
   })
 
   it("a setter call after hydration writes the full snapshot to disk", async () => {

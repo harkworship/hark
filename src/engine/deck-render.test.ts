@@ -244,6 +244,18 @@ describe("a deck PowerPoint saved again while the room shows it", () => {
     expect(programShows(bs, liveItem, liveSlideIndex)).toBe(true)
   })
 
+  it("keeps words cleared when a slide drawn again would put them back as one picture", async () => {
+    onAir(1)
+    useBroadcastStore.setState({ cover: "clear" })
+    invokeMock.mockClear()
+    renderNext()
+
+    await refreshRenderedDeck("deck")
+    expect(pushes()).toBe(0)
+    expect(useBroadcastStore.getState().cover).toBe("clear")
+    expect(srcOf(useBroadcastStore.getState().programSlide)).not.toMatch(/r2/)
+  })
+
   it("keeps a slide PowerPoint deleted up, and goes on from its place", async () => {
     onAir(2)
     renderNext(2)
@@ -501,6 +513,44 @@ describe("removing a live PowerPoint deck", () => {
     expect(invokeMock).toHaveBeenCalledWith("delete_pptx", { id: "deck" })
     expect(useBroadcastStore.getState().programSlide).toBeNull()
     expect(useScheduleStore.getState().liveItem).toBeNull()
+  })
+
+  const asLogo = (slides: Slide[], id: string) =>
+    useBroadcastStore.getState().showLogo({
+      id,
+      name: "Deck",
+      slideSeconds: 10,
+      sound: false,
+      slides,
+      index: 0,
+      media: null,
+    })
+
+  it("takes it down as the logo, and doesn't put up the item it covered", async () => {
+    const deck = seedDeck()
+    useBroadcastStore.getState().setProgram({ reference: "John 3:16", segments: [{ text: "For" }] })
+    asLogo(deck.slides, "deck")
+    await removeDeck("deck")
+
+    expect(useBroadcastStore.getState()).toMatchObject({
+      cover: "black",
+      logoUp: null,
+      program: null,
+      preBlackProgram: { reference: "John 3:16" },
+    })
+    useBroadcastStore.getState().clearProgram()
+  })
+
+  it("leaves another logo up over it, with nothing to bring back", async () => {
+    const deck = seedDeck()
+    scheduleActions.cuePresentation(deck, 1)
+    scheduleActions.commitLive()
+    asLogo([], "other")
+    await removeDeck("deck")
+
+    expect(useBroadcastStore.getState()).toMatchObject({ cover: "logo", preBlackSlide: null })
+    useBroadcastStore.getState().hideLogo()
+    expect(useBroadcastStore.getState()).toMatchObject({ cover: "none", programSlide: null })
   })
 })
 

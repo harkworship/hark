@@ -102,8 +102,10 @@ function ControlPads() {
 const COMMANDS: [string, string][] = [
   ["Next and Previous", "Step through the schedule on the room's screens."],
   ["Show", "Put Preview on the room's screens."],
-  ["Clear", "Take the verse off the room's screens."],
+  ["Remove", "Take what is showing off the room's screens."],
   ["Blank", "Blank the screens, or bring them back."],
+  ["Clear", "Take the words off and keep the background, or bring them back."],
+  ["Logo", "Show your logo, or take it down."],
   ["Cue item", "Put a schedule item in Preview."],
   ["Heard", "Preview or show the card in the island."],
   ["Theme", "Switch the verse theme by name."],
@@ -117,7 +119,9 @@ const SOURCE_NAME: Record<RemoteLogEntry["source"], string> = {
   pad: "Pad",
 }
 
+/** The app calls `hide` Remove, as its button does. */
 function commandName(command: string): string {
+  if (command === "hide") return "Remove"
   const words = command.replace(/_/g, " ")
   return words.charAt(0).toUpperCase() + words.slice(1)
 }

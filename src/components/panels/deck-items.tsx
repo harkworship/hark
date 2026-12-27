@@ -4,6 +4,7 @@ import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { Button } from "@/components/ui/button"
 import { CardName } from "@/components/ui/rename-field"
 import { flattenForDisplay } from "@/lib/flatten-slide"
+import { LogoTag } from "@/components/logo/logo-tag"
 import { cn, REVEAL_IN_ROW, ROOM_IN_ROW, SKIP_OUT_OF_VIEW } from "@/lib/utils"
 import type { Presentation } from "@/types"
 import { deckActions, REMOVE, type DeckActs } from "./deck-actions"
@@ -21,6 +22,8 @@ interface DeckProps {
   deck: Presentation
   acts: DeckActs
   selected: boolean
+  /** It is the logo. */
+  isLogo: boolean
   /** Its name is a field now. */
   renaming: boolean
   /** The one deck Tab goes to. */
@@ -40,7 +43,8 @@ const deckProps = ({ deck, acts, selected, tabStop }: DeckProps) => ({
   "aria-current": selected || undefined,
 })
 
-const Thumb = memo(function Thumb({ deck }: { deck: Presentation }) {
+/** The picture of a deck. */
+export const DeckThumb = memo(function DeckThumb({ deck }: { deck: Presentation }) {
   // The first slide the room would see. With every slide hidden, the first there is.
   const first = deck.slides.find((s) => !s.hidden) ?? deck.slides[0]
   // ScaledSlideView is memoized, so a stable flattened slide keeps it from repainting.
@@ -88,7 +92,7 @@ export const DeckCard = memo(function DeckCard({
   dense,
   ...props
 }: DeckProps & { dense?: boolean }) {
-  const { deck, acts, selected, renaming } = props
+  const { deck, acts, selected, isLogo, renaming } = props
   const name = (className?: string) => (
     <CardName
       name={deck.title}
@@ -107,7 +111,8 @@ export const DeckCard = memo(function DeckCard({
       )}
     >
       <div className="relative aspect-video overflow-hidden rounded-md bg-black">
-        <Thumb deck={deck} />
+        <DeckThumb deck={deck} />
+        {isLogo && <LogoTag className="absolute top-1.5 right-1.5" />}
         {dense && deck.slides.length > 0 && (
           <span className="absolute right-1.5 bottom-1.5 rounded bg-black/60 px-1.5 py-0.5 text-2xs text-white">
             {deck.slides.length}
@@ -142,7 +147,7 @@ export const DeckCard = memo(function DeckCard({
 
 /** Row for the list and tiles views. Tiles use a larger thumbnail beside the title. */
 export const DeckRow = memo(function DeckRow({ big, ...props }: DeckProps & { big?: boolean }) {
-  const { deck, acts, selected, renaming } = props
+  const { deck, acts, selected, isLogo, renaming } = props
   return (
     <div
       {...deckProps(props)}
@@ -157,19 +162,22 @@ export const DeckRow = memo(function DeckRow({ big, ...props }: DeckProps & { bi
           big ? "h-14 w-24" : "h-9 w-16",
         )}
       >
-        <Thumb deck={deck} />
+        <DeckThumb deck={deck} />
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
-        <CardName
-          name={deck.title}
-          editing={renaming}
-          onRename={(title) => acts.rename(deck, title)}
-          onDone={acts.endRename}
-          className={cn(
-            "truncate text-compact font-semibold",
-            selected ? "text-sel-text" : "text-text",
-          )}
-        />
+        <div className="flex items-center gap-2">
+          <CardName
+            name={deck.title}
+            editing={renaming}
+            onRename={(title) => acts.rename(deck, title)}
+            onDone={acts.endRename}
+            className={cn(
+              "truncate text-compact font-semibold",
+              selected ? "text-sel-text" : "text-text",
+            )}
+          />
+          {isLogo && <LogoTag />}
+        </div>
         <span className={cn("truncate text-2xs", selected ? "text-sel-muted" : "text-text-3")}>
           {meta(deck)}
         </span>

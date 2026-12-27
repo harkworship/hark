@@ -5,16 +5,19 @@ import { saveBeforeLeaving } from "@/components/studio/save-on-close"
 import { Loader } from "@/components/ui/loader"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
+import { useUiStore } from "@/stores/ui-store"
 
 /**
  * Mount a heavy component the first time `open` turns true, then keep it
  * mounted so closing still animates and reopening is instant. Until then the
- * browser never downloads or parses its code: the Studio and the theme
- * designer.
+ * browser never downloads or parses its code: the Studio, the theme designer
+ * and the Logo window.
  */
 function onFirstOpen<P extends { onCloseAutoFocus?: (e: Event) => void } = object>(
   overlay: Omit<ComponentProps<typeof Overlay>, "children">,
   load: () => Promise<ComponentType<P>>,
+  /** A window over the desk has no need to cover it while it loads. */
+  covers = true,
 ) {
   const { useOpen } = overlay
   const Component = loadLater(load)
@@ -28,9 +31,11 @@ function onFirstOpen<P extends { onCloseAutoFocus?: (e: Event) => void } = objec
         <Component
           {...props}
           fallback={
-            <div className="fixed inset-0 z-50 grid place-items-center bg-canvas text-on-canvas">
-              <Loader size={32} label="Opening the editor" />
-            </div>
+            covers && (
+              <div className="fixed inset-0 z-50 grid place-items-center bg-canvas text-on-canvas">
+                <Loader size={32} label="Opening the editor" />
+              </div>
+            )
           }
         />
       </Overlay>
@@ -61,4 +66,14 @@ export const ThemeDesigner = onFirstOpen(
     note: "Closing this drops theme changes you haven't saved.",
   },
   () => import("@/components/broadcast/theme-designer").then((m) => m.ThemeDesigner),
+)
+
+export const LogoWindow = onFirstOpen(
+  {
+    name: "Logo",
+    useOpen: () => useUiStore((s) => s.logoOpen),
+    close: () => useUiStore.getState().closeLogo(),
+  },
+  () => import("@/components/logo/logo-window").then((m) => m.LogoWindow),
+  false,
 )

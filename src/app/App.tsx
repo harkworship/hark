@@ -1,6 +1,6 @@
 import { KeyPrompts } from "@/components/key-prompts"
 import { Dashboard } from "@/components/layout/dashboard"
-import { SlidesStudio } from "@/components/lazy"
+import { LogoWindow, SlidesStudio } from "@/components/lazy"
 import { Overlay } from "@/components/overlay"
 import { BiblePicker } from "@/components/search/bible-picker"
 import { Finder } from "@/components/search/finder"
@@ -21,6 +21,7 @@ export function App() {
     <>
       <Dashboard />
       <SlidesStudio />
+      <LogoWindow />
       <Overlay
         name="Search"
         useOpen={useFinderOpen}

@@ -45,6 +45,7 @@ import { hotkeys } from "@/lib/hotkeys-live"
 import { openSettings } from "@/lib/settings-dialog"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useCloudStore } from "@/stores/cloud-store"
+import { loadSettingsSections } from "@/test/settings-sections"
 import { Island } from "./island"
 
 declare global {
@@ -83,6 +84,7 @@ beforeEach(() => {
     preBlackMedia: null,
     preBlackSlide: null,
     preBlackCountdown: null,
+    cover: "none",
   })
   mount()
 })
@@ -216,20 +218,22 @@ describe("Island", () => {
     }
   })
 
-  it("gives up room for the phone's Remote button only in a small window, and only while it shows", () => {
-    const remote = () => page().querySelector('[data-slot="island"]')!.hasAttribute("data-remote")
-    expect(remote()).toBe(false)
+  it("gives up room for Remote or the desk's edit buttons, only in a small window and only while they show", () => {
+    const wide = () => page().querySelector('[data-slot="island"]')!.hasAttribute("data-wide-side")
+    expect(wide()).toBe(false)
     act(() => useRemoteStore.setState({ servers: { ...SERVERS_OFF, running: true } }))
-    expect(remote()).toBe(true)
-    // Wider windows have a slot of their own, which a bare data-remote width would beat.
+    expect(wide()).toBe(true)
+    // Wider windows have a slot of their own, which a bare data-wide-side width would beat.
     for (const c of page().querySelector('[data-slot="island"]')!.className.split(" "))
-      if (c.includes("data-remote:")) expect(c).toMatch(/^max-\[1279px\]:/)
+      if (c.includes("data-wide-side:")) expect(c).toMatch(/^max-\[1279px\]:/)
+
+    act(() => useRemoteStore.setState({ servers: SERVERS_OFF }))
+    expect(wide()).toBe(false)
 
     act(() => desks.toggleEdit())
-    expect(remote()).toBe(false)
+    expect(wide()).toBe(true)
     act(() => desks.finishEdit())
-    expect(remote()).toBe(true)
-    act(() => useRemoteStore.setState({ servers: SERVERS_OFF }))
+    expect(wide()).toBe(false)
   })
 
   it("keeps the chapter and verse whole when a verse name is short of room", () => {
@@ -456,7 +460,16 @@ describe("Island", () => {
     act(() => useOutputStore.setState({ outputOpen: true }))
     act(() => useBroadcastStore.setState({ program: verse("John 3:16") }))
     expect(text()).toContain("On airJohn 3:16")
-    act(() => useBroadcastStore.setState({ program: null, preBlackProgram: verse("John 3:16") }))
+    act(() => useBroadcastStore.setState({ cover: "clear" }))
+    expect(text()).toContain("On airWords cleared")
+    expect(text()).not.toContain("John 3:16")
+    act(() =>
+      useBroadcastStore.setState({
+        program: null,
+        preBlackProgram: verse("John 3:16"),
+        cover: "black",
+      }),
+    )
     expect(text()).toContain("Screens blank")
     expect(text()).toMatch(/John 3:16\s+is held/)
     act(() => useOutputStore.setState({ outputOpen: false }))
@@ -473,13 +486,23 @@ describe("Island", () => {
     act(() => useBroadcastStore.setState({ programCountdown }))
     expect(text()).toContain("On airCountdown")
     act(() =>
-      useBroadcastStore.setState({ programCountdown: null, preBlackCountdown: programCountdown }),
+      useBroadcastStore.setState({
+        programCountdown: null,
+        preBlackCountdown: programCountdown,
+        cover: "black",
+      }),
     )
     expect(text()).toMatch(/Screens blankCountdown\s+is held/)
 
-    act(() => useBroadcastStore.setState({ preBlackCountdown: null, programMedia }))
+    act(() => useBroadcastStore.setState({ preBlackCountdown: null, cover: "none", programMedia }))
     expect(text()).toContain("On airIntro.mp4")
-    act(() => useBroadcastStore.setState({ programMedia: null, preBlackMedia: programMedia }))
+    act(() =>
+      useBroadcastStore.setState({
+        programMedia: null,
+        preBlackMedia: programMedia,
+        cover: "black",
+      }),
+    )
     expect(text()).toMatch(/Screens blankIntro\.mp4\s+is held/)
     act(() => useOutputStore.setState({ outputOpen: false }))
   })
@@ -541,9 +564,7 @@ describe("Island", () => {
       expect(page().querySelector(".bg-live")).toBeNull()
       // The hint is in the pill's accessible name, and names the Program button.
       const pill = page().querySelector<HTMLElement>('[role="group"][aria-label^="Still on room"]')!
-      expect(pill.getAttribute("aria-label")).toContain(
-        "Press Clear slide in On screen to clear it",
-      )
+      expect(pill.getAttribute("aria-label")).toContain("Press Remove in On screen to take it off")
       act(() => useBroadcastStore.setState({ program: verse("Psalm 23:1") }))
       expect(page().textContent).toContain("On airPsalm 23:1")
     } finally {
@@ -1309,6 +1330,7 @@ describe("Island", () => {
       const settingsRoot = createRoot(settingsHost)
       try {
         act(() => settingsRoot.render(<SettingsDialog />))
+        await loadSettingsSections()
         act(() =>
           island.setProblem({
             label: "Mic disconnected",
@@ -1430,6 +1452,7 @@ describe("Island", () => {
             </>,
           ),
         )
+        await loadSettingsSections()
         act(() =>
           island.setProblem({
             label: "Mic disconnected",

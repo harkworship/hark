@@ -22,6 +22,8 @@ function differs<T extends object>(now: T, before: T, keys: readonly (keyof T)[]
 const BROADCAST_INPUTS = [
   // Phones send it back with an unblank, so a change must reach them.
   "programRev",
+  "cover",
+  "logoUp",
   "program",
   "programMedia",
   "programSlide",

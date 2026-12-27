@@ -1,7 +1,8 @@
 /** PowerPoint decks shown as pictures: rendering one again after a save, and taking one away. */
 import { convertFileSrc, invoke } from "@tauri-apps/api/core"
 import { outputSlides } from "@/lib/flatten-slide"
-import { NO_BLACK_SNAPSHOT, useBroadcastStore } from "@/stores/broadcast-store"
+import { hasWordsOver } from "@/lib/slide-frame"
+import { isCleared, UNCOVERED, useBroadcastStore } from "@/stores/broadcast-store"
 import { saveLibraryNow, savedSlidePaths, usePresentationStore } from "@/stores/presentation-store"
 import { saveScheduleNow, useScheduleStore, writtenScheduleItems } from "@/stores/schedule-store"
 import type { Presentation, PptxSource, ScheduleItem, Slide } from "@/types"
@@ -89,9 +90,14 @@ function updateRoom(deck: Presentation): string | undefined {
     useBroadcastStore.setState({ preBlackSlide: slide })
     return undefined
   }
-  const { program, programMedia, programKind, programSource, programBuildStep } = b
-  b.setProgram(program, programMedia, slide, programKind, programSource, programBuildStep)
-  return "The room sees the new version."
+  // Under Clear a new slide that is one picture would put its words back in front of the room.
+  if (isCleared(b) && !hasWordsOver(slide))
+    return "The words stay cleared. The new version shows at the next Show."
+  useBroadcastStore.setState({ programSlide: slide, programRev: b.programRev + 1 })
+  void b.syncProgramToOutput()
+  return isCleared(b)
+    ? "The words stay cleared until you bring them back."
+    : "The room sees the new version."
 }
 
 /**
@@ -144,6 +150,7 @@ async function foldersInUse(id: string): Promise<string[] | null> {
   }
   const b = useBroadcastStore.getState()
   sources.push(srcOf(b.programSlide), srcOf(b.previewSlide), srcOf(b.preBlackSlide))
+  sources.push(...(b.logoUp?.slides ?? []).map(srcOf))
   const folders = new Set<string>()
   for (const source of sources) {
     const folder = renderFolder(id, source)
@@ -168,7 +175,14 @@ function clearDeckEverywhere(id: string): void {
   // Clearing Program also empties the Black snapshot. When Program shows
   // something else, such as a countdown, only the snapshot goes.
   if (ofDeck(b.programSlide, id)) b.clearProgram()
-  else if (ofDeck(b.preBlackSlide, id)) useBroadcastStore.setState(NO_BLACK_SNAPSHOT)
+  else if (ofDeck(b.preBlackSlide, id)) {
+    const { cover, logoUp } = b
+    useBroadcastStore.setState({ ...UNCOVERED, ...(logoUp && { cover, logoUp }) })
+    // The stage display had what the logo covers.
+    if (logoUp) void b.syncProgramToOutput()
+  }
+  // Blank, not the item under the logo: nobody asked for that one back.
+  if (b.logoUp?.id === id) b.toggleBlack()
   if (ofDeck(b.previewSlide, id)) b.setPreview(null)
 }
 

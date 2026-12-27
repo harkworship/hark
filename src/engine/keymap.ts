@@ -12,6 +12,7 @@ import type { ActionId } from "@/lib/hotkeys"
 import { isLetterKey } from "@/lib/keys"
 import { showTopHeard } from "./heard-today"
 import { island } from "./island"
+import { pressClear, toggleLogo } from "./logo"
 import {
   forgetTabbed,
   isField,
@@ -45,6 +46,8 @@ const DIALOGS = '[role="dialog"],[role="alertdialog"]'
  *   Shift+Enter    show the verse or song on the island's heard card
  *   ⌥Enter / Alt+Enter  show the top row of Heard today
  *   B              blank every screen, or bring them back
+ *   C              clear the words and keep the background, or bring them back
+ *   L              show the logo, or take it down
  *   ⌥1 to ⌥9       go to a desk (fixed)
  *   ⌥S / Alt+S     start or end the sermon
  *   ⌥E             edit the desk, or save the edit
@@ -70,7 +73,7 @@ const DIALOGS = '[role="dialog"],[role="alertdialog"]'
  * it or on its backdrop, or to the control focus lands on if the opener has
  * left the page. When a control goes away under the operator, keepFocus moves
  * focus to one that stays, and it keeps the keys if they had them. Held keys
- * don't repeat Take or the blank key. A key made before a click that was
+ * don't repeat Take, Blank or Clear. A key made before a click that was
  * handled first does nothing if the click took away what it was for, and
  * neither do Space and Enter in the middle of words typed at the page. The
  * finder, Bible and Library keys work from a text field while they have ⌘ or
@@ -215,6 +218,12 @@ function runPageAction(action: ActionId, e: KeyboardEvent): void {
   } else if (action === "blank") {
     e.preventDefault()
     if (!e.repeat) useBroadcastStore.getState().toggleBlack()
+  } else if (action === "clear") {
+    e.preventDefault()
+    if (!e.repeat) pressClear()
+  } else if (action === "logo") {
+    e.preventDefault()
+    if (!e.repeat) void toggleLogo()
   } else if (action === "sermon") {
     e.preventDefault()
     if (!e.repeat) sermon.toggle()

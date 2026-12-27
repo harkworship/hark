@@ -55,4 +55,14 @@ describe("stage display text", () => {
     )
     expect(currentOf(payload(s), 0).text).toBe("Welcome")
   })
+
+  it("keeps the words the room has had cleared, and says they are", () => {
+    const s = payload(slide(text("a", "Welcome")))
+    expect(currentOf({ ...s, cleared: true }, 0)).toEqual({
+      label: "Slide",
+      text: "Welcome",
+      room: "Room: words cleared",
+    })
+    expect(currentOf(s, 0).room).toBeUndefined()
+  })
 })
